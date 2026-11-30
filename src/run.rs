@@ -22,8 +22,8 @@ pub struct RunArgs {
 
 mod bindings {
     wasmtime::component::bindgen!({
-        path: "assets/recorder.wit",
-        world: "host",
+        path: ["assets/util.wit", "assets/recorder.wit"],
+        world: "proxy:recorder/host",
     });
 }
 
@@ -42,25 +42,40 @@ impl bindings::proxy::recorder::record::Host for State {
         let call = self.logger.record_ret(method, ret, is_export);
         println!("ret: {}", call.to_string());
     }
+    fn record_drop(&mut self, handle: String, is_export: bool) {
+        let call = self.logger.record_drop(handle, is_export);
+        println!("call: {}", call.to_string());
+    }
 }
+use bindings::proxy::recorder::replay::{ExportCall, ExportEvent};
 impl bindings::proxy::recorder::replay::Host for State {
-    fn replay_export(&mut self) -> Option<(String, Vec<String>)> {
-        self.logger.replay_export()
+    fn replay_export(&mut self) -> Option<ExportEvent> {
+        self.logger.replay_export().map(|event| match event {
+            trace::ExportEvent::Call { method, args } => {
+                ExportEvent::Call(ExportCall { method, args })
+            }
+            trace::ExportEvent::Drop { handle } => ExportEvent::Drop(handle),
+        })
     }
-    fn assert_export_ret(&mut self, assert_method: Option<String>, assert_ret: Option<String>) {
-        self.logger.assert_export_ret(assert_method, assert_ret);
+    fn export_ret(&mut self, method: String) -> Option<String> {
+        self.logger.export_ret(&method)
     }
-    fn replay_import(
-        &mut self,
-        assert_method: Option<String>,
-        assert_args: Option<Vec<String>>,
-    ) -> Option<String> {
-        let (exit_called, ret) = self.logger.replay_import(assert_method, assert_args, false);
-        if exit_called {
-            self.exit_called = exit_called;
-            return Some("Something that can crash".to_string());
+    fn import_args(&mut self, method: String) -> Vec<String> {
+        self.logger.import_args(&method)
+    }
+    fn import_ret(&mut self) -> Option<String> {
+        match self.logger.import_ret() {
+            trace::ImportRet::Ret(ret) => ret,
+            // `wasi:cli/exit` doesn't return. Returning a value the guest doesn't expect traps
+            // it, which `run` then treats as the exit.
+            trace::ImportRet::Exit(_) => {
+                self.exit_called = true;
+                Some("Something that can crash".to_string())
+            }
         }
-        ret
+    }
+    fn import_drop(&mut self) -> String {
+        self.logger.import_drop()
     }
 }
 

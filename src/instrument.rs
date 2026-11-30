@@ -29,9 +29,11 @@ pub struct InstrumentArgs {
 
 const DEBUG_WASM: &[u8] = include_bytes!("../assets/debug.wasm");
 const RECORDER_WASM: &[u8] = include_bytes!("../assets/recorder.wasm");
+const GAMMA_WASM: &[u8] = include_bytes!("../assets/gamma.wasm");
 // Built with `--features one-byte-page` (see Makefile `build-components`).
 const DEBUG_WASM_ONE_BYTE_PAGE: &[u8] = include_bytes!("../assets/debug.one_byte_page.wasm");
 const RECORDER_WASM_ONE_BYTE_PAGE: &[u8] = include_bytes!("../assets/recorder.one_byte_page.wasm");
+const GAMMA_WASM_ONE_BYTE_PAGE: &[u8] = include_bytes!("../assets/gamma.one_byte_page.wasm");
 // Built with `--features fastly,one-byte-page`.
 const RECORDER_WASM_FASTLY: &[u8] = include_bytes!("../assets/recorder.fastly.one_byte_page.wasm");
 
@@ -77,12 +79,12 @@ pub fn run(mut args: InstrumentArgs) -> Result<()> {
     let imports = format!("import:proxy={}", imports_wasm_path.display());
     let exports = format!("export:proxy={}", exports_wasm_path.display());
     let root = format!("root:component={}", args.wasm_file.display());
-    let (debug_wasm, recorder_wasm) = if args.fastly {
-        (DEBUG_WASM_ONE_BYTE_PAGE, RECORDER_WASM_FASTLY)
+    let (debug_wasm, recorder_wasm, gamma_wasm) = if args.fastly {
+        (DEBUG_WASM_ONE_BYTE_PAGE, RECORDER_WASM_FASTLY, GAMMA_WASM_ONE_BYTE_PAGE)
     } else if args.one_byte_page_size {
-        (DEBUG_WASM_ONE_BYTE_PAGE, RECORDER_WASM_ONE_BYTE_PAGE)
+        (DEBUG_WASM_ONE_BYTE_PAGE, RECORDER_WASM_ONE_BYTE_PAGE, GAMMA_WASM_ONE_BYTE_PAGE)
     } else {
-        (DEBUG_WASM, RECORDER_WASM)
+        (DEBUG_WASM, RECORDER_WASM, GAMMA_WASM)
     };
     fs::write(tmp_dir.join("debug.wasm"), debug_wasm)?;
     let debug = format!("import:debug={}/debug.wasm", tmp_dir.display());
@@ -100,11 +102,17 @@ pub fn run(mut args: InstrumentArgs) -> Result<()> {
         .arg(&wac_path)
         .arg("-o")
         .arg(output_file);
-    if !args.use_host_recorder {
+    if opts.needs_recorder() {
         let wasm_path = tmp_dir.join("recorder.wasm");
         fs::write(&wasm_path, recorder_wasm)?;
         let recorder = format!("import:recorder={}", wasm_path.display());
         cmd.arg("--dep").arg(&recorder);
+    }
+    if opts.needs_gamma_component() {
+        let wasm_path = tmp_dir.join("gamma.wasm");
+        fs::write(&wasm_path, gamma_wasm)?;
+        let gamma = format!("import:gamma={}", wasm_path.display());
+        cmd.arg("--dep").arg(&gamma);
     }
     let status = cmd.status()?;
     assert!(status.success());

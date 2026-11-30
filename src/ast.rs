@@ -25,11 +25,12 @@ pub struct Opt<'a> {
 enum LinkType {
     Debug,
     Recorder,
+    /// Γ (`proxy:util/gamma`): the bundled recorder's, or the gamma component's.
+    Gamma,
     Imports,
     Main,
     Host,
 }
-
 impl<'a> Opt<'a> {
     pub fn new(args: &'a InstrumentArgs) -> Self {
         let mode = args.mode.clone();
@@ -53,6 +54,25 @@ impl<'a> Opt<'a> {
             }
             Mode::Fuzz => out.push_str("import proxy:util/debug;\n"),
             Mode::Dialog => out.push_str("import proxy:util/dialog;\n"),
+        }
+        out.push_str("import proxy:util/gamma;\n");
+    }
+    /// Whether the gamma component (`import:gamma`) provides Γ, rather than the bundled
+    /// recorder. The matches list every mode, so that a new mode has to choose.
+    pub fn needs_gamma_component(&self) -> bool {
+        match (&self.mode, self.args.use_host_recorder) {
+            (Mode::Record | Mode::Replay, false) => false,
+            // A host recorder implements only the trace interfaces.
+            (Mode::Record | Mode::Replay, true) => true,
+            (Mode::Fuzz | Mode::Dialog, _) => true,
+        }
+    }
+    /// Whether the composition needs the bundled recorder (`import:recorder`).
+    pub fn needs_recorder(&self) -> bool {
+        match (&self.mode, self.args.use_host_recorder) {
+            (Mode::Record | Mode::Replay, false) => true,
+            (Mode::Record | Mode::Replay, true) => false,
+            (Mode::Fuzz | Mode::Dialog, _) => false,
         }
     }
     fn generate_main_wit(
@@ -141,8 +161,11 @@ impl<'a> Opt<'a> {
         if self.need_debug {
             out.push_str("let debug = new import:debug { ... };\n");
         }
-        if !self.args.use_host_recorder {
+        if self.needs_recorder() {
             out.push_str("let recorder = new import:recorder { ... };\n");
+        }
+        if self.needs_gamma_component() {
+            out.push_str("let gamma = new import:gamma { ... };\n");
         }
         out.push_str("let imports = new import:proxy {\n");
         let mut has_host = false;
@@ -161,7 +184,9 @@ impl<'a> Opt<'a> {
                     };
                     push_link(&mut out, name, "imports", &export);
                 }
-                LinkType::Host | LinkType::Main | LinkType::Recorder => unreachable!(),
+                LinkType::Host | LinkType::Main | LinkType::Recorder | LinkType::Gamma => {
+                    unreachable!()
+                }
             }
         }
         out.push_str("};\n");
@@ -190,6 +215,8 @@ impl<'a> Opt<'a> {
                 push_link(out, name, "recorder", name)
             }
             LinkType::Recorder | LinkType::Host => return true,
+            LinkType::Gamma if self.needs_gamma_component() => push_link(out, name, "gamma", name),
+            LinkType::Gamma => push_link(out, name, "recorder", name),
             LinkType::Imports | LinkType::Main => unreachable!(),
         }
         false
@@ -299,6 +326,7 @@ impl<'a> Opt<'a> {
                     LinkType::Debug
                 }
                 "proxy:util/dialog" => LinkType::Host,
+                "proxy:util/gamma" => LinkType::Gamma,
                 name if name.starts_with("proxy:recorder/") => LinkType::Recorder,
                 _ => LinkType::Host,
             };
@@ -315,6 +343,7 @@ impl<'a> Opt<'a> {
                 }
                 "proxy:conversion/conversion" => LinkType::Imports,
                 "proxy:util/dialog" => LinkType::Host,
+                "proxy:util/gamma" => LinkType::Gamma,
                 name if name.starts_with("proxy:recorder/") => LinkType::Recorder,
                 name if matches!(self.mode, Mode::Record) => match strip_wrapped(name) {
                     Some(stripped) if self.main_exports.contains(stripped) => LinkType::Main,

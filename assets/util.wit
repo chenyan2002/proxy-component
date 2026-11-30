@@ -27,10 +27,46 @@ interface dialog {
   read-char: func(dep: u32) -> string;
 }
 
+/// Γ, the context that binds trace labels to resources (see docs/replay-labels.md). Each
+/// function traps if its premises don't hold.
+interface gamma {
+  /// Whose resource it is: `host` for a type in an interface the guest imports, `guest` for
+  /// one in an interface it exports.
+  enum owner { host, guest }
+  /// τ: a resource type of the guest's world, e.g. { host, "test:host/types@0.1.0.counter" }.
+  record resource-type { owner: owner, name: string }
+
+  /// Bind (scoped = false) or Lend (scoped = true): Γ, L : τ = id or Γ, L : &τ = id.
+  bind: func(label: string, ty: resource-type, id: u32, scoped: bool);
+  /// Move: removes L : τ = id, which must not be lent, and returns id.
+  consume: func(label: string, ty: resource-type) -> u32;
+  /// Borrow: requires L : τ = id or L : &τ = id, and returns id.
+  lookup: func(label: string, ty: resource-type) -> u32;
+  /// Move, for the host's `drop #L`, whose type is known only from Γ: removes L : τ = id and
+  /// returns τ and id.
+  take: func(label: string) -> tuple<resource-type, u32>;
+  /// Ends the current export call: removes its lent bindings.
+  end-scope: func();
+  /// Γ⁻¹: the label bound to (τ, id).
+  label-of: func(ty: resource-type, id: u32) -> option<string>;
+  /// A label not in dom(Γ): τ's short name and the next value of a counter that is never
+  /// reused, e.g. "counter-3".
+  fresh: func(ty: resource-type) -> string;
+  /// The labels bound, not lent, at τ.
+  live: func(ty: resource-type) -> list<string>;
+  /// Traps with `message`: the run diverged from the trace. The generated components report
+  /// divergences through this, because their own panics have no message.
+  fail: func(message: string);
+}
+
 world crate-debug {
   export debug;
 }
 
 world host-dialog {
   import dialog;
+}
+
+world crate-gamma {
+  export gamma;
 }

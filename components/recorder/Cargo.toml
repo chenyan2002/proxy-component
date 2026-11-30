@@ -8,6 +8,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 trace = { path = "../../crates/trace" }
+gamma = { path = "../../crates/gamma" }
 serde_json.workspace = true
 wit-bindgen.workspace = true
 libc-alloc = { path = "../../crates/libc-alloc", optional = true }

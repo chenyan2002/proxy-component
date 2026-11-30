@@ -813,6 +813,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "gamma"
+version = "0.1.0"
+
+[[package]]
+name = "gamma-component"
+version = "0.1.0"
+dependencies = [
+ "gamma",
+ "libc-alloc",
+ "wit-bindgen 0.63.0",
+]
+
+[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1522,6 +1535,7 @@ name = "recorder"
 version = "0.1.0"
 dependencies = [
  "fastly-sys",
+ "gamma",
  "libc-alloc",
  "serde_json",
  "trace",
