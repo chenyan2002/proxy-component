@@ -26,8 +26,9 @@ pub struct WitFunc {
     pub resource: Option<String>,
     /// The WIT types of the parameters, without a method's `self`, e.g. `list<u8>`
     pub params: Vec<String>,
-    /// Whether each parameter, without a method's `self`, owns a resource, which the call moves
-    pub params_own: Vec<bool>,
+    /// Whether each parameter, without a method's `self`, is a borrow handle itself, e.g.
+    /// `borrow<counter>`
+    pub params_borrow: Vec<bool>,
     /// The WIT type of the result
     pub result: Option<String>,
     /// Whether the result owns a resource
@@ -86,6 +87,25 @@ pub fn interface_modules(resolve: &Resolve, world: WorldId) -> BTreeMap<Vec<Stri
                 }
             }
             Some((path, *id))
+        })
+        .collect()
+}
+
+/// The interfaces the main component imports: those the generated `imports` world exports, in
+/// the package of `world`.
+pub fn host_interfaces(resolve: &Resolve, world: WorldId) -> std::collections::BTreeSet<InterfaceId> {
+    let Some(pkg) = resolve.worlds[world].package else {
+        return Default::default();
+    };
+    let Some(imports) = resolve.packages[pkg].worlds.get("imports") else {
+        return Default::default();
+    };
+    resolve.worlds[*imports]
+        .exports
+        .values()
+        .filter_map(|item| match item {
+            WorldItem::Interface { id, .. } => Some(*id),
+            _ => None,
         })
         .collect()
 }
@@ -167,6 +187,11 @@ impl State {
         printer.print_type_name(&self.resolve, ty).unwrap();
         printer.output.to_string()
     }
+    /// Whether `ty` is a borrow handle, e.g. `borrow<counter>`.
+    fn is_borrow(&self, ty: &Type) -> bool {
+        matches!(ty, Type::Id(id)
+            if matches!(self.resolve.types[dealias(&self.resolve, *id)].kind, TypeDefKind::Handle(Handle::Borrow(_))))
+    }
     /// Whether a value of `ty` owns a resource, e.g. `option<counter>`, but not `borrow<counter>`.
     fn owns_resource(&self, ty: &Type) -> bool {
         matches!(ty, Type::Id(id) if self.type_info.get(*id).has_own_handle)
@@ -222,15 +247,6 @@ impl State {
         });
         syn::parse_str(func).unwrap()
     }
-    /// The WIT name of the resource a `proxy:conversion` function returns.
-    pub fn conversion_resource(&self, func: &Ident) -> String {
-        let (id, _) = self
-            .conversions
-            .iter()
-            .find(|(_, name)| *func == name)
-            .unwrap_or_else(|| panic!("{func} is not a conversion function"));
-        self.resolve.types[*id].name.clone().unwrap()
-    }
     /// The WIT function of a Rust function of `module_path`, which belongs to the Rust
     /// `resource`, if any. `None` for Rust functions without one.
     pub fn wit_func(
@@ -275,10 +291,7 @@ impl State {
                 .iter()
                 .map(|param| self.type_name(&param.ty))
                 .collect(),
-            params_own: params
-                .iter()
-                .map(|param| self.owns_resource(&param.ty))
-                .collect(),
+            params_borrow: params.iter().map(|param| self.is_borrow(&param.ty)).collect(),
             result: wit_func.result.as_ref().map(|ty| self.type_name(ty)),
             result_owns: wit_func.result.is_some_and(|ty| self.owns_resource(&ty)),
         })

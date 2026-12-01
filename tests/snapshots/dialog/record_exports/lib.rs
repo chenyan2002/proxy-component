@@ -4,265 +4,421 @@ struct Stub;
 bindings::export!(Stub with_types_in bindings);
 impl exports::proxy::recorder::start_replay::Guest for Stub {
     fn start() -> () {
+        let display_names = [
+            "All done".to_string(),
+            "test:guest/api@0.1.0.run".to_string(),
+            "test:guest/api@0.1.0.classify".to_string(),
+            "test:guest/api@0.1.0.begin".to_string(),
+            "test:guest/api@0.1.0.end".to_string(),
+            "test:guest/api@0.1.0.peek".to_string(),
+            "new test:guest/api/session@0.1.0".to_string(),
+            "test:guest/api/session@0.1.0.name".to_string(),
+            "new test:guest/tally/counter@0.1.0".to_string(),
+            "test:guest/tally/counter@0.1.0.get".to_string(),
+            "Drop a resource".to_string(),
+        ];
         loop {
             let idx = proxy::util::dialog::read_select(
                 0,
                 "Select an export function to call",
-                &[
-                    "All done".to_string(),
-                    "test:guest/api@0.1.0.run".to_string(),
-                    "test:guest/api@0.1.0.classify".to_string(),
-                    "test:guest/api@0.1.0.begin".to_string(),
-                    "new test:guest/api/session@0.1.0".to_string(),
-                    "test:host/types@0.1.0.make-point".to_string(),
-                    "test:host/types@0.1.0.check".to_string(),
-                    "test:host/types@0.1.0.open".to_string(),
-                    "new test:host/types/counter@0.1.0".to_string(),
-                    "test:host/types/counter@0.1.0.merge".to_string(),
-                ],
+                &display_names,
             ) as usize;
-            match idx {
-                0 => break,
-                1usize => {
-                    proxy::util::dialog::print(
-                        0,
-                        &format!("call export func {}", "test:guest/api@0.1.0.run"),
-                    );
-                    let mut __params: Vec<String> = Vec::new();
-                    proxy::util::dialog::print(
-                        0,
-                        &format!("provide argument for {}: {}", stringify!(p), "point"),
-                    );
-                    let p: test::guest::api::Point = Dialog::read_value(0);
-                    __params.push(wasm_wave::to_string(&ToValue::to_value(&p)).unwrap());
-                    proxy::util::dialog::print(
-                        0,
-                        &format!(
-                            "provide argument for {}: {}", stringify!(c),
-                            "borrow<counter>"
-                        ),
-                    );
-                    let c: test::guest::api::Counter = Dialog::read_value(0);
-                    __params.push(wasm_wave::to_string(&ToValue::to_value(&c)).unwrap());
-                    proxy::util::dialog::print(
-                        0,
-                        &format!(
-                            "export: {}({})", "test:guest/api@0.1.0.run", __params
-                            .join(", ")
-                        ),
-                    );
-                    let _ = test::guest::api::run(&p, &c);
+            'call: {
+                match idx {
+                    0 => return,
+                    1usize => {
+                        proxy::util::dialog::print(
+                            0,
+                            &format!("call export func {}", "test:guest/api@0.1.0.run"),
+                        );
+                        let mut __used = Vec::new();
+                        let __w: Vec<Value> = vec![
+                            { proxy::util::dialog::print(0, &
+                            format!("provide argument for {}: {}", stringify!(p),
+                            "point")); match < test::guest::api::Point as Dialog >
+                            ::read_value(0, & mut __used) { Some(w) => w, None => break
+                            'call, } }, { proxy::util::dialog::print(0, &
+                            format!("provide argument for {}: {}", stringify!(c),
+                            "borrow<counter>")); match < & test::guest::api::Counter as
+                            Dialog > ::read_value(0, & mut __used) { Some(w) => w, None
+                            => break 'call, } }
+                        ];
+                        let __args: Vec<String> = __w
+                            .iter()
+                            .map(|w| wasm_wave::to_string(w).unwrap())
+                            .collect();
+                        proxy::recorder::record::record_args(
+                            Some("test:guest/api@0.1.0.run"),
+                            &__args,
+                            true,
+                        );
+                        let p: test::guest::api::Point = __w[0usize].to_rust();
+                        let c: &test::guest::api::Counter = __w[1usize].to_rust();
+                        let res = test::guest::api::run(&p, c);
+                        let __ret = wasm_wave::to_string(
+                                &Relate::synth(&res, Sender::Guest),
+                            )
+                            .unwrap();
+                        proxy::recorder::record::record_ret(
+                            Some("test:guest/api@0.1.0.run"),
+                            Some(&__ret),
+                            true,
+                        );
+                    }
+                    2usize => {
+                        proxy::util::dialog::print(
+                            0,
+                            &format!(
+                                "call export func {}", "test:guest/api@0.1.0.classify"
+                            ),
+                        );
+                        let mut __used = Vec::new();
+                        let __w: Vec<Value> = vec![
+                            { proxy::util::dialog::print(0, &
+                            format!("provide argument for {}: {}", stringify!(s),
+                            "shape")); match < test::guest::api::Shape as Dialog >
+                            ::read_value(0, & mut __used) { Some(w) => w, None => break
+                            'call, } }
+                        ];
+                        let __args: Vec<String> = __w
+                            .iter()
+                            .map(|w| wasm_wave::to_string(w).unwrap())
+                            .collect();
+                        proxy::recorder::record::record_args(
+                            Some("test:guest/api@0.1.0.classify"),
+                            &__args,
+                            true,
+                        );
+                        let s: test::guest::api::Shape = __w[0usize].to_rust();
+                        let res = test::guest::api::classify(&s);
+                        let __ret = wasm_wave::to_string(
+                                &Relate::synth(&res, Sender::Guest),
+                            )
+                            .unwrap();
+                        proxy::recorder::record::record_ret(
+                            Some("test:guest/api@0.1.0.classify"),
+                            Some(&__ret),
+                            true,
+                        );
+                    }
+                    3usize => {
+                        proxy::util::dialog::print(
+                            0,
+                            &format!("call export func {}", "test:guest/api@0.1.0.begin"),
+                        );
+                        let mut __used = Vec::new();
+                        let __w: Vec<Value> = vec![
+                            { proxy::util::dialog::print(0, &
+                            format!("provide argument for {}: {}", stringify!(c),
+                            "counter")); match < test::guest::api::Counter as Dialog >
+                            ::read_value(0, & mut __used) { Some(w) => w, None => break
+                            'call, } }
+                        ];
+                        let __args: Vec<String> = __w
+                            .iter()
+                            .map(|w| wasm_wave::to_string(w).unwrap())
+                            .collect();
+                        proxy::recorder::record::record_args(
+                            Some("test:guest/api@0.1.0.begin"),
+                            &__args,
+                            true,
+                        );
+                        let c: test::guest::api::Counter = __w[0usize].to_rust();
+                        let res = test::guest::api::begin(c);
+                        let __ret = wasm_wave::to_string(
+                                &Relate::synth(&res, Sender::Guest),
+                            )
+                            .unwrap();
+                        proxy::recorder::record::record_ret(
+                            Some("test:guest/api@0.1.0.begin"),
+                            Some(&__ret),
+                            true,
+                        );
+                        std::mem::forget(res);
+                    }
+                    4usize => {
+                        proxy::util::dialog::print(
+                            0,
+                            &format!("call export func {}", "test:guest/api@0.1.0.end"),
+                        );
+                        let mut __used = Vec::new();
+                        let __w: Vec<Value> = vec![
+                            { proxy::util::dialog::print(0, &
+                            format!("provide argument for {}: {}", stringify!(s),
+                            "session")); match < test::guest::api::Session as Dialog >
+                            ::read_value(0, & mut __used) { Some(w) => w, None => break
+                            'call, } }
+                        ];
+                        let __args: Vec<String> = __w
+                            .iter()
+                            .map(|w| wasm_wave::to_string(w).unwrap())
+                            .collect();
+                        proxy::recorder::record::record_args(
+                            Some("test:guest/api@0.1.0.end"),
+                            &__args,
+                            true,
+                        );
+                        let s: test::guest::api::Session = __w[0usize].to_rust();
+                        let res = test::guest::api::end(s);
+                        let __ret = wasm_wave::to_string(
+                                &Relate::synth(&res, Sender::Guest),
+                            )
+                            .unwrap();
+                        proxy::recorder::record::record_ret(
+                            Some("test:guest/api@0.1.0.end"),
+                            Some(&__ret),
+                            true,
+                        );
+                    }
+                    5usize => {
+                        proxy::util::dialog::print(
+                            0,
+                            &format!("call export func {}", "test:guest/api@0.1.0.peek"),
+                        );
+                        let mut __used = Vec::new();
+                        let __w: Vec<Value> = vec![
+                            { proxy::util::dialog::print(0, &
+                            format!("provide argument for {}: {}", stringify!(s),
+                            "borrow<session>")); match < & test::guest::api::Session as
+                            Dialog > ::read_value(0, & mut __used) { Some(w) => w, None
+                            => break 'call, } }
+                        ];
+                        let __args: Vec<String> = __w
+                            .iter()
+                            .map(|w| wasm_wave::to_string(w).unwrap())
+                            .collect();
+                        proxy::recorder::record::record_args(
+                            Some("test:guest/api@0.1.0.peek"),
+                            &__args,
+                            true,
+                        );
+                        let s: &test::guest::api::Session = __w[0usize].to_rust();
+                        let res = test::guest::api::peek(s);
+                        let __ret = wasm_wave::to_string(
+                                &Relate::synth(&res, Sender::Guest),
+                            )
+                            .unwrap();
+                        proxy::recorder::record::record_ret(
+                            Some("test:guest/api@0.1.0.peek"),
+                            Some(&__ret),
+                            true,
+                        );
+                    }
+                    6usize => {
+                        proxy::util::dialog::print(
+                            0,
+                            &format!(
+                                "call export func {}", "new test:guest/api/session@0.1.0"
+                            ),
+                        );
+                        let mut __used = Vec::new();
+                        let __w: Vec<Value> = vec![
+                            { proxy::util::dialog::print(0, &
+                            format!("provide argument for {}: {}", stringify!(name),
+                            "string")); match < String as Dialog > ::read_value(0, & mut
+                            __used) { Some(w) => w, None => break 'call, } }
+                        ];
+                        let __args: Vec<String> = __w
+                            .iter()
+                            .map(|w| wasm_wave::to_string(w).unwrap())
+                            .collect();
+                        proxy::recorder::record::record_args(
+                            Some("new test:guest/api/session@0.1.0"),
+                            &__args,
+                            true,
+                        );
+                        let name: String = __w[0usize].to_rust();
+                        let res = test::guest::api::Session::new(&name);
+                        let __ret = wasm_wave::to_string(
+                                &Relate::synth(&res, Sender::Guest),
+                            )
+                            .unwrap();
+                        proxy::recorder::record::record_ret(
+                            Some("new test:guest/api/session@0.1.0"),
+                            Some(&__ret),
+                            true,
+                        );
+                        std::mem::forget(res);
+                    }
+                    7usize => {
+                        proxy::util::dialog::print(
+                            0,
+                            &format!(
+                                "call export func {}", "test:guest/api/session@0.1.0.name"
+                            ),
+                        );
+                        let mut __used = Vec::new();
+                        let __w: Vec<Value> = vec![
+                            { proxy::util::dialog::print(0, &
+                            format!("provide argument for {}: {}", stringify!(self_),
+                            "borrow<session>")); match < & test::guest::api::Session as
+                            Dialog > ::read_value(0, & mut __used) { Some(w) => w, None
+                            => break 'call, } }
+                        ];
+                        let __args: Vec<String> = __w
+                            .iter()
+                            .map(|w| wasm_wave::to_string(w).unwrap())
+                            .collect();
+                        proxy::recorder::record::record_args(
+                            Some("test:guest/api/session@0.1.0.name"),
+                            &__args,
+                            true,
+                        );
+                        let self_: &test::guest::api::Session = __w[0usize].to_rust();
+                        let res = test::guest::api::Session::name(self_);
+                        let __ret = wasm_wave::to_string(
+                                &Relate::synth(&res, Sender::Guest),
+                            )
+                            .unwrap();
+                        proxy::recorder::record::record_ret(
+                            Some("test:guest/api/session@0.1.0.name"),
+                            Some(&__ret),
+                            true,
+                        );
+                    }
+                    8usize => {
+                        proxy::util::dialog::print(
+                            0,
+                            &format!(
+                                "call export func {}", "new test:guest/tally/counter@0.1.0"
+                            ),
+                        );
+                        let mut __used = Vec::new();
+                        let __w: Vec<Value> = vec![
+                            { proxy::util::dialog::print(0, &
+                            format!("provide argument for {}: {}", stringify!(start),
+                            "u32")); match < u32 as Dialog > ::read_value(0, & mut
+                            __used) { Some(w) => w, None => break 'call, } }
+                        ];
+                        let __args: Vec<String> = __w
+                            .iter()
+                            .map(|w| wasm_wave::to_string(w).unwrap())
+                            .collect();
+                        proxy::recorder::record::record_args(
+                            Some("new test:guest/tally/counter@0.1.0"),
+                            &__args,
+                            true,
+                        );
+                        let start: u32 = __w[0usize].to_rust();
+                        let res = test::guest::tally::Counter::new(start);
+                        let __ret = wasm_wave::to_string(
+                                &Relate::synth(&res, Sender::Guest),
+                            )
+                            .unwrap();
+                        proxy::recorder::record::record_ret(
+                            Some("new test:guest/tally/counter@0.1.0"),
+                            Some(&__ret),
+                            true,
+                        );
+                        std::mem::forget(res);
+                    }
+                    9usize => {
+                        proxy::util::dialog::print(
+                            0,
+                            &format!(
+                                "call export func {}", "test:guest/tally/counter@0.1.0.get"
+                            ),
+                        );
+                        let mut __used = Vec::new();
+                        let __w: Vec<Value> = vec![
+                            { proxy::util::dialog::print(0, &
+                            format!("provide argument for {}: {}", stringify!(self_),
+                            "borrow<counter>")); match < & test::guest::tally::Counter as
+                            Dialog > ::read_value(0, & mut __used) { Some(w) => w, None
+                            => break 'call, } }
+                        ];
+                        let __args: Vec<String> = __w
+                            .iter()
+                            .map(|w| wasm_wave::to_string(w).unwrap())
+                            .collect();
+                        proxy::recorder::record::record_args(
+                            Some("test:guest/tally/counter@0.1.0.get"),
+                            &__args,
+                            true,
+                        );
+                        let self_: &test::guest::tally::Counter = __w[0usize].to_rust();
+                        let res = test::guest::tally::Counter::get(self_);
+                        let __ret = wasm_wave::to_string(
+                                &Relate::synth(&res, Sender::Guest),
+                            )
+                            .unwrap();
+                        proxy::recorder::record::record_ret(
+                            Some("test:guest/tally/counter@0.1.0.get"),
+                            Some(&__ret),
+                            true,
+                        );
+                    }
+                    10usize => {
+                        let mut __live: Vec<String> = Vec::new();
+                        __live
+                            .extend(
+                                proxy::util::gamma::live(
+                                    &__ty(
+                                        proxy::util::gamma::Owner::Guest,
+                                        "test:guest/api@0.1.0.session",
+                                    ),
+                                ),
+                            );
+                        __live
+                            .extend(
+                                proxy::util::gamma::live(
+                                    &__ty(
+                                        proxy::util::gamma::Owner::Guest,
+                                        "test:guest/tally@0.1.0.counter",
+                                    ),
+                                ),
+                            );
+                        if __live.is_empty() {
+                            proxy::util::dialog::print(
+                                0,
+                                "No resource of the guest is live",
+                            );
+                            break 'call;
+                        }
+                        let i = proxy::util::dialog::read_select(
+                            0,
+                            "Select a resource to drop",
+                            &__live,
+                        ) as usize;
+                        let __label = __live[i].clone();
+                        proxy::recorder::record::record_drop(
+                            &format!("#{__label}"),
+                            true,
+                        );
+                        {
+                            let (__ty, __id) = proxy::util::gamma::take(&__label);
+                            #[allow(unreachable_patterns)]
+                            match __ty.name.as_str() {
+                                "test:guest/api@0.1.0.session" if matches!(
+                                    __ty.owner, proxy::util::gamma::Owner::Guest
+                                ) => {
+                                    drop(unsafe {
+                                        test::guest::api::Session::from_handle(__id)
+                                    })
+                                }
+                                "test:guest/tally@0.1.0.counter" if matches!(
+                                    __ty.owner, proxy::util::gamma::Owner::Guest
+                                ) => {
+                                    drop(unsafe {
+                                        test::guest::tally::Counter::from_handle(__id)
+                                    })
+                                }
+                                _ => {
+                                    __fail(
+                                        format!(
+                                            "#{} is a {}, which the host can't drop", & __label, __ty
+                                            .name
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    _ => unreachable!(),
                 }
-                2usize => {
-                    proxy::util::dialog::print(
-                        0,
-                        &format!("call export func {}", "test:guest/api@0.1.0.classify"),
-                    );
-                    let mut __params: Vec<String> = Vec::new();
-                    proxy::util::dialog::print(
-                        0,
-                        &format!("provide argument for {}: {}", stringify!(s), "shape"),
-                    );
-                    let s: test::guest::api::Shape = Dialog::read_value(0);
-                    __params.push(wasm_wave::to_string(&ToValue::to_value(&s)).unwrap());
-                    proxy::util::dialog::print(
-                        0,
-                        &format!(
-                            "export: {}({})", "test:guest/api@0.1.0.classify", __params
-                            .join(", ")
-                        ),
-                    );
-                    let _ = test::guest::api::classify(&s);
-                }
-                3usize => {
-                    proxy::util::dialog::print(
-                        0,
-                        &format!("call export func {}", "test:guest/api@0.1.0.begin"),
-                    );
-                    let mut __params: Vec<String> = Vec::new();
-                    proxy::util::dialog::print(
-                        0,
-                        &format!("provide argument for {}: {}", stringify!(c), "counter"),
-                    );
-                    let c: test::guest::api::Counter = Dialog::read_value(0);
-                    __params.push(wasm_wave::to_string(&ToValue::to_value(&c)).unwrap());
-                    proxy::util::dialog::print(
-                        0,
-                        &format!(
-                            "export: {}({})", "test:guest/api@0.1.0.begin", __params
-                            .join(", ")
-                        ),
-                    );
-                    let _ = test::guest::api::begin(c);
-                }
-                4usize => {
-                    proxy::util::dialog::print(
-                        0,
-                        &format!(
-                            "call export func {}", "new test:guest/api/session@0.1.0"
-                        ),
-                    );
-                    let mut __params: Vec<String> = Vec::new();
-                    proxy::util::dialog::print(
-                        0,
-                        &format!(
-                            "provide argument for {}: {}", stringify!(name), "string"
-                        ),
-                    );
-                    let name: String = Dialog::read_value(0);
-                    __params
-                        .push(wasm_wave::to_string(&ToValue::to_value(&name)).unwrap());
-                    proxy::util::dialog::print(
-                        0,
-                        &format!(
-                            "export: {}({})", "new test:guest/api/session@0.1.0",
-                            __params.join(", ")
-                        ),
-                    );
-                    let _ = test::guest::api::Session::new(&name);
-                }
-                5usize => {
-                    proxy::util::dialog::print(
-                        0,
-                        &format!(
-                            "call export func {}", "test:host/types@0.1.0.make-point"
-                        ),
-                    );
-                    let mut __params: Vec<String> = Vec::new();
-                    proxy::util::dialog::print(
-                        0,
-                        &format!("provide argument for {}: {}", stringify!(x), "s32"),
-                    );
-                    let x: i32 = Dialog::read_value(0);
-                    __params.push(wasm_wave::to_string(&ToValue::to_value(&x)).unwrap());
-                    proxy::util::dialog::print(
-                        0,
-                        &format!("provide argument for {}: {}", stringify!(y), "s32"),
-                    );
-                    let y: i32 = Dialog::read_value(0);
-                    __params.push(wasm_wave::to_string(&ToValue::to_value(&y)).unwrap());
-                    proxy::util::dialog::print(
-                        0,
-                        &format!(
-                            "export: {}({})", "test:host/types@0.1.0.make-point",
-                            __params.join(", ")
-                        ),
-                    );
-                    let _ = test::host::types::make_point(x, y);
-                }
-                6usize => {
-                    proxy::util::dialog::print(
-                        0,
-                        &format!("call export func {}", "test:host/types@0.1.0.check"),
-                    );
-                    let mut __params: Vec<String> = Vec::new();
-                    proxy::util::dialog::print(
-                        0,
-                        &format!("provide argument for {}: {}", stringify!(p), "perms"),
-                    );
-                    let p: test::host::types::Perms = Dialog::read_value(0);
-                    __params.push(wasm_wave::to_string(&ToValue::to_value(&p)).unwrap());
-                    proxy::util::dialog::print(
-                        0,
-                        &format!("provide argument for {}: {}", stringify!(c), "color"),
-                    );
-                    let c: test::host::types::Color = Dialog::read_value(0);
-                    __params.push(wasm_wave::to_string(&ToValue::to_value(&c)).unwrap());
-                    proxy::util::dialog::print(
-                        0,
-                        &format!(
-                            "export: {}({})", "test:host/types@0.1.0.check", __params
-                            .join(", ")
-                        ),
-                    );
-                    let _ = test::host::types::check(p, c);
-                }
-                7usize => {
-                    proxy::util::dialog::print(
-                        0,
-                        &format!("call export func {}", "test:host/types@0.1.0.open"),
-                    );
-                    let mut __params: Vec<String> = Vec::new();
-                    proxy::util::dialog::print(
-                        0,
-                        &format!(
-                            "provide argument for {}: {}", stringify!(name), "string"
-                        ),
-                    );
-                    let name: String = Dialog::read_value(0);
-                    __params
-                        .push(wasm_wave::to_string(&ToValue::to_value(&name)).unwrap());
-                    proxy::util::dialog::print(
-                        0,
-                        &format!(
-                            "export: {}({})", "test:host/types@0.1.0.open", __params
-                            .join(", ")
-                        ),
-                    );
-                    let _ = test::host::types::open(&name);
-                }
-                8usize => {
-                    proxy::util::dialog::print(
-                        0,
-                        &format!(
-                            "call export func {}", "new test:host/types/counter@0.1.0"
-                        ),
-                    );
-                    let mut __params: Vec<String> = Vec::new();
-                    proxy::util::dialog::print(
-                        0,
-                        &format!("provide argument for {}: {}", stringify!(start), "u32"),
-                    );
-                    let start: u32 = Dialog::read_value(0);
-                    __params
-                        .push(wasm_wave::to_string(&ToValue::to_value(&start)).unwrap());
-                    proxy::util::dialog::print(
-                        0,
-                        &format!(
-                            "export: {}({})", "new test:host/types/counter@0.1.0",
-                            __params.join(", ")
-                        ),
-                    );
-                    let _ = test::host::types::Counter::new(start);
-                }
-                9usize => {
-                    proxy::util::dialog::print(
-                        0,
-                        &format!(
-                            "call export func {}", "test:host/types/counter@0.1.0.merge"
-                        ),
-                    );
-                    let mut __params: Vec<String> = Vec::new();
-                    proxy::util::dialog::print(
-                        0,
-                        &format!(
-                            "provide argument for {}: {}", stringify!(a),
-                            "borrow<counter>"
-                        ),
-                    );
-                    let a: test::host::types::Counter = Dialog::read_value(0);
-                    __params.push(wasm_wave::to_string(&ToValue::to_value(&a)).unwrap());
-                    proxy::util::dialog::print(
-                        0,
-                        &format!("provide argument for {}: {}", stringify!(b), "counter"),
-                    );
-                    let b: test::host::types::Counter = Dialog::read_value(0);
-                    __params.push(wasm_wave::to_string(&ToValue::to_value(&b)).unwrap());
-                    proxy::util::dialog::print(
-                        0,
-                        &format!(
-                            "export: {}({})", "test:host/types/counter@0.1.0.merge",
-                            __params.join(", ")
-                        ),
-                    );
-                    let _ = test::host::types::Counter::merge(&a, b);
-                }
-                _ => unreachable!(),
             }
-            SCOPED_ALLOC
-                .with(|alloc| {
-                    alloc.borrow_mut().clear();
-                });
+            proxy::util::gamma::end_scope();
+            SCOPED_ALLOC.with(|alloc| alloc.borrow_mut().clear());
         }
     }
 }
@@ -278,53 +434,106 @@ impl<'a> ValueTyped for &'a test::guest::api::Session {
 }
 impl ToValue for test::guest::api::Session {
     fn to_value(&self) -> Value {
-        let label = format!("{}-{}", "session", self.handle());
-        Value::make_handle(label.into())
+        unreachable!("a resource's trace form comes from Γ's rules")
     }
 }
 impl<'a> ToValue for &'a test::guest::api::Session {
     fn to_value(&self) -> Value {
-        let label = format!("borrow-{}-{}", "session", self.handle());
-        Value::make_handle(label.into())
+        unreachable!("a resource's trace form comes from Γ's rules")
     }
 }
 impl ToRust<test::guest::api::Session> for Value {
     fn to_rust(&self) -> test::guest::api::Session {
-        let label = self.unwrap_handle();
-        let handle = label
-            .strip_prefix(&format!("{}-", "session"))
-            .and_then(|s| s.parse::<u32>().ok())
-            .expect("invalid handle label");
-        {
-            fn cannot_mock<T>() -> T {
-                unimplemented!("cannot mock `session`, a resource of the main component")
-            }
-            let _ = handle;
-            cannot_mock()
+        let label = __label(self, false);
+        unsafe {
+            test::guest::api::Session::from_handle(
+                proxy::util::gamma::consume(
+                    &label,
+                    &__ty(
+                        proxy::util::gamma::Owner::Guest,
+                        "test:guest/api@0.1.0.session",
+                    ),
+                ),
+            )
         }
     }
 }
 impl<'a> ToRust<&'a test::guest::api::Session> for Value {
+    #[allow(unreachable_code, unused_variables)]
     fn to_rust(&self) -> &'a test::guest::api::Session {
-        let label = self.unwrap_handle();
-        let handle = label
-            .strip_prefix(&format!("borrow-{}-", "session"))
-            .and_then(|s| s.parse::<u32>().ok())
-            .expect("invalid handle label");
-        SCOPED_ALLOC
-            .with(|alloc| {
-                let mut alloc = alloc.borrow_mut();
-                alloc
-                    .alloc({
-                        fn cannot_mock<T>() -> T {
-                            unimplemented!(
-                                "cannot mock `session`, a resource of the main component"
-                            )
-                        }
-                        let _ = handle;
-                        cannot_mock()
-                    })
-            })
+        let label = __label(self, true);
+        {
+            let __r = unsafe {
+                test::guest::api::Session::from_handle(
+                    proxy::util::gamma::lookup(
+                        &label,
+                        &__ty(
+                            proxy::util::gamma::Owner::Guest,
+                            "test:guest/api@0.1.0.session",
+                        ),
+                    ),
+                )
+            };
+            &**SCOPED_ALLOC
+                .with(|alloc| alloc.borrow_mut().alloc(std::mem::ManuallyDrop::new(__r)))
+        }
+    }
+}
+impl ValueTyped for test::guest::tally::Counter {
+    fn value_type() -> Type {
+        Type::handle("counter")
+    }
+}
+impl<'a> ValueTyped for &'a test::guest::tally::Counter {
+    fn value_type() -> Type {
+        Type::handle("counter")
+    }
+}
+impl ToValue for test::guest::tally::Counter {
+    fn to_value(&self) -> Value {
+        unreachable!("a resource's trace form comes from Γ's rules")
+    }
+}
+impl<'a> ToValue for &'a test::guest::tally::Counter {
+    fn to_value(&self) -> Value {
+        unreachable!("a resource's trace form comes from Γ's rules")
+    }
+}
+impl ToRust<test::guest::tally::Counter> for Value {
+    fn to_rust(&self) -> test::guest::tally::Counter {
+        let label = __label(self, false);
+        unsafe {
+            test::guest::tally::Counter::from_handle(
+                proxy::util::gamma::consume(
+                    &label,
+                    &__ty(
+                        proxy::util::gamma::Owner::Guest,
+                        "test:guest/tally@0.1.0.counter",
+                    ),
+                ),
+            )
+        }
+    }
+}
+impl<'a> ToRust<&'a test::guest::tally::Counter> for Value {
+    #[allow(unreachable_code, unused_variables)]
+    fn to_rust(&self) -> &'a test::guest::tally::Counter {
+        let label = __label(self, true);
+        {
+            let __r = unsafe {
+                test::guest::tally::Counter::from_handle(
+                    proxy::util::gamma::lookup(
+                        &label,
+                        &__ty(
+                            proxy::util::gamma::Owner::Guest,
+                            "test:guest/tally@0.1.0.counter",
+                        ),
+                    ),
+                )
+            };
+            &**SCOPED_ALLOC
+                .with(|alloc| alloc.borrow_mut().alloc(std::mem::ManuallyDrop::new(__r)))
+        }
     }
 }
 impl ValueTyped for test::host::types::Point {
@@ -477,43 +686,43 @@ impl<'a> ValueTyped for &'a test::host::types::Counter {
 }
 impl ToValue for test::host::types::Counter {
     fn to_value(&self) -> Value {
-        let label = format!("{}-{}", "counter", self.handle());
-        Value::make_handle(label.into())
+        unreachable!("a resource's trace form comes from Γ's rules")
     }
 }
 impl<'a> ToValue for &'a test::host::types::Counter {
     fn to_value(&self) -> Value {
-        let label = format!("borrow-{}-{}", "counter", self.handle());
-        Value::make_handle(label.into())
+        unreachable!("a resource's trace form comes from Γ's rules")
     }
 }
 impl ToRust<test::host::types::Counter> for Value {
     fn to_rust(&self) -> test::host::types::Counter {
-        let label = self.unwrap_handle();
-        let handle = label
-            .strip_prefix(&format!("{}-", "counter"))
-            .and_then(|s| s.parse::<u32>().ok())
-            .expect("invalid handle label");
-        proxy::conversion::conversion::get_mock_test_host_types_counter(handle)
+        let label = __label(self, false);
+        {
+            let __r = proxy::conversion::conversion::get_mock_test_host_types_counter();
+            proxy::util::gamma::bind(
+                &label,
+                &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+                proxy::conversion::conversion::get_id_test_host_types_counter(&__r),
+                false,
+            );
+            __r
+        }
     }
 }
 impl<'a> ToRust<&'a test::host::types::Counter> for Value {
+    #[allow(unreachable_code, unused_variables)]
     fn to_rust(&self) -> &'a test::host::types::Counter {
-        let label = self.unwrap_handle();
-        let handle = label
-            .strip_prefix(&format!("borrow-{}-", "counter"))
-            .and_then(|s| s.parse::<u32>().ok())
-            .expect("invalid handle label");
-        SCOPED_ALLOC
-            .with(|alloc| {
-                let mut alloc = alloc.borrow_mut();
-                alloc
-                    .alloc(
-                        proxy::conversion::conversion::get_mock_test_host_types_counter(
-                            handle,
-                        ),
-                    )
-            })
+        let label = __label(self, true);
+        {
+            let __r = proxy::conversion::conversion::get_mock_test_host_types_counter();
+            proxy::util::gamma::bind(
+                &label,
+                &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+                proxy::conversion::conversion::get_id_test_host_types_counter(&__r),
+                true,
+            );
+            SCOPED_ALLOC.with(|alloc| alloc.borrow_mut().alloc(__r))
+        }
     }
 }
 #[allow(unused_imports)]
@@ -553,271 +762,308 @@ impl Drop for ScopedAlloc {
         self.clear();
     }
 }
-#[derive(Default, Debug)]
+/// The representation of a host resource the host side mocks. The mock doesn't
+/// carry its label or type: Γ binds its label to its identity `id`.
+#[derive(Debug)]
+#[allow(dead_code)]
 struct MockedResource {
-    handle: u32,
-    name: String,
+    /// Its identity: from a counter in the imports component, never reused.
+    id: u32,
+}
+thread_local! {
+    static LAST_MOCK_ID : std::cell::Cell < u32 > = const { std::cell::Cell::new(0) };
+}
+#[allow(dead_code)]
+impl MockedResource {
+    fn new() -> Self {
+        let id = LAST_MOCK_ID
+            .with(|last| {
+                last.set(last.get() + 1);
+                last.get()
+            });
+        Self { id }
+    }
 }
 impl ValueTyped for MockedResource {
     fn value_type() -> Type {
         Type::handle("mocked-resource")
     }
 }
-impl ToValue for MockedResource {
-    fn to_value(&self) -> Value {
-        let label = format!("{}-{}", self.name, self.handle);
-        Value::make_handle(label.into())
-    }
-}
-impl ValueTyped for &MockedResource {
-    fn value_type() -> Type {
-        Type::handle("mocked-resource")
-    }
-}
-impl ToValue for &MockedResource {
-    fn to_value(&self) -> Value {
-        let label = format!("borrow-{}-{}", self.name, self.handle);
-        Value::make_handle(label.into())
-    }
-}
-impl ToRust<MockedResource> for Value {
-    fn to_rust(&self) -> MockedResource {
-        let label = self.unwrap_handle();
-        let (name, handle) = label
-            .rsplit_once('-')
-            .and_then(|(name, handle_str)| {
-                handle_str.parse::<u32>().ok().map(|h| (name.to_string(), h))
-            })
-            .expect("invalid handle label");
-        MockedResource { handle, name }
-    }
-}
 impl Dialog for test::guest::api::Session {
-    fn read_value(_dep: u32) -> Self {
-        let handle = HANDLE_ID
-            .with(|id| {
-                let mut id = id.borrow_mut();
-                let current_id = *id;
-                *id += 1;
-                current_id
-            });
-        {
-            fn cannot_mock<T>() -> T {
-                unimplemented!("cannot mock `session`, a resource of the main component")
-            }
-            let _ = handle;
-            cannot_mock()
-        }
+    #[allow(unused_variables)]
+    fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
+        __select_live(
+            dep,
+            used,
+            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/api@0.1.0.session"),
+            "session",
+            false,
+        )
     }
 }
 impl<'a> Dialog for &'a test::guest::api::Session {
-    fn read_value(_dep: u32) -> Self {
-        let handle = HANDLE_ID
-            .with(|id| {
-                let mut id = id.borrow_mut();
-                let current_id = *id;
-                *id += 1;
-                current_id
-            });
-        SCOPED_ALLOC
-            .with(|alloc| {
-                let mut alloc = alloc.borrow_mut();
-                alloc
-                    .alloc({
-                        fn cannot_mock<T>() -> T {
-                            unimplemented!(
-                                "cannot mock `session`, a resource of the main component"
-                            )
-                        }
-                        let _ = handle;
-                        cannot_mock()
-                    })
-            })
+    #[allow(unused_variables)]
+    fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
+        __select_live(
+            dep,
+            used,
+            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/api@0.1.0.session"),
+            "session",
+            true,
+        )
+    }
+}
+impl Dialog for test::guest::tally::Counter {
+    #[allow(unused_variables)]
+    fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
+        __select_live(
+            dep,
+            used,
+            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
+            "counter",
+            false,
+        )
+    }
+}
+impl<'a> Dialog for &'a test::guest::tally::Counter {
+    #[allow(unused_variables)]
+    fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
+        __select_live(
+            dep,
+            used,
+            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
+            "counter",
+            true,
+        )
     }
 }
 impl Dialog for test::host::types::Point {
-    fn read_value(dep: u32) -> Self {
+    fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
         proxy::util::dialog::print(
             dep,
             &format!("provide value for struct {}", "test:host/types@0.1.0.point"),
         );
+        let mut fields = Vec::new();
         proxy::util::dialog::print(
             dep + 1,
             &format!("provide value for field {}: {}", "x", "s32"),
         );
-        let x = Dialog::read_value(dep + 1);
+        fields.push(("x", <i32 as Dialog>::read_value(dep + 1, used)?));
         proxy::util::dialog::print(
             dep + 1,
             &format!("provide value for field {}: {}", "y", "s32"),
         );
-        let y = Dialog::read_value(dep + 1);
+        fields.push(("y", <i32 as Dialog>::read_value(dep + 1, used)?));
         proxy::util::dialog::print(
             dep + 1,
             &format!("provide value for field {}: {}", "label", "option<string>"),
         );
-        let label = Dialog::read_value(dep + 1);
-        Self { x, y, label }
+        fields
+            .push((
+                "label",
+                <::core::option::Option<String> as Dialog>::read_value(dep + 1, used)?,
+            ));
+        Some(Value::make_record(&Self::value_type(), fields).unwrap())
     }
 }
 impl Dialog for test::host::types::Shape {
-    fn read_value(dep: u32) -> Self {
+    fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
+        let cases = ["circle", "rect", "HTTP-error", "empty"];
+        let names: Vec<String> = cases.iter().map(|c| c.to_string()).collect();
         let idx = proxy::util::dialog::read_select(
             dep,
             &format!("Select a variant for {}", "test:host/types@0.1.0.shape"),
-            &[
-                "circle".to_string(),
-                "rect".to_string(),
-                "HTTP-error".to_string(),
-                "empty".to_string(),
-            ],
+            &names,
         ) as usize;
-        match idx {
-            0usize => test::host::types::Shape::Circle(Dialog::read_value(dep + 1)),
-            1usize => test::host::types::Shape::Rect(Dialog::read_value(dep + 1)),
-            2usize => test::host::types::Shape::HttpError(Dialog::read_value(dep + 1)),
-            3usize => test::host::types::Shape::Empty,
+        let payload = match idx {
+            0usize => Some(<u32 as Dialog>::read_value(dep + 1, used)?),
+            1usize => {
+                Some(<test::host::types::Point as Dialog>::read_value(dep + 1, used)?)
+            }
+            2usize => Some(<String as Dialog>::read_value(dep + 1, used)?),
+            3usize => None,
             _ => unreachable!(),
-        }
+        };
+        Some(Value::make_variant(&Self::value_type(), cases[idx], payload).unwrap())
     }
 }
 impl Dialog for test::host::types::Color {
-    fn read_value(dep: u32) -> Self {
+    fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
+        let cases = ["red", "green", "DNS-blue"];
+        let names: Vec<String> = cases.iter().map(|c| c.to_string()).collect();
         let idx = proxy::util::dialog::read_select(
             dep,
             &format!("Select a variant for {}", "test:host/types@0.1.0.color"),
-            &["red".to_string(), "green".to_string(), "DNS-blue".to_string()],
+            &names,
         ) as usize;
-        match idx {
-            0usize => test::host::types::Color::Red,
-            1usize => test::host::types::Color::Green,
-            2usize => test::host::types::Color::DnsBlue,
+        let payload = match idx {
+            0usize => None,
+            1usize => None,
+            2usize => None,
             _ => unreachable!(),
-        }
+        };
+        Some(Value::make_variant(&Self::value_type(), cases[idx], payload).unwrap())
     }
 }
 impl Dialog for test::host::types::Perms {
-    fn read_value(dep: u32) -> Self {
+    fn read_value(dep: u32, _used: &mut Vec<String>) -> Option<Value> {
+        let names = ["read", "write", "exec"];
+        let items: Vec<String> = names.iter().map(|n| n.to_string()).collect();
         let selections = proxy::util::dialog::read_multi_select(
             dep,
             &format!("Select flags for {}", "test:host/types@0.1.0.perms"),
-            &["read".to_string(), "write".to_string(), "exec".to_string()],
+            &items,
         );
-        let mut res = test::host::types::Perms::empty();
-        for idx in selections {
-            match idx as usize {
-                0usize => res |= test::host::types::Perms::READ,
-                1usize => res |= test::host::types::Perms::WRITE,
-                2usize => res |= test::host::types::Perms::EXEC,
-                _ => unreachable!(),
-            }
-        }
-        res
+        let flags: Vec<&str> = selections.iter().map(|i| names[*i as usize]).collect();
+        Some(Value::make_flags(&Self::value_type(), flags).unwrap())
     }
 }
 impl Dialog for test::host::types::Counter {
-    fn read_value(_dep: u32) -> Self {
-        let handle = HANDLE_ID
-            .with(|id| {
-                let mut id = id.borrow_mut();
-                let current_id = *id;
-                *id += 1;
-                current_id
-            });
-        proxy::conversion::conversion::get_mock_test_host_types_counter(handle)
+    #[allow(unused_variables)]
+    fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
+        Some(
+            __handle_value(
+                false,
+                &proxy::util::gamma::fresh(
+                    &__ty(
+                        proxy::util::gamma::Owner::Host,
+                        "test:host/types@0.1.0.counter",
+                    ),
+                ),
+            ),
+        )
     }
 }
 impl<'a> Dialog for &'a test::host::types::Counter {
-    fn read_value(_dep: u32) -> Self {
-        let handle = HANDLE_ID
-            .with(|id| {
-                let mut id = id.borrow_mut();
-                let current_id = *id;
-                *id += 1;
-                current_id
-            });
-        SCOPED_ALLOC
-            .with(|alloc| {
-                let mut alloc = alloc.borrow_mut();
-                alloc
-                    .alloc(
-                        proxy::conversion::conversion::get_mock_test_host_types_counter(
-                            handle,
-                        ),
-                    )
-            })
+    #[allow(unused_variables)]
+    fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
+        Some(
+            __handle_value(
+                true,
+                &proxy::util::gamma::fresh(
+                    &__ty(
+                        proxy::util::gamma::Owner::Host,
+                        "test:host/types@0.1.0.counter",
+                    ),
+                ),
+            ),
+        )
     }
 }
-trait Dialog {
-    fn read_value(dep: u32) -> Self;
+/// Reads a value of the type from the user, in trace form. Its labels are chosen, not
+/// yet bound: Γ changes only when the call elaborates the value. `used` holds the
+/// guest resources the call already uses, so that it doesn't pass one twice. `None`
+/// if a guest resource it needs isn't live: the call is then skipped.
+trait Dialog: ValueTyped {
+    fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value>;
 }
-thread_local! {
-    static HANDLE_ID : std::cell::RefCell < u32 > = std::cell::RefCell::new(1);
-}
-impl Dialog for () {
-    fn read_value(_dep: u32) -> Self {
-        ()
+/// The user picks a live label of the guest's `ty` that the call hasn't used.
+#[allow(dead_code)]
+fn __select_live(
+    dep: u32,
+    used: &mut Vec<String>,
+    ty: &proxy::util::gamma::ResourceType,
+    name: &str,
+    borrow: bool,
+) -> Option<Value> {
+    let live: Vec<String> = proxy::util::gamma::live(ty)
+        .into_iter()
+        .filter(|label| !used.contains(label))
+        .collect();
+    if live.is_empty() {
+        proxy::util::dialog::print(
+            dep,
+            &format!("No {name} is live that the call doesn't use already"),
+        );
+        return None;
     }
+    let i = proxy::util::dialog::read_select(dep, &format!("Select a {name}"), &live)
+        as usize;
+    used.push(live[i].clone());
+    Some(__handle_value(borrow, &live[i]))
 }
 impl<T: Dialog> Dialog for Option<T> {
-    fn read_value(dep: u32) -> Self {
+    fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
         let selection = proxy::util::dialog::read_select(
             dep,
             "Select an option tag",
             &["none".to_string(), "some".to_string()],
         );
-        if selection == 0 { None } else { Some(Dialog::read_value(dep + 1)) }
+        let val = if selection != 0 {
+            Some(T::read_value(dep + 1, used)?)
+        } else {
+            None
+        };
+        Some(Value::make_option(&Self::value_type(), val).unwrap())
     }
 }
 impl<T: Dialog + 'static> Dialog for Vec<T> {
-    fn read_value(dep: u32) -> Self {
+    fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
         use std::any::TypeId;
         if TypeId::of::<T>() == TypeId::of::<u8>() {
-            let hex = proxy::util::dialog::read_raw_string(
+            let text = proxy::util::dialog::read_raw_string(
                 dep,
                 "Enter a string as list<u8>",
             );
-            let bytes = hex.into_bytes();
-            unsafe { std::mem::transmute::<Vec<u8>, Vec<T>>(bytes) }
+            Some(text.into_bytes().to_value())
         } else {
             let len = proxy::util::dialog::read_num(dep, "Enter the length of the list");
-            (0..len).map(|_| Dialog::read_value(dep + 1)).collect()
+            let items = (0..len)
+                .map(|_| T::read_value(dep + 1, used))
+                .collect::<Option<Vec<_>>>()?;
+            Some(Value::make_list(&Self::value_type(), items).unwrap())
         }
     }
 }
-impl<O: Dialog, E: Dialog> Dialog for Result<O, E> {
-    fn read_value(dep: u32) -> Self {
-        let selection = proxy::util::dialog::read_select(
-            dep,
-            "Select result",
-            &["ok".to_string(), "err".to_string()],
-        );
-        if selection == 0 {
-            Ok(Dialog::read_value(dep + 1))
+#[allow(dead_code)]
+fn __read_result_case(dep: u32) -> bool {
+    proxy::util::dialog::read_select(
+        dep,
+        "Select result",
+        &["ok".to_string(), "err".to_string()],
+    ) == 0
+}
+impl<T: Dialog, U: Dialog> Dialog for core::result::Result<T, U> {
+    fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
+        let val = if __read_result_case(dep) {
+            Ok(Some(T::read_value(dep + 1, used)?))
         } else {
-            Err(Dialog::read_value(dep + 1))
-        }
+            Err(Some(U::read_value(dep + 1, used)?))
+        };
+        Some(Value::make_result(&Self::value_type(), val).unwrap())
     }
 }
-impl Dialog for MockedResource {
-    fn read_value(_dep: u32) -> Self {
-        let handle = HANDLE_ID
-            .with(|id| {
-                let mut id = id.borrow_mut();
-                let current_id = *id;
-                *id += 1;
-                current_id
-            });
-        Self {
-            handle,
-            name: "mocked-resource".to_string(),
-        }
+impl<U: Dialog> Dialog for core::result::Result<(), U> {
+    fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
+        let val = if __read_result_case(dep) {
+            Ok(None)
+        } else {
+            Err(Some(U::read_value(dep + 1, used)?))
+        };
+        Some(Value::make_result(&Self::value_type(), val).unwrap())
+    }
+}
+impl<T: Dialog> Dialog for core::result::Result<T, ()> {
+    fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
+        let val = if __read_result_case(dep) {
+            Ok(Some(T::read_value(dep + 1, used)?))
+        } else {
+            Err(None)
+        };
+        Some(Value::make_result(&Self::value_type(), val).unwrap())
+    }
+}
+impl Dialog for core::result::Result<(), ()> {
+    fn read_value(dep: u32, _used: &mut Vec<String>) -> Option<Value> {
+        let val = if __read_result_case(dep) { Ok(None) } else { Err(None) };
+        Some(Value::make_result(&Self::value_type(), val).unwrap())
     }
 }
 macro_rules! impl_dialog_primitive {
     ($($ty:ty => $read_fn:ident),* $(,)?) => {
-        $(impl Dialog for $ty { fn read_value(dep : u32) -> Self { let wave =
-        proxy::util::dialog:: $read_fn (dep); let ret : Value = wasm_wave::from_str(& <
-        Self as ValueTyped > ::value_type(), & wave).unwrap(); ret.to_rust() } })*
+        $(impl Dialog for $ty { fn read_value(dep : u32, _used : & mut Vec < String >) ->
+        Option < Value > { Some(__parse(& < Self as ValueTyped > ::value_type(), &
+        proxy::util::dialog:: $read_fn (dep))) } })*
     };
 }
 impl_dialog_primitive! {
@@ -825,17 +1071,741 @@ impl_dialog_primitive! {
     i8 => read_s8, i16 => read_s16, i32 => read_s32, i64 => read_s64, f32 => read_f32,
     f64 => read_f64, char => read_char, String => read_string,
 }
-macro_rules! impl_dialog_tuple {
-    ($($T:ident),+) => {
-        impl < $($T : Dialog),+ > Dialog for ($($T,)+) { fn read_value(dep : u32) -> Self
-        { ($($T ::read_value(dep + 1),)+) } }
+impl<T0: Dialog> Dialog for (T0,) {
+    fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
+        let vals = vec![T0::read_value(dep + 1, used) ?];
+        Some(Value::make_tuple(&Self::value_type(), vals).unwrap())
+    }
+}
+impl<T0: Dialog, T1: Dialog> Dialog for (T0, T1) {
+    fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
+        let vals = vec![
+            T0::read_value(dep + 1, used) ?, T1::read_value(dep + 1, used) ?
+        ];
+        Some(Value::make_tuple(&Self::value_type(), vals).unwrap())
+    }
+}
+impl<T0: Dialog, T1: Dialog, T2: Dialog> Dialog for (T0, T1, T2) {
+    fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
+        let vals = vec![
+            T0::read_value(dep + 1, used) ?, T1::read_value(dep + 1, used) ?,
+            T2::read_value(dep + 1, used) ?
+        ];
+        Some(Value::make_tuple(&Self::value_type(), vals).unwrap())
+    }
+}
+impl<T0: Dialog, T1: Dialog, T2: Dialog, T3: Dialog> Dialog for (T0, T1, T2, T3) {
+    fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
+        let vals = vec![
+            T0::read_value(dep + 1, used) ?, T1::read_value(dep + 1, used) ?,
+            T2::read_value(dep + 1, used) ?, T3::read_value(dep + 1, used) ?
+        ];
+        Some(Value::make_tuple(&Self::value_type(), vals).unwrap())
+    }
+}
+impl<T0: Dialog, T1: Dialog, T2: Dialog, T3: Dialog, T4: Dialog> Dialog
+for (T0, T1, T2, T3, T4) {
+    fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
+        let vals = vec![
+            T0::read_value(dep + 1, used) ?, T1::read_value(dep + 1, used) ?,
+            T2::read_value(dep + 1, used) ?, T3::read_value(dep + 1, used) ?,
+            T4::read_value(dep + 1, used) ?
+        ];
+        Some(Value::make_tuple(&Self::value_type(), vals).unwrap())
+    }
+}
+impl<T0: Dialog, T1: Dialog, T2: Dialog, T3: Dialog, T4: Dialog, T5: Dialog> Dialog
+for (T0, T1, T2, T3, T4, T5) {
+    fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
+        let vals = vec![
+            T0::read_value(dep + 1, used) ?, T1::read_value(dep + 1, used) ?,
+            T2::read_value(dep + 1, used) ?, T3::read_value(dep + 1, used) ?,
+            T4::read_value(dep + 1, used) ?, T5::read_value(dep + 1, used) ?
+        ];
+        Some(Value::make_tuple(&Self::value_type(), vals).unwrap())
+    }
+}
+impl<
+    T0: Dialog,
+    T1: Dialog,
+    T2: Dialog,
+    T3: Dialog,
+    T4: Dialog,
+    T5: Dialog,
+    T6: Dialog,
+> Dialog for (T0, T1, T2, T3, T4, T5, T6) {
+    fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
+        let vals = vec![
+            T0::read_value(dep + 1, used) ?, T1::read_value(dep + 1, used) ?,
+            T2::read_value(dep + 1, used) ?, T3::read_value(dep + 1, used) ?,
+            T4::read_value(dep + 1, used) ?, T5::read_value(dep + 1, used) ?,
+            T6::read_value(dep + 1, used) ?
+        ];
+        Some(Value::make_tuple(&Self::value_type(), vals).unwrap())
+    }
+}
+impl<
+    T0: Dialog,
+    T1: Dialog,
+    T2: Dialog,
+    T3: Dialog,
+    T4: Dialog,
+    T5: Dialog,
+    T6: Dialog,
+    T7: Dialog,
+> Dialog for (T0, T1, T2, T3, T4, T5, T6, T7) {
+    fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
+        let vals = vec![
+            T0::read_value(dep + 1, used) ?, T1::read_value(dep + 1, used) ?,
+            T2::read_value(dep + 1, used) ?, T3::read_value(dep + 1, used) ?,
+            T4::read_value(dep + 1, used) ?, T5::read_value(dep + 1, used) ?,
+            T6::read_value(dep + 1, used) ?, T7::read_value(dep + 1, used) ?
+        ];
+        Some(Value::make_tuple(&Self::value_type(), vals).unwrap())
+    }
+}
+impl Relate for test::guest::api::Session {
+    const HAS: bool = true;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        __relate_resource(
+            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/api@0.1.0.session"),
+            self.handle(),
+            false,
+            s,
+            e,
+        )
+    }
+}
+impl<'a> Relate for &'a test::guest::api::Session {
+    const HAS: bool = true;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        __relate_resource(
+            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/api@0.1.0.session"),
+            self.handle(),
+            true,
+            s,
+            e,
+        )
+    }
+}
+impl Relate for test::guest::tally::Counter {
+    const HAS: bool = true;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        __relate_resource(
+            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
+            self.handle(),
+            false,
+            s,
+            e,
+        )
+    }
+}
+impl<'a> Relate for &'a test::guest::tally::Counter {
+    const HAS: bool = true;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        __relate_resource(
+            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
+            self.handle(),
+            true,
+            s,
+            e,
+        )
+    }
+}
+impl Relate for test::host::types::Point {
+    const HAS: bool = false || <i32 as Relate>::HAS || <i32 as Relate>::HAS
+        || <::core::option::Option<String> as Relate>::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let fields = e
+            .map(|e| {
+                e.unwrap_record()
+                    .map(|(k, v)| (k.into_owned(), v.into_owned()))
+                    .collect::<std::collections::BTreeMap<_, _>>()
+            });
+        let ty = Self::value_type();
+        let fields = vec![
+            ("x", self.x.relate(s, __field(& fields, "x"))), ("y", self.y.relate(s,
+            __field(& fields, "y"))), ("label", self.label.relate(s, __field(& fields,
+            "label")))
+        ];
+        Value::make_record(&ty, fields).unwrap()
+    }
+}
+impl Relate for test::host::types::Shape {
+    const HAS: bool = false || <u32 as Relate>::HAS
+        || <test::host::types::Point as Relate>::HAS || <String as Relate>::HAS;
+    #[allow(unused_variables)]
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let ty = Self::value_type();
+        let ev = e
+            .map(|e| {
+                let (case, p) = e.unwrap_variant();
+                (case.into_owned(), p.map(|p| p.into_owned()))
+            });
+        match self {
+            Self::Circle(x) => {
+                let p = __case(&ev, "circle", true);
+                Value::make_variant(&ty, "circle", Some(x.relate(s, p)))
+            }
+            Self::Rect(x) => {
+                let p = __case(&ev, "rect", true);
+                Value::make_variant(&ty, "rect", Some(x.relate(s, p)))
+            }
+            Self::HttpError(x) => {
+                let p = __case(&ev, "HTTP-error", true);
+                Value::make_variant(&ty, "HTTP-error", Some(x.relate(s, p)))
+            }
+            Self::Empty => {
+                __case(&ev, "empty", false);
+                Value::make_variant(&ty, "empty", None)
+            }
+        }
+            .unwrap()
+    }
+}
+impl Relate for test::host::types::Color {
+    const HAS: bool = false;
+    #[allow(unused_variables)]
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let ty = Self::value_type();
+        let ev = e
+            .map(|e| {
+                let (case, p) = e.unwrap_variant();
+                (case.into_owned(), p.map(|p| p.into_owned()))
+            });
+        match self {
+            Self::Red => {
+                __case(&ev, "red", false);
+                Value::make_variant(&ty, "red", None)
+            }
+            Self::Green => {
+                __case(&ev, "green", false);
+                Value::make_variant(&ty, "green", None)
+            }
+            Self::DnsBlue => {
+                __case(&ev, "DNS-blue", false);
+                Value::make_variant(&ty, "DNS-blue", None)
+            }
+        }
+            .unwrap()
+    }
+}
+impl Relate for test::host::types::Perms {}
+impl Relate for test::host::types::Counter {
+    const HAS: bool = true;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        __relate_resource(
+            &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+            proxy::conversion::conversion::get_id_test_host_types_counter(self),
+            false,
+            s,
+            e,
+        )
+    }
+}
+impl<'a> Relate for &'a test::host::types::Counter {
+    const HAS: bool = true;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        __relate_resource(
+            &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+            proxy::conversion::conversion::get_id_test_host_types_counter(self),
+            true,
+            s,
+            e,
+        )
+    }
+}
+/// The side that sends a value.
+#[allow(dead_code)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Sender {
+    Guest,
+    Host,
+}
+#[allow(dead_code)]
+fn __ty(
+    owner: proxy::util::gamma::Owner,
+    name: &str,
+) -> proxy::util::gamma::ResourceType {
+    proxy::util::gamma::ResourceType {
+        owner,
+        name: name.to_string(),
+    }
+}
+/// Traps with `message`, which the component holding Γ prints: the generated
+/// components' own panics have no message.
+#[allow(dead_code)]
+fn __fail(message: String) -> ! {
+    proxy::util::gamma::fail(&message);
+    unreachable!()
+}
+#[allow(dead_code)]
+fn __parse(ty: &Type, wave: &str) -> Value {
+    wasm_wave::from_str(ty, wave)
+        .unwrap_or_else(|err| __fail(format!("invalid value {wave}: {err}")))
+}
+#[allow(dead_code)]
+fn __handle_value(borrow: bool, label: &str) -> Value {
+    let label = if borrow { format!("borrow-{label}") } else { label.to_string() };
+    Value::make_handle(label.into())
+}
+/// The label of a handle value in the trace, which must be own or a borrow.
+#[allow(dead_code)]
+fn __label(e: &Value, borrow: bool) -> String {
+    let label = e.unwrap_handle();
+    let (is_borrow, label) = match label.strip_prefix("borrow-") {
+        Some(label) => (true, label.to_string()),
+        None => (false, label.to_string()),
+    };
+    if is_borrow != borrow {
+        let kind = |b| if b { "a borrow" } else { "an own handle" };
+        __fail(
+            format!(
+                "the trace has {} #{label}, where the guest has {}", kind(is_borrow),
+                kind(borrow)
+            ),
+        );
+    }
+    label
+}
+/// A value without resources: Check requires it to equal the trace's, by WAVE text.
+#[allow(dead_code)]
+fn __leaf(actual: Value, e: Option<&Value>) -> Value {
+    if let Some(e) = e {
+        let actual = wasm_wave::to_string(&actual).unwrap();
+        let expected = wasm_wave::to_string(e).unwrap();
+        if actual != expected {
+            __fail(format!("expected {expected}, the guest sent {actual}"));
+        }
+    }
+    actual
+}
+/// The resource rules (Bind, Lend, Move, Borrow) for an occurrence of the resource
+/// `id` of type `ty`, sent by `s`. With `e`, the trace's value, the label comes from
+/// it (Check); otherwise from Γ (Synth). Returns the occurrence's handle value.
+#[allow(dead_code)]
+fn __relate_resource(
+    ty: &proxy::util::gamma::ResourceType,
+    id: u32,
+    borrow: bool,
+    s: Sender,
+    e: Option<&Value>,
+) -> Value {
+    use proxy::util::gamma::Owner;
+    let owner_sends = matches!(
+        (ty.owner, s), (Owner::Host, Sender::Host) | (Owner::Guest, Sender::Guest)
+    );
+    let label = match e {
+        Some(e) => __label(e, borrow),
+        None if owner_sends => proxy::util::gamma::fresh(ty),
+        None => {
+            proxy::util::gamma::label_of(ty, id)
+                .unwrap_or_else(|| {
+                    __fail(format!("the guest sent a {} that has no label", ty.name))
+                })
+        }
+    };
+    let check = |found: u32| {
+        if found != id {
+            let sent = proxy::util::gamma::label_of(ty, id)
+                .map(|l| format!("#{l}"))
+                .unwrap_or_else(|| "a resource without a label".to_string());
+            __fail(format!("the trace has #{label}, the guest sent {sent}"));
+        }
+    };
+    match (owner_sends, borrow) {
+        (true, false) => proxy::util::gamma::bind(&label, ty, id, false),
+        (true, true) if s == Sender::Host => {
+            proxy::util::gamma::bind(&label, ty, id, true)
+        }
+        (true, true) => {
+            __fail(format!("the guest lends its own #{label}, which WIT can't express"))
+        }
+        (false, false) => check(proxy::util::gamma::consume(&label, ty)),
+        (false, true) => check(proxy::util::gamma::lookup(&label, ty)),
+    }
+    __handle_value(borrow, &label)
+}
+/// The trace's field `name`, when there is a trace.
+#[allow(dead_code)]
+fn __field<'a>(
+    fields: &'a Option<std::collections::BTreeMap<String, Value>>,
+    name: &str,
+) -> Option<&'a Value> {
+    fields
+        .as_ref()
+        .map(|fields| {
+            fields
+                .get(name)
+                .unwrap_or_else(|| __fail(format!("the trace has no field {name}")))
+        })
+}
+/// The trace's payload of `case`, when there is a trace, which must have that case.
+#[allow(dead_code)]
+fn __case<'a>(
+    ev: &'a Option<(String, Option<Value>)>,
+    case: &str,
+    payload: bool,
+) -> Option<&'a Value> {
+    let (c, p) = ev.as_ref()?;
+    if c != case {
+        __fail(format!("expected {c}, the guest sent {case}"));
+    }
+    match (p, payload) {
+        (Some(p), true) => Some(p),
+        (None, false) => None,
+        _ => __fail(format!("the payloads of {case} differ")),
+    }
+}
+/// The trace's element `i`, when there is a trace.
+#[allow(dead_code)]
+fn __item(items: &Option<Vec<Value>>, i: usize) -> Option<&Value> {
+    items.as_ref().map(|items| &items[i])
+}
+#[allow(dead_code)]
+fn __items(
+    e: Option<&Value>,
+    len: usize,
+    items: impl Fn(&Value) -> Vec<Value>,
+) -> Option<Vec<Value>> {
+    let items = items(e?);
+    if items.len() != len {
+        __fail(format!("expected {} items, the guest sent {len}", items.len()));
+    }
+    Some(items)
+}
+/// Relates a value S sends to the trace, applying Γ's rules to its occurrences.
+trait Relate: ToValue {
+    /// Whether a value of the type can contain a resource. Without one, the value is a
+    /// leaf.
+    const HAS: bool = false;
+    fn relate(&self, _s: Sender, e: Option<&Value>) -> Value {
+        __leaf(self.to_value(), e)
+    }
+    /// Check: the guest sent `self`, and the trace has `expected`.
+    #[allow(dead_code)]
+    fn check(&self, expected: &Value) {
+        self.relate(Sender::Guest, Some(expected));
+    }
+    /// Synth: `s` sent `self`; returns its trace form.
+    #[allow(dead_code)]
+    fn synth(&self, s: Sender) -> Value {
+        self.relate(s, None)
+    }
+}
+macro_rules! impl_relate_leaf {
+    ($($t:ty),*) => {
+        $(impl Relate for $t {})*
     };
 }
-impl_dialog_tuple!(T1);
-impl_dialog_tuple!(T1, T2);
-impl_dialog_tuple!(T1, T2, T3);
-impl_dialog_tuple!(T1, T2, T3, T4);
-impl_dialog_tuple!(T1, T2, T3, T4, T5);
-impl_dialog_tuple!(T1, T2, T3, T4, T5, T6);
-impl_dialog_tuple!(T1, T2, T3, T4, T5, T6, T7);
-impl_dialog_tuple!(T1, T2, T3, T4, T5, T6, T7, T8);
+impl_relate_leaf!(bool, u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, char, String);
+impl<'a> Relate for &'a str {}
+impl<T: Relate + ValueTyped> Relate for Vec<T> {
+    const HAS: bool = T::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let items = __items(
+            e,
+            self.len(),
+            |e| e.unwrap_list().map(|v| v.into_owned()).collect(),
+        );
+        let vals: Vec<Value> = self
+            .iter()
+            .enumerate()
+            .map(|(i, x)| x.relate(s, __item(&items, i)))
+            .collect();
+        Value::make_list(&Self::value_type(), vals).unwrap()
+    }
+}
+impl<T: Relate + ValueTyped> Relate for Option<T> {
+    const HAS: bool = T::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let inner = e.map(|e| e.unwrap_option().map(|v| v.into_owned()));
+        let val = match (self, &inner) {
+            (Some(x), None) => Some(x.relate(s, None)),
+            (Some(x), Some(Some(v))) => Some(x.relate(s, Some(v))),
+            (None, None | Some(None)) => None,
+            (Some(_), Some(None)) => {
+                __fail("expected none, the guest sent some".to_string())
+            }
+            (None, Some(Some(_))) => {
+                __fail("expected some, the guest sent none".to_string())
+            }
+        };
+        Value::make_option(&Self::value_type(), val).unwrap()
+    }
+}
+/// The trace's result, when there is a trace, which must have the same case.
+#[allow(dead_code)]
+fn __result(e: Option<&Value>, ok: bool) -> Option<Value> {
+    let r = e?.unwrap_result();
+    match (r, ok) {
+        (Ok(v), true) | (Err(v), false) => v.map(|v| v.into_owned()),
+        (Ok(_), false) => __fail("expected ok, the guest sent err".to_string()),
+        (Err(_), true) => __fail("expected err, the guest sent ok".to_string()),
+    }
+}
+impl<T: Relate + ValueTyped, U: Relate + ValueTyped> Relate for Result<T, U> {
+    const HAS: bool = T::HAS || U::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let val = match self {
+            Ok(x) => Ok(Some(x.relate(s, __result(e, true).as_ref()))),
+            Err(x) => Err(Some(x.relate(s, __result(e, false).as_ref()))),
+        };
+        Value::make_result(&Self::value_type(), val).unwrap()
+    }
+}
+impl<U: Relate + ValueTyped> Relate for Result<(), U> {
+    const HAS: bool = U::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let val = match self {
+            Ok(()) => {
+                __result(e, true);
+                Ok(None)
+            }
+            Err(x) => Err(Some(x.relate(s, __result(e, false).as_ref()))),
+        };
+        Value::make_result(&Self::value_type(), val).unwrap()
+    }
+}
+impl<T: Relate + ValueTyped> Relate for Result<T, ()> {
+    const HAS: bool = T::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let val = match self {
+            Ok(x) => Ok(Some(x.relate(s, __result(e, true).as_ref()))),
+            Err(()) => {
+                __result(e, false);
+                Err(None)
+            }
+        };
+        Value::make_result(&Self::value_type(), val).unwrap()
+    }
+}
+impl Relate for Result<(), ()> {}
+impl<T0: Relate + ValueTyped> Relate for (T0,) {
+    const HAS: bool = false || T0::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let items = __items(
+            e,
+            1usize,
+            |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
+        );
+        let vals = vec![self.0.relate(s, __item(& items, 0usize))];
+        Value::make_tuple(&Self::value_type(), vals).unwrap()
+    }
+}
+impl<T0: Relate + ValueTyped, T1: Relate + ValueTyped> Relate for (T0, T1) {
+    const HAS: bool = false || T0::HAS || T1::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let items = __items(
+            e,
+            2usize,
+            |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
+        );
+        let vals = vec![
+            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
+            1usize))
+        ];
+        Value::make_tuple(&Self::value_type(), vals).unwrap()
+    }
+}
+impl<T0: Relate + ValueTyped, T1: Relate + ValueTyped, T2: Relate + ValueTyped> Relate
+for (T0, T1, T2) {
+    const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let items = __items(
+            e,
+            3usize,
+            |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
+        );
+        let vals = vec![
+            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
+            1usize)), self.2.relate(s, __item(& items, 2usize))
+        ];
+        Value::make_tuple(&Self::value_type(), vals).unwrap()
+    }
+}
+impl<
+    T0: Relate + ValueTyped,
+    T1: Relate + ValueTyped,
+    T2: Relate + ValueTyped,
+    T3: Relate + ValueTyped,
+> Relate for (T0, T1, T2, T3) {
+    const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS || T3::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let items = __items(
+            e,
+            4usize,
+            |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
+        );
+        let vals = vec![
+            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
+            1usize)), self.2.relate(s, __item(& items, 2usize)), self.3.relate(s,
+            __item(& items, 3usize))
+        ];
+        Value::make_tuple(&Self::value_type(), vals).unwrap()
+    }
+}
+impl<
+    T0: Relate + ValueTyped,
+    T1: Relate + ValueTyped,
+    T2: Relate + ValueTyped,
+    T3: Relate + ValueTyped,
+    T4: Relate + ValueTyped,
+> Relate for (T0, T1, T2, T3, T4) {
+    const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS || T3::HAS || T4::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let items = __items(
+            e,
+            5usize,
+            |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
+        );
+        let vals = vec![
+            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
+            1usize)), self.2.relate(s, __item(& items, 2usize)), self.3.relate(s,
+            __item(& items, 3usize)), self.4.relate(s, __item(& items, 4usize))
+        ];
+        Value::make_tuple(&Self::value_type(), vals).unwrap()
+    }
+}
+impl<
+    T0: Relate + ValueTyped,
+    T1: Relate + ValueTyped,
+    T2: Relate + ValueTyped,
+    T3: Relate + ValueTyped,
+    T4: Relate + ValueTyped,
+    T5: Relate + ValueTyped,
+> Relate for (T0, T1, T2, T3, T4, T5) {
+    const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS || T3::HAS || T4::HAS
+        || T5::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let items = __items(
+            e,
+            6usize,
+            |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
+        );
+        let vals = vec![
+            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
+            1usize)), self.2.relate(s, __item(& items, 2usize)), self.3.relate(s,
+            __item(& items, 3usize)), self.4.relate(s, __item(& items, 4usize)), self.5
+            .relate(s, __item(& items, 5usize))
+        ];
+        Value::make_tuple(&Self::value_type(), vals).unwrap()
+    }
+}
+impl<
+    T0: Relate + ValueTyped,
+    T1: Relate + ValueTyped,
+    T2: Relate + ValueTyped,
+    T3: Relate + ValueTyped,
+    T4: Relate + ValueTyped,
+    T5: Relate + ValueTyped,
+    T6: Relate + ValueTyped,
+> Relate for (T0, T1, T2, T3, T4, T5, T6) {
+    const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS || T3::HAS || T4::HAS
+        || T5::HAS || T6::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let items = __items(
+            e,
+            7usize,
+            |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
+        );
+        let vals = vec![
+            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
+            1usize)), self.2.relate(s, __item(& items, 2usize)), self.3.relate(s,
+            __item(& items, 3usize)), self.4.relate(s, __item(& items, 4usize)), self.5
+            .relate(s, __item(& items, 5usize)), self.6.relate(s, __item(& items,
+            6usize))
+        ];
+        Value::make_tuple(&Self::value_type(), vals).unwrap()
+    }
+}
+impl<
+    T0: Relate + ValueTyped,
+    T1: Relate + ValueTyped,
+    T2: Relate + ValueTyped,
+    T3: Relate + ValueTyped,
+    T4: Relate + ValueTyped,
+    T5: Relate + ValueTyped,
+    T6: Relate + ValueTyped,
+    T7: Relate + ValueTyped,
+> Relate for (T0, T1, T2, T3, T4, T5, T6, T7) {
+    const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS || T3::HAS || T4::HAS
+        || T5::HAS || T6::HAS || T7::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let items = __items(
+            e,
+            8usize,
+            |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
+        );
+        let vals = vec![
+            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
+            1usize)), self.2.relate(s, __item(& items, 2usize)), self.3.relate(s,
+            __item(& items, 3usize)), self.4.relate(s, __item(& items, 4usize)), self.5
+            .relate(s, __item(& items, 5usize)), self.6.relate(s, __item(& items,
+            6usize)), self.7.relate(s, __item(& items, 7usize))
+        ];
+        Value::make_tuple(&Self::value_type(), vals).unwrap()
+    }
+}
+/// Check of an export's result against the trace's.
+#[allow(dead_code)]
+fn __check_ret<T: Relate + ValueTyped>(res: &T, wave: &str) {
+    res.check(&__parse(&T::value_type(), wave));
+}
+/// The label of the own handle value a drop has, e.g. `#session-2`.
+#[allow(dead_code)]
+fn __drop_label(handle: &str) -> String {
+    let label = handle.strip_prefix('#').unwrap_or(handle);
+    if label.starts_with("borrow-") {
+        __fail(format!("the trace drops a borrow, {handle}"));
+    }
+    label.to_string()
+}

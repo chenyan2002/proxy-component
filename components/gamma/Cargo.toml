@@ -1,0 +1,16 @@
+[package]
+name = "gamma-component"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+gamma = { path = "../../crates/gamma" }
+wit-bindgen.workspace = true
+libc-alloc = { path = "../../crates/libc-alloc", optional = true }
+
+[features]
+# Link with 1-byte wasm pages (see build.rs)
+one-byte-page = ["dep:libc-alloc"]

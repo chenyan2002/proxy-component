@@ -2,6 +2,8 @@ use std::collections::VecDeque;
 
 use serde::{Deserialize, Serialize};
 
+/// A trace entry. Values are WAVE strings, whose resources are handle values, e.g. `#x-1` or
+/// `#borrow-x-1` (see `docs/replay-labels.md`).
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum FuncCall {
     ExportArgs {
@@ -20,29 +22,60 @@ pub enum FuncCall {
         method: Option<String>,
         ret: Option<String>,
     },
+    /// The host drops a guest resource it holds. `handle` is an own handle value, e.g. `#x-1`.
+    ExportDrop { handle: String },
+    /// The guest drops a host resource it holds.
+    ImportDrop { handle: String },
 }
 
-/// The method of a resource drop, whose only argument is the handle, e.g. `#x-1`.
-pub const DROP: &str = "drop";
+/// The next export entry of a trace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExportEvent {
+    /// The host calls an export.
+    Call { method: String, args: Vec<String> },
+    /// The host drops a guest resource: the dropped handle value.
+    Drop { handle: String },
+}
 
-pub struct Logger(pub VecDeque<FuncCall>);
+/// What the host returns from an import.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImportRet {
+    Ret(Option<String>),
+    /// The guest called `wasi:cli/exit`, which doesn't return: the exit code.
+    Exit(i32),
+}
+
+pub struct Logger {
+    trace: VecDeque<FuncCall>,
+    /// The method of the last `import_args`, and the exit code if it was `wasi:cli/exit`.
+    last_import: Option<(Option<String>, Option<i32>)>,
+}
+
+impl Default for Logger {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl Logger {
     pub fn new() -> Self {
-        Self(VecDeque::new())
+        Self {
+            trace: VecDeque::new(),
+            last_import: None,
+        }
     }
     pub fn load_trace(&mut self, text: &str) {
-        self.0.clear();
+        self.trace.clear();
         for line in text.lines() {
             match serde_json::from_str::<FuncCall>(line) {
-                Ok(item) => self.0.push_back(item),
+                Ok(item) => self.trace.push_back(item),
                 // Ignore non-JSON lines.
                 Err(_) => continue,
             }
         }
     }
     pub fn dump_trace(&self) -> String {
-        self.0
+        self.trace
             .iter()
             .map(|call| serde_json::to_string(call).unwrap())
             .collect::<Vec<_>>()
@@ -62,7 +95,7 @@ impl Logger {
         } else {
             FuncCall::ImportArgs { method, args }
         };
-        self.0.push_back(call.clone());
+        self.trace.push_back(call.clone());
         call
     }
     pub fn record_ret(
@@ -76,97 +109,203 @@ impl Logger {
         } else {
             FuncCall::ImportRet { method, ret }
         };
-        self.0.push_back(call.clone());
+        self.trace.push_back(call.clone());
         call
     }
-    pub fn replay_export(&mut self) -> Option<(String, Vec<String>)> {
-        let call = self.0.pop_front()?;
-        println!("export call: {}", call.to_string());
-        let FuncCall::ExportArgs { method, args } = call else {
-            panic!("the trace has {call:?}, which the guest didn't call")
+    /// Records a drop by the host (`is_export`) or by the guest.
+    pub fn record_drop(&mut self, handle: String, is_export: bool) -> FuncCall {
+        let call = if is_export {
+            FuncCall::ExportDrop { handle }
+        } else {
+            FuncCall::ImportDrop { handle }
         };
-        Some((method, args))
+        self.trace.push_back(call.clone());
+        call
     }
-    pub fn assert_export_ret(&mut self, assert_method: Option<String>, assert_ret: Option<String>) {
-        if let Some(FuncCall::ExportRet { .. }) = self.0.front() {
-            let call = self.0.pop_front().unwrap();
-            println!("export ret: {}", call.to_string());
-            let FuncCall::ExportRet { method, ret } = call else {
-                panic!()
-            };
-            if let (Some(method), Some(assert_method)) = (method, assert_method) {
-                assert_eq!(method, assert_method);
+
+    fn next(&mut self, expected: &str) -> FuncCall {
+        self.trace
+            .pop_front()
+            .unwrap_or_else(|| panic!("the trace ended, the guest expected {expected}"))
+    }
+    /// Takes the next export entry; `None` at the end of the trace.
+    pub fn replay_export(&mut self) -> Option<ExportEvent> {
+        let call = self.trace.pop_front()?;
+        match call {
+            FuncCall::ExportArgs { method, args } => {
+                println!("export call: {}", display_call(&method, &args));
+                Some(ExportEvent::Call { method, args })
             }
-            assert_eq!(ret, assert_ret);
+            FuncCall::ExportDrop { handle } => {
+                println!("export call: drop {handle}");
+                Some(ExportEvent::Drop { handle })
+            }
+            call => panic!("the trace has {call}, which the guest didn't do"),
         }
     }
-    pub fn replay_import(
-        &mut self,
-        assert_method: Option<String>,
-        assert_args: Option<Vec<String>>,
-        from_guest: bool,
-    ) -> (bool, Option<String>) {
-        let mut exit_called = false;
-        let called = assert_method.clone();
-        let mut call = self.0.pop_front().unwrap();
-        if let FuncCall::ImportArgs { method, args } = &call {
-            if let (Some(method), Some(assert_method)) = (method, assert_method) {
-                assert_eq!(method, &assert_method);
-            }
-            if let Some(assert_args) = &assert_args {
-                assert_eq!(args, assert_args);
-            }
-            println!("import call: {}", call.to_string());
-            if method
-                .as_ref()
-                .is_some_and(|m| m.starts_with("wasi:cli/exit"))
-            {
-                if from_guest {
-                    let code = if assert_args
-                        .is_some_and(|args| args.get(0).is_some_and(|arg| arg.starts_with("err")))
-                    {
-                        1
-                    } else {
-                        0
-                    };
-                    std::process::exit(code);
-                } else {
-                    exit_called = true;
-                    return (exit_called, Some("Something that can crash".to_string()));
-                }
-            }
-            call = self.0.pop_front().unwrap();
+    /// Takes the `ExportRet` of `method`.
+    pub fn export_ret(&mut self, method: &str) -> Option<String> {
+        let call = self.next(&format!("{method} to return"));
+        let FuncCall::ExportRet { method: m, ret } = call else {
+            panic!("{method} returned, but the trace has {call}")
+        };
+        if let Some(m) = m {
+            assert_eq!(m, method, "{method} returned, but the trace has the return of {m}");
         }
-        println!("import ret: {}", call.to_string());
+        println!("export ret: {}", ret.as_deref().unwrap_or("()"));
+        ret
+    }
+    /// Takes the `ImportArgs` of `method`.
+    pub fn import_args(&mut self, method: &str) -> Vec<String> {
+        let call = self.next(&format!("a call of {method}"));
+        let FuncCall::ImportArgs { method: m, args } = call else {
+            panic!("the guest called {method}, but the trace has {call}")
+        };
+        if let Some(m) = &m {
+            assert_eq!(m, method, "the guest called {method}, but the trace has a call of {m}");
+        }
+        println!("import call: {}", display_call(method, &args));
+        let exit = method.starts_with("wasi:cli/exit").then(|| {
+            // `exit: func(status: result)`, or `exit-with-code: func(status-code: u8)`.
+            match args.first() {
+                Some(arg) if arg.starts_with("err") => 1,
+                Some(arg) => arg.parse::<i32>().unwrap_or(0),
+                None => 0,
+            }
+        });
+        self.last_import = Some((m, exit));
+        args
+    }
+    /// Takes the `ImportRet` of the last `import_args`.
+    pub fn import_ret(&mut self) -> ImportRet {
+        let (method, exit) = self
+            .last_import
+            .take()
+            .expect("import_ret without import_args");
+        if let Some(code) = exit {
+            return ImportRet::Exit(code);
+        }
+        let name = method.as_deref().unwrap_or("an import");
+        let call = self.next(&format!("{name} to return"));
         let FuncCall::ImportRet { ret, .. } = call else {
-            panic!(
-                "the guest called {}, but the trace has {call:?}",
-                called.as_deref().unwrap_or("an import"),
-            )
+            panic!("{name} returned, but the trace has {call}")
         };
-        (exit_called, ret)
+        println!("import ret: {}", ret.as_deref().unwrap_or("()"));
+        ImportRet::Ret(ret)
     }
+    /// Takes the next `ImportDrop`, and returns its handle value.
+    pub fn import_drop(&mut self) -> String {
+        let call = self.next("a drop by the guest");
+        let FuncCall::ImportDrop { handle } = call else {
+            panic!("the guest dropped a resource, but the trace has {call}")
+        };
+        println!("import call: drop {handle}");
+        handle
+    }
+}
+
+fn display_call(method: &str, args: &[String]) -> String {
+    format!("{method}({})", args.join(", "))
 }
 
 impl std::fmt::Display for FuncCall {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             // As component-ui writes drops, e.g. `drop #x-1`
-            FuncCall::ExportArgs { method, args }
-            | FuncCall::ImportArgs {
-                method: Some(method),
-                args,
-            } if method == DROP => write!(f, "drop {}", args.join(", ")),
-            FuncCall::ExportArgs { method, args } => write!(f, "{method}({})", args.join(", ")),
-            FuncCall::ImportArgs { method, args } => write!(
-                f,
-                "{}({})",
+            FuncCall::ExportDrop { handle } | FuncCall::ImportDrop { handle } => {
+                write!(f, "drop {handle}")
+            }
+            FuncCall::ExportArgs { method, args } => f.write_str(&display_call(method, args)),
+            FuncCall::ImportArgs { method, args } => f.write_str(&display_call(
                 method.as_deref().unwrap_or("<unknown>"),
-                args.join(", ")
-            ),
+                args,
+            )),
             FuncCall::ExportRet { ret, .. } | FuncCall::ImportRet { ret, .. } => {
                 f.write_str(ret.as_deref().unwrap_or("()"))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn logger(entries: &[FuncCall]) -> Logger {
+        let mut logger = Logger::new();
+        let text: Vec<_> = entries
+            .iter()
+            .map(|e| serde_json::to_string(e).unwrap())
+            .collect();
+        logger.load_trace(&text.join("\n"));
+        logger
+    }
+
+    #[test]
+    fn drop_nodes_round_trip() {
+        let mut l = Logger::new();
+        l.record_drop("#session-2".into(), true);
+        l.record_drop("#counter-1".into(), false);
+        let text = l.dump_trace();
+        assert_eq!(
+            text,
+            "{\"ExportDrop\":{\"handle\":\"#session-2\"}}\n{\"ImportDrop\":{\"handle\":\"#counter-1\"}}"
+        );
+        let mut l = Logger::new();
+        l.load_trace(&text);
+        assert_eq!(
+            l.replay_export(),
+            Some(ExportEvent::Drop {
+                handle: "#session-2".into()
+            })
+        );
+        assert_eq!(l.import_drop(), "#counter-1");
+        assert_eq!(l.replay_export(), None);
+    }
+
+    #[test]
+    fn import_call() {
+        let mut l = logger(&[
+            FuncCall::ImportArgs {
+                method: Some("m".into()),
+                args: vec!["1".into()],
+            },
+            FuncCall::ImportRet {
+                method: Some("m".into()),
+                ret: Some("2".into()),
+            },
+        ]);
+        assert_eq!(l.import_args("m"), vec!["1".to_string()]);
+        assert_eq!(l.import_ret(), ImportRet::Ret(Some("2".into())));
+    }
+
+    #[test]
+    fn exit_does_not_return() {
+        let mut l = logger(&[FuncCall::ImportArgs {
+            method: Some("wasi:cli/exit@0.2.6.exit".into()),
+            args: vec!["err".into()],
+        }]);
+        l.import_args("wasi:cli/exit@0.2.6.exit");
+        assert_eq!(l.import_ret(), ImportRet::Exit(1));
+    }
+
+    #[test]
+    #[should_panic(expected = "the guest called b, but the trace has a call of a")]
+    fn wrong_import() {
+        let mut l = logger(&[FuncCall::ImportArgs {
+            method: Some("a".into()),
+            args: vec![],
+        }]);
+        l.import_args("b");
+    }
+
+    #[test]
+    #[should_panic(expected = "f returned, but the trace has")]
+    fn missing_export_ret() {
+        let mut l = logger(&[FuncCall::ImportArgs {
+            method: Some("a".into()),
+            args: vec![],
+        }]);
+        l.export_ret("f");
     }
 }

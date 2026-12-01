@@ -1,7 +1,11 @@
+//! `Generate`: fuzz's values for what the host sends, in trace form (see
+//! `docs/replay-labels.md`). Labels are chosen without touching Γ: a host resource gets a fresh
+//! label, and a guest resource one of the live labels the call hasn't used. The call then
+//! elaborates the values with `ToRust`, as replay does.
 use crate::codegen::util::make_path;
 use crate::codegen::wit::WitType;
-use crate::traits::{Trait, new_mock};
-use quote::quote;
+use crate::traits::{Trait, resource};
+use quote::{format_ident, quote};
 use syn::{Item, ItemEnum, ItemStruct, parse_quote};
 
 pub struct FuzzTrait;
@@ -13,53 +17,42 @@ impl Trait for FuzzTrait {
         resource: &ItemStruct,
         wit: &WitType,
     ) -> Vec<Item> {
-        let mut res = Vec::new();
         let resource_path = make_path(module_path, &resource.ident.to_string());
-        let wit_name = &wit.name;
+        let ty = resource::ty(wit);
         let in_import = module_path[0] != "exports";
+        let gen_label = |borrow: bool| {
+            if resource::is_host_owned(wit) {
+                quote! { Ok(__handle_value(#borrow, &proxy::util::gamma::fresh(&#ty))) }
+            } else {
+                quote! { g.live(&#ty, #borrow) }
+            }
+        };
+        let own = gen_label(false);
+        let mut res: Vec<Item> = vec![parse_quote! {
+            impl Generate for #resource_path {
+                fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+                    #own
+                }
+            }
+        }];
         if in_import {
-            let mock = new_mock(wit, quote! { 42 });
+            let borrow = gen_label(true);
             res.push(parse_quote! {
-            impl Arbitrary<'_> for #resource_path {
-                fn arbitrary(_u: &mut Unstructured<'_>) -> Result<Self> {
-                    Ok(#mock)
+                impl<'a> Generate for &'a #resource_path {
+                    fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+                        #borrow
+                    }
                 }
-                fn size_hint(_: usize) -> (usize, Option<usize>) {
-                    (0, Some(0))
-                }
-            }
-            });
-            res.push(parse_quote! {
-            impl<'a> Arbitrary<'_> for &'a #resource_path {
-                fn arbitrary(_u: &mut Unstructured<'_>) -> Result<Self> {
-                    SCOPED_ALLOC.with(|alloc| {
-                        let mut alloc = alloc.borrow_mut();
-                        Ok(alloc.alloc(#mock))
-                    })
-                }
-            }
             });
         } else {
+            // The host doesn't return borrows.
             let borrow_path = make_path(module_path, &format!("{}Borrow<'a>", resource.ident));
             res.push(parse_quote! {
-            impl Arbitrary<'_> for #resource_path {
-                fn arbitrary(_u: &mut Unstructured<'_>) -> Result<Self> {
-                    Ok(#resource_path::new(MockedResource {
-                        handle: 42,
-                        name: #wit_name.to_string(),
-                    }))
+                impl<'a> Generate for #borrow_path {
+                    fn generate(_g: &mut Generator<'_, '_>) -> Result<Value> {
+                        unreachable!()
+                    }
                 }
-                fn size_hint(_: usize) -> (usize, Option<usize>) {
-                    (0, Some(0))
-                }
-            }
-            });
-            res.push(parse_quote! {
-            impl<'a> Arbitrary<'_> for #borrow_path {
-                fn arbitrary(_u: &mut Unstructured<'_>) -> Result<Self> {
-                    unreachable!()
-                }
-            }
             });
         }
         res
@@ -68,148 +61,173 @@ impl Trait for FuzzTrait {
         &self,
         module_path: &[String],
         struct_item: &ItemStruct,
-        _wit: &WitType,
+        wit: &WitType,
     ) -> Vec<Item> {
-        let mut res = Vec::new();
         let struct_name = make_path(module_path, &struct_item.ident.to_string());
         let (impl_generics, ty_generics, where_clause) = struct_item.generics.split_for_impl();
-        let (field_names, tys) = match &struct_item.fields {
-            syn::Fields::Unit => (Vec::new(), Vec::new()),
-            syn::Fields::Named(fields) => {
-                let field_names: Vec<_> = fields
-                    .named
-                    .iter()
-                    .map(|f| f.ident.clone().unwrap())
-                    .collect();
-                let field_tys = fields.named.iter().map(|f| &f.ty).collect();
-                (field_names, field_tys)
-            }
+        let tys: Vec<_> = match &struct_item.fields {
+            syn::Fields::Named(fields) => fields.named.iter().map(|f| &f.ty).collect(),
+            syn::Fields::Unit => Vec::new(),
             syn::Fields::Unnamed(_) => unreachable!(),
         };
-        res.push(parse_quote! {
-        impl #impl_generics Arbitrary<'_> for #struct_name #ty_generics #where_clause {
-            fn arbitrary(u: &mut Unstructured<'_>) -> Result<Self> {
-                Ok(#struct_name {
-                    #(#field_names: u.arbitrary()?),*
-                })
+        let wit_names = &wit.members;
+        vec![parse_quote! {
+            impl #impl_generics Generate for #struct_name #ty_generics #where_clause {
+                fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+                    let fields = vec![#((#wit_names, <#tys as Generate>::generate(g)?)),*];
+                    Ok(Value::make_record(&Self::value_type(), fields).unwrap())
+                }
             }
-            fn size_hint(depth: usize) -> (usize, Option<usize>) {
-                let mut res = (0, Some(0));
-                #(
-                    let size = <#tys as Arbitrary>::size_hint(depth + 1);
-                    res = arbitrary::size_hint::and(res, size);
-                )*
-                res
-            }
-        }
-        });
-        res
+        }]
     }
-    fn enum_trait(
-        &self,
-        module_path: &[String],
-        enum_item: &ItemEnum,
-        _wit: &WitType,
-    ) -> Vec<Item> {
-        let mut res = Vec::new();
+    fn enum_trait(&self, module_path: &[String], enum_item: &ItemEnum, wit: &WitType) -> Vec<Item> {
         let enum_name = make_path(module_path, &enum_item.ident.to_string());
         let (impl_generics, ty_generics, where_clause) = enum_item.generics.split_for_impl();
-        let arms = enum_item.variants.iter().enumerate().map(|(idx, variant)| {
-            let tag = &variant.ident;
-            match &variant.fields {
-                syn::Fields::Unit => quote! {
-                    #idx => Ok(#enum_name::#tag)
-                },
-                syn::Fields::Unnamed(_) => quote! {
-                    #idx => Ok(#enum_name::#tag(u.arbitrary()?))
-                },
-                syn::Fields::Named(_) => unreachable!(),
-            }
-        });
-        let size_hint = enum_item
+        let arms = enum_item
             .variants
             .iter()
-            .map(|variant| match &variant.fields {
-                syn::Fields::Unit => quote! {},
+            .enumerate()
+            .map(|(idx, variant)| match &variant.fields {
+                syn::Fields::Unit => quote! { #idx => None },
                 syn::Fields::Unnamed(f) => {
-                    assert!(f.unnamed.len() == 1);
                     let ty = &f.unnamed.first().unwrap().ty;
-                    quote! {
-                        let size = <#ty as Arbitrary>::size_hint(depth + 1);
-                        res = arbitrary::size_hint::or(res, size);
-                    }
+                    quote! { #idx => Some(<#ty as Generate>::generate(g)?) }
                 }
                 syn::Fields::Named(_) => unreachable!(),
             });
-        let variant_len = enum_item.variants.len();
-        res.push(parse_quote! {
-        impl #impl_generics Arbitrary<'_> for #enum_name #ty_generics #where_clause {
-            fn arbitrary(u: &mut Unstructured<'_>) -> Result<Self> {
-                let idx = u.choose_index(#variant_len)?;
-                match idx {
-                    #(#arms),*,
-                    _ => unreachable!(),
+        let cases = &wit.members;
+        let n = enum_item.variants.len();
+        vec![parse_quote! {
+            impl #impl_generics Generate for #enum_name #ty_generics #where_clause {
+                fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+                    let cases = [#(#cases),*];
+                    let idx = g.u.choose_index(#n)?;
+                    let payload = match idx {
+                        #(#arms,)*
+                        _ => unreachable!(),
+                    };
+                    Ok(Value::make_variant(&Self::value_type(), cases[idx], payload).unwrap())
                 }
             }
-            #[allow(unused_variables, unused_mut)]
-            fn size_hint(depth: usize) -> (usize, Option<usize>) {
-                let mut res = (1, Some(1));
-                #(
-                    #size_hint
-                )*
-                res
-            }
-        }
-        });
-        res
+        }]
     }
     fn flag_trait(
         &self,
         module_path: &[String],
         item: &crate::codegen::ItemFlag,
-        _wit: &WitType,
+        wit: &WitType,
     ) -> Vec<Item> {
-        let mut res = Vec::new();
         let flag_path = make_path(module_path, &item.name.to_string());
-        let flag_num = item.flags.len() - 1;
-        let flags = item.flags.iter().map(|f| {
-            quote! { #flag_path::#f }
-        });
-        res.push(parse_quote! {
-        impl Arbitrary<'_> for #flag_path {
-            fn arbitrary(u: &mut Unstructured<'_>) -> Result<Self> {
-                let flag_count = u.int_in_range(0..=#flag_num)?;
-                let mut res = #flag_path::empty();
-                let choices = [#(#flags),*];
-                for _ in 0..flag_count {
-                    let flag = u.choose(&choices)?;
-                    res |= *flag;
+        let names = &wit.members;
+        vec![parse_quote! {
+            impl Generate for #flag_path {
+                fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+                    let mut flags = Vec::new();
+                    for name in [#(#names),*] {
+                        if g.u.arbitrary::<bool>()? {
+                            flags.push(name);
+                        }
+                    }
+                    Ok(Value::make_flags(&Self::value_type(), flags).unwrap())
                 }
-                Ok(res)
             }
-            fn size_hint(_: usize) -> (usize, Option<usize>) {
-                (1, Some(1 + #flag_num))
-            }
-        }
-        });
-        res
+        }]
     }
     fn trait_defs(&self) -> Vec<Item> {
-        let ast: syn::File = parse_quote! {
-          #[allow(unused_imports)]
-          use arbitrary::{Arbitrary, Unstructured, Result};
-          impl Arbitrary<'_> for MockedResource {
-              fn arbitrary(_u: &mut Unstructured<'_>) -> Result<Self> {
-                  Ok(Self {
-                      handle: 42,
-                      name: "mocked-resource".to_string(),
-                  })
-              }
-              fn size_hint(_: usize) -> (usize, Option<usize>) {
-                  (0, Some(0))
-              }
-          }
+        let file: syn::File = parse_quote! {
+            #[allow(unused_imports)]
+            use arbitrary::{Arbitrary, Unstructured, Result};
+            /// The random data a fuzz call's values come from, and the guest resources they
+            /// already use, so that a call doesn't pass one twice.
+            struct Generator<'a, 'b> {
+                u: &'b mut Unstructured<'a>,
+                used: Vec<String>,
+            }
+            impl Generator<'_, '_> {
+                /// A live label of the guest's `ty` the call hasn't used.
+                #[allow(dead_code)]
+                fn live(&mut self, ty: &proxy::util::gamma::ResourceType, borrow: bool) -> Result<Value> {
+                    let live: Vec<String> = proxy::util::gamma::live(ty)
+                        .into_iter()
+                        .filter(|label| !self.used.contains(label))
+                        .collect();
+                    if live.is_empty() {
+                        return Err(arbitrary::Error::NotEnoughData);
+                    }
+                    let label = self.u.choose(&live)?.clone();
+                    self.used.push(label.clone());
+                    Ok(__handle_value(borrow, &label))
+                }
+            }
+            /// Generates a value of the type in trace form. Its labels are chosen, not yet bound:
+            /// Γ changes only when the call elaborates the value.
+            trait Generate: ValueTyped {
+                fn generate(g: &mut Generator<'_, '_>) -> Result<Value>;
+            }
+            macro_rules! impl_generate_leaf {
+                ($($t:ty),*) => {
+                    $(impl Generate for $t {
+                        fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+                            Ok(g.u.arbitrary::<$t>()?.to_value())
+                        }
+                    })*
+                };
+            }
+            impl_generate_leaf!(bool, u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, char, String);
+            impl<T: Generate> Generate for Vec<T> {
+                fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+                    let len = g.u.int_in_range(0..=8usize)?;
+                    let items = (0..len).map(|_| T::generate(g)).collect::<Result<Vec<_>>>()?;
+                    Ok(Value::make_list(&Self::value_type(), items).unwrap())
+                }
+            }
+            impl<T: Generate> Generate for Option<T> {
+                fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+                    let val = if g.u.arbitrary::<bool>()? { Some(T::generate(g)?) } else { None };
+                    Ok(Value::make_option(&Self::value_type(), val).unwrap())
+                }
+            }
+            impl<T: Generate, U: Generate> Generate for core::result::Result<T, U> {
+                fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+                    let val = if g.u.arbitrary::<bool>()? {
+                        Ok(Some(T::generate(g)?))
+                    } else {
+                        Err(Some(U::generate(g)?))
+                    };
+                    Ok(Value::make_result(&Self::value_type(), val).unwrap())
+                }
+            }
+            impl<U: Generate> Generate for core::result::Result<(), U> {
+                fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+                    let val = if g.u.arbitrary::<bool>()? { Ok(None) } else { Err(Some(U::generate(g)?)) };
+                    Ok(Value::make_result(&Self::value_type(), val).unwrap())
+                }
+            }
+            impl<T: Generate> Generate for core::result::Result<T, ()> {
+                fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+                    let val = if g.u.arbitrary::<bool>()? { Ok(Some(T::generate(g)?)) } else { Err(None) };
+                    Ok(Value::make_result(&Self::value_type(), val).unwrap())
+                }
+            }
+            impl Generate for core::result::Result<(), ()> {
+                fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+                    let val = if g.u.arbitrary::<bool>()? { Ok(None) } else { Err(None) };
+                    Ok(Value::make_result(&Self::value_type(), val).unwrap())
+                }
+            }
         };
-        ast.items
+        let mut items = file.items;
+        for n in 1..=8 {
+            let tys: Vec<_> = (0..n).map(|i| format_ident!("T{i}")).collect();
+            items.push(parse_quote! {
+                impl<#(#tys: Generate),*> Generate for (#(#tys,)*) {
+                    fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+                        let vals = vec![#(#tys::generate(g)?),*];
+                        Ok(Value::make_tuple(&Self::value_type(), vals).unwrap())
+                    }
+                }
+            });
+        }
+        items
     }
 }

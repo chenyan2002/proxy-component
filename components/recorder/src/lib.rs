@@ -5,8 +5,8 @@ extern crate libc_alloc;
 
 mod bindings {
     wit_bindgen::generate!({
-        path: "../../assets/recorder.wit",
-        world: "guest",
+        path: ["../../assets/util.wit", "../../assets/recorder.wit"],
+        world: "proxy:recorder/guest",
     });
 }
 
@@ -23,7 +23,16 @@ impl bindings::exports::proxy::recorder::record::Guest for Component {
         let call = logger.record_ret(method, ret, is_export);
         emit(&call);
     }
+    fn record_drop(handle: String, is_export: bool) {
+        let mut logger = Logger::new();
+        let call = logger.record_drop(handle, is_export);
+        emit(&call);
+    }
 }
+
+// Γ, for both record and replay. No recorder function applies its rules: the generated
+// components do (see docs/replay-labels.md).
+gamma::export_gamma!(Component, bindings::exports::proxy::util::gamma);
 
 #[cfg(not(feature = "fastly"))]
 fn emit(call: &trace::FuncCall) {
@@ -80,29 +89,35 @@ fn load_trace() {
     }
 }
 
+use bindings::exports::proxy::recorder::replay::{ExportCall, ExportEvent};
+fn with_trace<R>(f: impl FnOnce(&mut Logger) -> R) -> R {
+    load_trace();
+    TRACE.with_borrow_mut(|v| f(v.as_mut().unwrap()))
+}
 impl bindings::exports::proxy::recorder::replay::Guest for Component {
-    fn replay_export() -> Option<(String, Vec<String>)> {
-        load_trace();
-        TRACE.with_borrow_mut(|v| v.as_mut().unwrap().replay_export())
-    }
-    fn assert_export_ret(assert_method: Option<String>, assert_ret: Option<String>) {
-        TRACE.with_borrow_mut(|v| {
-            v.as_mut()
-                .unwrap()
-                .assert_export_ret(assert_method, assert_ret)
-        });
-    }
-    fn replay_import(
-        assert_method: Option<String>,
-        assert_args: Option<Vec<String>>,
-    ) -> Option<String> {
-        TRACE.with_borrow_mut(|v| {
-            let (_, ret) = v
-                .as_mut()
-                .unwrap()
-                .replay_import(assert_method, assert_args, true);
-            ret
+    fn replay_export() -> Option<ExportEvent> {
+        with_trace(|t| t.replay_export()).map(|event| match event {
+            trace::ExportEvent::Call { method, args } => {
+                ExportEvent::Call(ExportCall { method, args })
+            }
+            trace::ExportEvent::Drop { handle } => ExportEvent::Drop(handle),
         })
+    }
+    fn export_ret(method: String) -> Option<String> {
+        with_trace(|t| t.export_ret(&method))
+    }
+    fn import_args(method: String) -> Vec<String> {
+        with_trace(|t| t.import_args(&method))
+    }
+    fn import_ret() -> Option<String> {
+        match with_trace(|t| t.import_ret()) {
+            trace::ImportRet::Ret(ret) => ret,
+            // The guest called `wasi:cli/exit`, which doesn't return.
+            trace::ImportRet::Exit(code) => std::process::exit(code),
+        }
+    }
+    fn import_drop() -> String {
+        with_trace(|t| t.import_drop())
     }
 }
 bindings::export!(Component with_types_in bindings);

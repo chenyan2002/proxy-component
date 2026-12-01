@@ -1,6 +1,4 @@
-use super::util::{
-    ResourceFuncKind, extract_arg_info, get_return_type, init_params, is_wrapped_module,
-};
+use super::util::{ResourceFuncKind, extract_arg_info, get_return_type, is_wrapped_module};
 use super::{State, get_proxy_path};
 use quote::quote;
 use syn::{Signature, parse_quote};
@@ -46,14 +44,25 @@ impl State {
                 quote! { res.to_proxy() },
             ),
         };
-        let init_vec = init_params(kind.as_ref());
+        let is_export = !is_wrapped_module(&module_path[1]);
+        // The imports component sees the guest's calls, and the exports component the host's.
+        let (args_sender, ret_sender) = if is_export {
+            (quote! { Sender::Host }, quote! { Sender::Guest })
+        } else {
+            (quote! { Sender::Guest }, quote! { Sender::Host })
+        };
+        // Synth: Γ's rules give the labels in the values each side sends.
+        let init_vec = if matches!(kind, Some(ResourceFuncKind::Method)) {
+            quote! { vec![wasm_wave::to_string(&Relate::synth(&self, #args_sender)).unwrap()] }
+        } else {
+            quote! { Vec::new() }
+        };
         let is_mut = if args.is_empty() {
             quote! {}
         } else {
             quote! { mut }
         };
         let display_name = &wit_func.display_name;
-        let is_export = !is_wrapped_module(&module_path[1]);
         let record_ret = if get_return_type(&sig.output).is_none() {
             quote! {
                 #func(#(#call_args),*);
@@ -62,7 +71,7 @@ impl State {
         } else {
             quote! {
                let res = #func(#(#call_args),*);
-               let wave_res = wasm_wave::to_string(&res.to_value()).unwrap();
+               let wave_res = wasm_wave::to_string(&Relate::synth(&res, #ret_sender)).unwrap();
                proxy::recorder::record::record_ret(Some(#display_name), Some(&wave_res), #is_export);
                #res
             }
@@ -72,7 +81,7 @@ impl State {
                 let #is_mut params: Vec<String> = #init_vec;
                 #(
                     let #arg_names = #arg_names.to_proxy();
-                    params.push(wasm_wave::to_string(&ToValue::to_value(&#arg_names)).unwrap());
+                    params.push(wasm_wave::to_string(&Relate::synth(&#arg_names, #args_sender)).unwrap());
                 )*
                 proxy::recorder::record::record_args(Some(#display_name), &params, #is_export);
                 #record_ret
@@ -80,18 +89,22 @@ impl State {
         }
     }
     /// Overrides wit-bindgen's `resource_from_raw_`, which the `[dtor]` of an exported resource
-    /// calls, to record the drop of the resource in `module_path` around the actual drop.
-    pub fn generate_record_drop(&self, module_path: &[String]) -> syn::ImplItemFn {
+    /// calls, to record its drop before the actual drop. The drop is a Move to the owner by the
+    /// side holding it: the guest in the imports component, the host in the exports component.
+    pub fn generate_record_drop(&self, module_path: &[String], _resource: &str) -> syn::ImplItemFn {
         let is_export = !is_wrapped_module(&module_path[1]);
-        let drop_name = trace::DROP;
+        let sender = if is_export {
+            quote! { Sender::Host }
+        } else {
+            quote! { Sender::Guest }
+        };
         parse_quote! {
             unsafe fn resource_from_raw_(handle: *mut Option<Self>) -> Option<Self> {
                 // `None` if `into_inner` moved the resource out, e.g. to pass it on: not a drop.
                 if let Some(res) = *unsafe { Box::from_raw(handle) } {
-                    let params = vec![wasm_wave::to_string(&res.to_value()).unwrap()];
-                    proxy::recorder::record::record_args(Some(#drop_name), &params, #is_export);
+                    let wave = wasm_wave::to_string(&Relate::synth(&res, #sender)).unwrap();
+                    proxy::recorder::record::record_drop(&wave, #is_export);
                     drop(res);
-                    proxy::recorder::record::record_ret(Some(#drop_name), None, #is_export);
                 }
                 None
             }

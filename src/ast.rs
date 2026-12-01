@@ -25,11 +25,12 @@ pub struct Opt<'a> {
 enum LinkType {
     Debug,
     Recorder,
+    /// Γ (`proxy:util/gamma`): the bundled recorder's, or the gamma component's.
+    Gamma,
     Imports,
     Main,
     Host,
 }
-
 impl<'a> Opt<'a> {
     pub fn new(args: &'a InstrumentArgs) -> Self {
         let mode = args.mode.clone();
@@ -51,8 +52,39 @@ impl<'a> Opt<'a> {
                     ident(self.mode.to_str())
                 ));
             }
-            Mode::Fuzz => out.push_str("import proxy:util/debug;\n"),
-            Mode::Dialog => out.push_str("import proxy:util/dialog;\n"),
+            // Fuzz writes its session as a trace.
+            Mode::Fuzz => {
+                out.push_str("import proxy:util/debug;\n");
+                out.push_str("import proxy:recorder/%record@0.1.0;\n");
+            }
+            // Dialog writes its session as a trace too, through `proxy-component run`.
+            Mode::Dialog => {
+                out.push_str("import proxy:util/dialog;\n");
+                out.push_str("import proxy:recorder/%record@0.1.0;\n");
+            }
+        }
+        out.push_str("import proxy:util/gamma;\n");
+    }
+    /// Whether the gamma component (`import:gamma`) provides Γ, rather than the bundled
+    /// recorder. The matches list every mode, so that a new mode has to choose.
+    pub fn needs_gamma_component(&self) -> bool {
+        match (&self.mode, self.args.use_host_recorder) {
+            (Mode::Record | Mode::Replay, false) => false,
+            // A host recorder implements only the trace interfaces.
+            (Mode::Record | Mode::Replay, true) => true,
+            (Mode::Fuzz, _) => false,
+            (Mode::Dialog, _) => true,
+        }
+    }
+    /// Whether the composition needs the bundled recorder (`import:recorder`).
+    pub fn needs_recorder(&self) -> bool {
+        match (&self.mode, self.args.use_host_recorder) {
+            (Mode::Record | Mode::Replay, false) => true,
+            (Mode::Record | Mode::Replay, true) => false,
+            // Fuzz writes its session as a trace.
+            (Mode::Fuzz, _) => true,
+            // `proxy-component run` records dialog's session.
+            (Mode::Dialog, _) => false,
         }
     }
     fn generate_main_wit(
@@ -141,8 +173,11 @@ impl<'a> Opt<'a> {
         if self.need_debug {
             out.push_str("let debug = new import:debug { ... };\n");
         }
-        if !self.args.use_host_recorder {
+        if self.needs_recorder() {
             out.push_str("let recorder = new import:recorder { ... };\n");
+        }
+        if self.needs_gamma_component() {
+            out.push_str("let gamma = new import:gamma { ... };\n");
         }
         out.push_str("let imports = new import:proxy {\n");
         let mut has_host = false;
@@ -161,7 +196,9 @@ impl<'a> Opt<'a> {
                     };
                     push_link(&mut out, name, "imports", &export);
                 }
-                LinkType::Host | LinkType::Main | LinkType::Recorder => unreachable!(),
+                LinkType::Host | LinkType::Main | LinkType::Recorder | LinkType::Gamma => {
+                    unreachable!()
+                }
             }
         }
         out.push_str("};\n");
@@ -186,10 +223,10 @@ impl<'a> Opt<'a> {
     fn push_external_link(&self, out: &mut Source, name: &str, link_type: &LinkType) -> bool {
         match link_type {
             LinkType::Debug => push_link(out, name, "debug", name),
-            LinkType::Recorder if !self.args.use_host_recorder => {
-                push_link(out, name, "recorder", name)
-            }
+            LinkType::Recorder if self.needs_recorder() => push_link(out, name, "recorder", name),
             LinkType::Recorder | LinkType::Host => return true,
+            LinkType::Gamma if self.needs_gamma_component() => push_link(out, name, "gamma", name),
+            LinkType::Gamma => push_link(out, name, "recorder", name),
             LinkType::Imports | LinkType::Main => unreachable!(),
         }
         false
@@ -274,16 +311,18 @@ impl<'a> Opt<'a> {
                     out.push_str(&format!(
                         "get-host-{func_name}: func(x: {wrapped_func}) -> host-{func_name};\n",
                     ));
-                    // The host handle of a wrapped resource, which labels it in traces, so that
-                    // the generated components label each instance alike.
+                    // The identity of a wrapped resource: the host handle it wraps, so that both
+                    // generated components name each instance alike in Γ.
                     out.push_str(&format!(
-                        "get-handle-{wrapped_func}: func(x: borrow<{wrapped_func}>) -> u32;\n",
+                        "get-id-{wrapped_func}: func(x: borrow<{wrapped_func}>) -> u32;\n",
                     ));
                 }
                 Mode::Replay | Mode::Fuzz | Mode::Dialog => {
                     out.push_str(&format!("\nuse {iface}.{{{resource} as {func_name}}};\n"));
+                    // A mock, and its identity.
+                    out.push_str(&format!("get-mock-{func_name}: func() -> {func_name};\n"));
                     out.push_str(&format!(
-                        "get-mock-{func_name}: func(handle: u32) -> {func_name};\n"
+                        "get-id-{func_name}: func(x: borrow<{func_name}>) -> u32;\n"
                     ));
                 }
             }
@@ -299,6 +338,7 @@ impl<'a> Opt<'a> {
                     LinkType::Debug
                 }
                 "proxy:util/dialog" => LinkType::Host,
+                "proxy:util/gamma" => LinkType::Gamma,
                 name if name.starts_with("proxy:recorder/") => LinkType::Recorder,
                 _ => LinkType::Host,
             };
@@ -315,6 +355,7 @@ impl<'a> Opt<'a> {
                 }
                 "proxy:conversion/conversion" => LinkType::Imports,
                 "proxy:util/dialog" => LinkType::Host,
+                "proxy:util/gamma" => LinkType::Gamma,
                 name if name.starts_with("proxy:recorder/") => LinkType::Recorder,
                 name if matches!(self.mode, Mode::Record) => match strip_wrapped(name) {
                     Some(stripped) if self.main_exports.contains(stripped) => LinkType::Main,

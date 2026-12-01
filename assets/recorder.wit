@@ -3,18 +3,40 @@ package proxy:recorder@0.1.0;
 interface %record {
   record-args: func(method: option<string>, args: list<string>, is-export: bool);
   record-ret: func(method: option<string>, ret: option<string>, is-export: bool);
+  /// Records a drop by the host (is-export) or by the guest, before the drop happens.
+  /// `handle` is the dropped own handle value, e.g. "#session-2".
+  record-drop: func(handle: string, is-export: bool);
 }
 
+/// The trace cursor for replay. It hands out the values the trace expects, for the generated
+/// components to check or elaborate through proxy:util/gamma. It applies no rules itself.
 interface replay {
-  replay-export: func() -> option<tuple<string, list<string>>>;
-  assert-export-ret: func(method: option<string>, ret: option<string>);
-  replay-import: func(method: option<string>, args: option<list<string>>) -> option<string>;
+  record export-call { method: string, args: list<string> }
+  variant export-event {
+    /// ExportArgs: the export to call and its arguments.
+    call(export-call),
+    /// ExportDrop: the dropped handle value, e.g. "#session-2".
+    drop(string),
+  }
+
+  /// Takes the next export entry; `none` at the end of the trace.
+  replay-export: func() -> option<export-event>;
+  /// Takes the ExportRet of `method`; `none` if the export returns nothing.
+  export-ret: func(method: string) -> option<string>;
+  /// Takes the ImportArgs of `method`.
+  import-args: func(method: string) -> list<string>;
+  /// Takes the ImportRet of the last import-args; `none` if the import returns nothing.
+  /// After `wasi:cli/exit` it doesn't return.
+  import-ret: func() -> option<string>;
+  /// Takes the next ImportDrop and returns its handle value, e.g. "#counter-1".
+  import-drop: func() -> string;
 }
 
 interface start-replay {
   start: func();
 }
 
+/// What a host recorder implements, with --use-host-recorder. Γ is not part of it.
 world host {
   import %record;
   import replay;
@@ -23,4 +45,5 @@ world host {
 world guest {
   export %record;
   export replay;
+  export proxy:util/gamma;
 }

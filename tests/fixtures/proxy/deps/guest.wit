@@ -1,5 +1,14 @@
 package test:guest@0.1.0;
 
+// A resource of the main component with the same short name as the host's `counter`, which
+// labels must still tell apart.
+interface tally {
+  resource counter {
+    constructor(start: u32);
+    get: func() -> u32;
+  }
+}
+
 interface api {
   use test:host/types@0.1.0.{point, shape, counter};
 
@@ -11,4 +20,8 @@ interface api {
   run: func(p: point, c: borrow<counter>) -> list<u8>;
   classify: func(s: shape) -> option<point>;
   begin: func(c: counter) -> session;
+  // The host moves a session back to the guest, which drops it.
+  end: func(s: session) -> string;
+  // The host lends a session to the guest.
+  peek: func(s: borrow<session>) -> string;
 }
