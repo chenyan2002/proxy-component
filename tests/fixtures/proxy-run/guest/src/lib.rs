@@ -9,6 +9,8 @@
 //! - `end` takes a session the host moves back, and drops it: the guest's own drop, which isn't
 //!   in the trace, but logs and drops the session's counter;
 //! - `peek` reads a session the host lends;
+//! - `tally` has a `counter` of its own, which the host uses while it lends the guest a host
+//!   `counter`: two resources with the same short name, live at once;
 //! - dropping a session logs, then drops its counter: imports inside an export's drop.
 mod bindings {
     wit_bindgen::generate!({
@@ -78,6 +80,20 @@ impl Drop for Session {
     fn drop(&mut self) {
         sink::write(&format!("drop session {}", self.name));
         drop(self.counter.take());
+    }
+}
+
+pub struct Tally(u32);
+
+impl bindings::exports::test::guest::tally::Guest for Component {
+    type Counter = Tally;
+}
+impl bindings::exports::test::guest::tally::GuestCounter for Tally {
+    fn new(start: u32) -> Self {
+        Tally(start)
+    }
+    fn get(&self) -> u32 {
+        self.0
     }
 }
 

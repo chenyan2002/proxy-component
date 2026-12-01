@@ -66,8 +66,8 @@ test-fixture:
 	$(INSTRUMENT) -m record $(FIXTURE_WASM)/proxy_guest.wasm
 	wac compose $(FIXTURE)/compose.wac -d test:mockhost=$(FIXTURE_WASM)/proxy_host.wasm -d test:driver=$(FIXTURE_WASM)/proxy_driver.wasm -d test:main=composed.wasm -o $(FIXTURE_OUT)/record.wasm
 	$(WASMTIME) --invoke 'run()' $(FIXTURE_OUT)/record.wasm > $(FIXTURE_OUT)/trace.out
-	# the host's drops of the guest's sessions
-	grep -c '"ExportDrop"' $(FIXTURE_OUT)/trace.out | grep -qx 2
+	# the host's drops of the guest's resources: two sessions and a tally counter
+	grep -c '"ExportDrop"' $(FIXTURE_OUT)/trace.out | grep -qx 3
 	$(INSTRUMENT) -m replay $(FIXTURE_WASM)/proxy_guest.wasm
 	$(WASMTIME) --invoke 'start()' composed.wasm < $(FIXTURE_OUT)/trace.out
 	# The host calls a method of a session, lends one to `peek`, and moves one back to `end`.
@@ -75,14 +75,22 @@ test-fixture:
 	grep -q '"test:guest/api@0.1.0.peek","args":\["#borrow-session-' $(FIXTURE_OUT)/trace.out
 	grep -q '"test:guest/api@0.1.0.end","args":\["#session-' $(FIXTURE_OUT)/trace.out
 	# Labels are names, not handle numbers: rename them all, reusing `a`, `b` and `d` after their
-	# bindings end, and the trace still replays (see docs/replay-labels.md).
+	# bindings end, and `c`, a host counter's, for the guest's counter, and the trace still
+	# replays (see docs/replay-labels.md).
 	sed -E -e 's/#(borrow-)?counter-1"/#\1a"/g; s/#(borrow-)?counter-2"/#\1b"/g; s/#(borrow-)?counter-3"/#\1b"/g' \
 	    -e 's/#(borrow-)?counter-5"/#\1a"/g; s/#(borrow-)?counter-7"/#\1c"/g; s/#(borrow-)?counter-8"/#\1d"/g' \
 	    -e 's/#(borrow-)?counter-9"/#\1d"/g; s/#(borrow-)?session-4"/#\1s"/g; s/#(borrow-)?session-6"/#\1t"/g' \
-	    -e 's/#(borrow-)?session-10"/#\1u"/g' \
+	    -e 's/#(borrow-)?session-10"/#\1u"/g; s/#(borrow-)?counter-11"/#\1c"/g' \
 	    $(FIXTURE_OUT)/trace.out > $(FIXTURE_OUT)/renamed.out
 	! grep -q '#counter-\|#session-\|#borrow-counter-\|#borrow-session-' $(FIXTURE_OUT)/renamed.out
 	$(WASMTIME) --invoke 'start()' composed.wasm < $(FIXTURE_OUT)/renamed.out
+	# The guest's `counter` and the host's have the same short name, and are live at once:
+	# labels and types tell them apart.
+	grep -q '"new test:guest/tally/counter@0.1.0","ret":"#counter-' $(FIXTURE_OUT)/trace.out
+	sed -e 's/tally\/counter@0.1.0.get","args":\["#borrow-counter-11"/tally\/counter@0.1.0.get","args":["#borrow-counter-5"/' \
+	    $(FIXTURE_OUT)/trace.out > $(FIXTURE_OUT)/swapped.out
+	! $(WASMTIME) --invoke 'start()' composed.wasm < $(FIXTURE_OUT)/swapped.out 2> $(FIXTURE_OUT)/swapped.err
+	grep -q '#counter-5 is bound at test:host/types@0.1.0.counter (the host.s), used at test:guest/tally@0.1.0.counter (the guest.s)' $(FIXTURE_OUT)/swapped.err
 	# A session moved back to the guest is no longer the host's to drop.
 	sed -e 's/{"ExportDrop":{"handle":"#session-4"}}/{"ExportDrop":{"handle":"#session-10"}}/' \
 	    $(FIXTURE_OUT)/trace.out > $(FIXTURE_OUT)/moved.out

@@ -157,6 +157,57 @@ impl exports::test::guest::api::GuestSession for wrapped_test::guest::api::Sessi
         None
     }
 }
+impl exports::test::guest::tally::Guest for Stub {
+    type Counter = wrapped_test::guest::tally::Counter;
+}
+impl exports::test::guest::tally::GuestCounter for wrapped_test::guest::tally::Counter {
+    fn new(start: u32) -> Self {
+        let mut params: Vec<String> = Vec::new();
+        let start = start.to_proxy();
+        params.push(wasm_wave::to_string(&Relate::synth(&start, Sender::Host)).unwrap());
+        proxy::recorder::record::record_args(
+            Some("new test:guest/tally/counter@0.1.0"),
+            &params,
+            true,
+        );
+        let res = Self::new(start);
+        let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
+            .unwrap();
+        proxy::recorder::record::record_ret(
+            Some("new test:guest/tally/counter@0.1.0"),
+            Some(&wave_res),
+            true,
+        );
+        res
+    }
+    fn get(&self) -> u32 {
+        let params: Vec<String> = vec![
+            wasm_wave::to_string(& Relate::synth(& self, Sender::Host)).unwrap()
+        ];
+        proxy::recorder::record::record_args(
+            Some("test:guest/tally/counter@0.1.0.get"),
+            &params,
+            true,
+        );
+        let res = self.get();
+        let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
+            .unwrap();
+        proxy::recorder::record::record_ret(
+            Some("test:guest/tally/counter@0.1.0.get"),
+            Some(&wave_res),
+            true,
+        );
+        res.to_proxy()
+    }
+    unsafe fn resource_from_raw_(handle: *mut Option<Self>) -> Option<Self> {
+        if let Some(res) = *unsafe { Box::from_raw(handle) } {
+            let wave = wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap();
+            proxy::recorder::record::record_drop(&wave, true);
+            drop(res);
+        }
+        None
+    }
+}
 impl ValueTyped for exports::test::guest::api::Session {
     fn value_type() -> Type {
         Type::handle("session")
@@ -181,6 +232,34 @@ impl<'a> ToValue for exports::test::guest::api::SessionBorrow<'a> {
         __show_resource(
             &__ty(proxy::util::gamma::Owner::Guest, "test:guest/api@0.1.0.session"),
             self.get::<wrapped_test::guest::api::Session>().handle(),
+            true,
+        )
+    }
+}
+impl ValueTyped for exports::test::guest::tally::Counter {
+    fn value_type() -> Type {
+        Type::handle("counter")
+    }
+}
+impl<'a> ValueTyped for exports::test::guest::tally::CounterBorrow<'a> {
+    fn value_type() -> Type {
+        Type::handle("counter")
+    }
+}
+impl ToValue for exports::test::guest::tally::Counter {
+    fn to_value(&self) -> Value {
+        __show_resource(
+            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
+            self.get::<wrapped_test::guest::tally::Counter>().handle(),
+            false,
+        )
+    }
+}
+impl<'a> ToValue for exports::test::guest::tally::CounterBorrow<'a> {
+    fn to_value(&self) -> Value {
+        __show_resource(
+            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
+            self.get::<wrapped_test::guest::tally::Counter>().handle(),
             true,
         )
     }
@@ -326,6 +405,34 @@ impl<'a> ToValue for &'a wrapped_test::guest::api::Session {
         )
     }
 }
+impl ValueTyped for wrapped_test::guest::tally::Counter {
+    fn value_type() -> Type {
+        Type::handle("counter")
+    }
+}
+impl<'a> ValueTyped for &'a wrapped_test::guest::tally::Counter {
+    fn value_type() -> Type {
+        Type::handle("counter")
+    }
+}
+impl ToValue for wrapped_test::guest::tally::Counter {
+    fn to_value(&self) -> Value {
+        __show_resource(
+            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
+            self.handle(),
+            false,
+        )
+    }
+}
+impl<'a> ToValue for &'a wrapped_test::guest::tally::Counter {
+    fn to_value(&self) -> Value {
+        __show_resource(
+            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
+            self.handle(),
+            true,
+        )
+    }
+}
 impl ValueTyped for wrapped_test::host::types::Counter {
     fn value_type() -> Type {
         Type::handle("counter")
@@ -368,6 +475,19 @@ impl<'a> ToProxy for exports::test::guest::api::SessionBorrow<'a> {
     type Output = &'a wrapped_test::guest::api::Session;
     fn to_proxy(self) -> Self::Output {
         type T = wrapped_test::guest::api::Session;
+        self.get::<T>()
+    }
+}
+impl ToProxy for exports::test::guest::tally::Counter {
+    type Output = wrapped_test::guest::tally::Counter;
+    fn to_proxy(self) -> Self::Output {
+        self.into_inner()
+    }
+}
+impl<'a> ToProxy for exports::test::guest::tally::CounterBorrow<'a> {
+    type Output = &'a wrapped_test::guest::tally::Counter;
+    fn to_proxy(self) -> Self::Output {
+        type T = wrapped_test::guest::tally::Counter;
         self.get::<T>()
     }
 }
@@ -439,6 +559,18 @@ impl ToProxy for wrapped_test::guest::api::Session {
 }
 impl<'a> ToProxy for &'a wrapped_test::guest::api::Session {
     type Output = exports::test::guest::api::SessionBorrow<'a>;
+    fn to_proxy(self) -> Self::Output {
+        unsafe { Self::Output::lift(self as *const _ as *const u8) }
+    }
+}
+impl ToProxy for wrapped_test::guest::tally::Counter {
+    type Output = exports::test::guest::tally::Counter;
+    fn to_proxy(self) -> Self::Output {
+        Self::Output::new(self)
+    }
+}
+impl<'a> ToProxy for &'a wrapped_test::guest::tally::Counter {
+    type Output = exports::test::guest::tally::CounterBorrow<'a>;
     fn to_proxy(self) -> Self::Output {
         unsafe { Self::Output::lift(self as *const _ as *const u8) }
     }
@@ -1340,6 +1472,30 @@ impl<'a> Relate for exports::test::guest::api::SessionBorrow<'a> {
         )
     }
 }
+impl Relate for exports::test::guest::tally::Counter {
+    const HAS: bool = true;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        __relate_resource(
+            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
+            self.get::<wrapped_test::guest::tally::Counter>().handle(),
+            false,
+            s,
+            e,
+        )
+    }
+}
+impl<'a> Relate for exports::test::guest::tally::CounterBorrow<'a> {
+    const HAS: bool = true;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        __relate_resource(
+            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
+            self.get::<wrapped_test::guest::tally::Counter>().handle(),
+            true,
+            s,
+            e,
+        )
+    }
+}
 impl Relate for test::host::types::Point {
     const HAS: bool = false || <i32 as Relate>::HAS || <i32 as Relate>::HAS
         || <::core::option::Option<String> as Relate>::HAS;
@@ -1469,6 +1625,30 @@ impl<'a> Relate for &'a wrapped_test::guest::api::Session {
     fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
         __relate_resource(
             &__ty(proxy::util::gamma::Owner::Guest, "test:guest/api@0.1.0.session"),
+            self.handle(),
+            true,
+            s,
+            e,
+        )
+    }
+}
+impl Relate for wrapped_test::guest::tally::Counter {
+    const HAS: bool = true;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        __relate_resource(
+            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
+            self.handle(),
+            false,
+            s,
+            e,
+        )
+    }
+}
+impl<'a> Relate for &'a wrapped_test::guest::tally::Counter {
+    const HAS: bool = true;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        __relate_resource(
+            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
             self.handle(),
             true,
             s,

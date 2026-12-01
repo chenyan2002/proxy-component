@@ -77,13 +77,23 @@ impl fmt::Display for Error {
         match self {
             Error::NotBound { label } => write!(f, "#{label} is not bound"),
             Error::AlreadyBound { label } => write!(f, "#{label} is already bound"),
+            // With the same short name, say which is which.
+            Error::WrongType { label, bound, used } if bound.short_name() == used.short_name() => {
+                let whose = |ty: &ResourceType| match ty.owner {
+                    Owner::Host => "the host's",
+                    Owner::Guest => "the guest's",
+                };
+                write!(
+                    f,
+                    "#{label} is bound at {} ({}), used at {} ({})",
+                    bound.name,
+                    whose(bound),
+                    used.name,
+                    whose(used)
+                )
+            }
             Error::WrongType { label, bound, used } => {
-                write!(f, "#{label} is bound at {bound}, used at {used}")?;
-                if bound.short_name() == used.short_name() {
-                    // Same short name: say which is which.
-                    write!(f, " ({} {:?}, used at {} {:?})", bound.name, bound.owner, used.name, used.owner)?;
-                }
-                Ok(())
+                write!(f, "#{label} is bound at {bound}, used at {used}")
             }
             Error::Lent { label } => write!(f, "#{label} is lent; it can't be moved or dropped"),
         }
@@ -269,6 +279,19 @@ mod tests {
         assert_eq!(err.to_string(), "#s is bound at session, used at counter");
         // A failed operation leaves Γ unchanged.
         assert_eq!(g.lookup("s", &session()), Ok(1));
+    }
+
+    #[test]
+    fn wrong_type_with_the_same_short_name() {
+        let mut g = Gamma::new();
+        let tally = ResourceType::new(Owner::Guest, "test:guest/tally@0.1.0.counter");
+        g.bind("c", &counter(), 1, false).unwrap();
+        let err = g.lookup("c", &tally).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "#c is bound at test:host/types@0.1.0.counter (the host's), \
+             used at test:guest/tally@0.1.0.counter (the guest's)"
+        );
     }
 
     #[test]

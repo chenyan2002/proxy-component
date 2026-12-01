@@ -86,7 +86,8 @@ record resource-type { owner: owner, name: string }   // e.g. { guest, "test:gue
 - **Elab's type check.** If the trace uses a label bound at `session` where a `widget` is
   expected, the host would pass a session to the guest as a widget. The runtime would
   trap, with no label in the message. With the name, Γ reports
-  `#L is bound at session, used at widget`.
+  `#L is bound at session, used at widget`. When the short names are the same, the message
+  gives the qualified names and owners.
 
 `fresh(τ)` uses only the short name, the last part of `name`, to make readable labels, e.g.
 `counter-3` for `test:host/types@0.1.0.counter`. So labels stay short however long the
@@ -821,6 +822,12 @@ Both labels are free at the end and could be bound again.
   - **Lend:** `lend.trace`, written by hand because record can't produce it, lends a counter
     to `run` in two calls. Replay passes: each lent binding ends with its call, and the lent
     mock's drop isn't checked against the trace.
+  - **Same short name:** the guest's `tally` interface has a `counter` of its own, which the
+    host uses while the guest holds a host `counter`. Record gives them distinct labels, the
+    renaming above reuses a host counter's label for the guest's, and the guest's label used
+    where the host's is expected fails with `#counter-5 is bound at
+    test:host/types@0.1.0.counter (the host's), used at test:guest/tally@0.1.0.counter (the
+    guest's)`.
   - **Errors:** the host dropping a session it moved back (`#session-10 is not bound`), and the
     host returning a counter under a label it lends (`#c is already bound`).
   - **Fuzz** on the guest: it passes live sessions to `end` and `peek`, and drops them.
@@ -829,8 +836,9 @@ Both labels are free at the end and could be bound again.
 - **Fuzz** of the calculator and `wasi_http` guests, and **dialog** builds (`make test-fuzz`,
   `make test-dialog`).
 
-Not covered by a test: a guest that imports and exports resources with the same short name,
-whose record labels used to collide.
+Not covered by a test: a guest that imports and exports the same interface, whose resources
+have the same qualified name. The generated components can't link such a guest yet: the exports
+component would import the interface twice, from the host side and from the guest.
 
 ## Open questions
 

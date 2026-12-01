@@ -1,5 +1,14 @@
 package test:guest@0.1.0;
 
+// A resource of the main component with the same short name as the host's `counter`, which
+// labels must still tell apart.
+interface tally {
+  resource counter {
+    constructor(start: u32);
+    get: func() -> u32;
+  }
+}
+
 interface api {
   use test:host/types@0.1.0.{point, shape, counter};
 

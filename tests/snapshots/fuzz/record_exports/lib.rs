@@ -7,7 +7,7 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
         let __buf = proxy::util::debug::get_random();
         let mut u = Unstructured::new(&__buf);
         for _ in 0..10 {
-            let idx = u.int_in_range(1..=8usize).unwrap();
+            let idx = u.int_in_range(1..=10usize).unwrap();
             'call: {
                 match idx {
                     1usize => {
@@ -271,6 +271,83 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                         );
                     }
                     8usize => {
+                        if false {
+                            proxy::util::debug::print(
+                                &format!(
+                                    "skip {}: a resource it takes isn't live",
+                                    "new test:guest/tally/counter@0.1.0"
+                                ),
+                            );
+                            break 'call;
+                        }
+                        __clear_moved();
+                        let start: u32 = match u.arbitrary() {
+                            Ok(v) => v,
+                            Err(_) => break 'call,
+                        };
+                        let mut __params: Vec<String> = Vec::new();
+                        __params
+                            .push(
+                                wasm_wave::to_string(&ToValue::to_value(&start)).unwrap(),
+                            );
+                        proxy::util::debug::print(
+                            &format!(
+                                "export: {}({})", "new test:guest/tally/counter@0.1.0",
+                                __params.join(", ")
+                            ),
+                        );
+                        let res = test::guest::tally::Counter::new(start);
+                        proxy::util::debug::print(
+                            &format!(
+                                "ret: {}", wasm_wave::to_string(& Relate::synth(& res,
+                                Sender::Guest)).unwrap()
+                            ),
+                        );
+                        std::mem::forget(res);
+                    }
+                    9usize => {
+                        if false
+                            || proxy::util::gamma::live(
+                                    &__ty(
+                                        proxy::util::gamma::Owner::Guest,
+                                        "test:guest/tally@0.1.0.counter",
+                                    ),
+                                )
+                                .is_empty()
+                        {
+                            proxy::util::debug::print(
+                                &format!(
+                                    "skip {}: a resource it takes isn't live",
+                                    "test:guest/tally/counter@0.1.0.get"
+                                ),
+                            );
+                            break 'call;
+                        }
+                        __clear_moved();
+                        let self_: &test::guest::tally::Counter = match u.arbitrary() {
+                            Ok(v) => v,
+                            Err(_) => break 'call,
+                        };
+                        let mut __params: Vec<String> = Vec::new();
+                        __params
+                            .push(
+                                wasm_wave::to_string(&ToValue::to_value(&self_)).unwrap(),
+                            );
+                        proxy::util::debug::print(
+                            &format!(
+                                "export: {}({})", "test:guest/tally/counter@0.1.0.get",
+                                __params.join(", ")
+                            ),
+                        );
+                        let res = test::guest::tally::Counter::get(self_);
+                        proxy::util::debug::print(
+                            &format!(
+                                "ret: {}", wasm_wave::to_string(& Relate::synth(& res,
+                                Sender::Guest)).unwrap()
+                            ),
+                        );
+                    }
+                    10usize => {
                         let mut __live: Vec<String> = Vec::new();
                         __live
                             .extend(
@@ -278,6 +355,15 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                                     &__ty(
                                         proxy::util::gamma::Owner::Guest,
                                         "test:guest/api@0.1.0.session",
+                                    ),
+                                ),
+                            );
+                        __live
+                            .extend(
+                                proxy::util::gamma::live(
+                                    &__ty(
+                                        proxy::util::gamma::Owner::Guest,
+                                        "test:guest/tally@0.1.0.counter",
                                     ),
                                 ),
                             );
@@ -295,6 +381,13 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                                 ) => {
                                     drop(unsafe {
                                         test::guest::api::Session::from_handle(__id)
+                                    })
+                                }
+                                "test:guest/tally@0.1.0.counter" if matches!(
+                                    __ty.owner, proxy::util::gamma::Owner::Guest
+                                ) => {
+                                    drop(unsafe {
+                                        test::guest::tally::Counter::from_handle(__id)
                                     })
                                 }
                                 _ => {
@@ -339,6 +432,34 @@ impl<'a> ToValue for &'a test::guest::api::Session {
     fn to_value(&self) -> Value {
         __show_resource(
             &__ty(proxy::util::gamma::Owner::Guest, "test:guest/api@0.1.0.session"),
+            self.handle(),
+            true,
+        )
+    }
+}
+impl ValueTyped for test::guest::tally::Counter {
+    fn value_type() -> Type {
+        Type::handle("counter")
+    }
+}
+impl<'a> ValueTyped for &'a test::guest::tally::Counter {
+    fn value_type() -> Type {
+        Type::handle("counter")
+    }
+}
+impl ToValue for test::guest::tally::Counter {
+    fn to_value(&self) -> Value {
+        __show_resource(
+            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
+            self.handle(),
+            false,
+        )
+    }
+}
+impl<'a> ToValue for &'a test::guest::tally::Counter {
+    fn to_value(&self) -> Value {
+        __show_resource(
+            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
             self.handle(),
             true,
         )
@@ -582,6 +703,67 @@ impl<'a> Arbitrary<'_> for &'a test::guest::api::Session {
         })
     }
 }
+impl Arbitrary<'_> for test::guest::tally::Counter {
+    #[allow(unused_variables)]
+    fn arbitrary(u: &mut Unstructured<'_>) -> Result<Self> {
+        let live = proxy::util::gamma::live(
+            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
+        );
+        if live.is_empty() {
+            return Err(arbitrary::Error::NotEnoughData);
+        }
+        let label = u.choose(&live)?.clone();
+        __record_move(
+            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
+            proxy::util::gamma::lookup(
+                &label,
+                &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
+            ),
+            &label,
+        );
+        Ok(unsafe {
+            test::guest::tally::Counter::from_handle(
+                proxy::util::gamma::consume(
+                    &label,
+                    &__ty(
+                        proxy::util::gamma::Owner::Guest,
+                        "test:guest/tally@0.1.0.counter",
+                    ),
+                ),
+            )
+        })
+    }
+    fn size_hint(_: usize) -> (usize, Option<usize>) {
+        (0, Some(0))
+    }
+}
+impl<'a> Arbitrary<'_> for &'a test::guest::tally::Counter {
+    #[allow(unused_variables)]
+    fn arbitrary(u: &mut Unstructured<'_>) -> Result<Self> {
+        let live = proxy::util::gamma::live(
+            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
+        );
+        if live.is_empty() {
+            return Err(arbitrary::Error::NotEnoughData);
+        }
+        let label = u.choose(&live)?.clone();
+        Ok({
+            let __r = unsafe {
+                test::guest::tally::Counter::from_handle(
+                    proxy::util::gamma::lookup(
+                        &label,
+                        &__ty(
+                            proxy::util::gamma::Owner::Guest,
+                            "test:guest/tally@0.1.0.counter",
+                        ),
+                    ),
+                )
+            };
+            &**SCOPED_ALLOC
+                .with(|alloc| alloc.borrow_mut().alloc(std::mem::ManuallyDrop::new(__r)))
+        })
+    }
+}
 impl Arbitrary<'_> for test::host::types::Point {
     fn arbitrary(u: &mut Unstructured<'_>) -> Result<Self> {
         Ok(test::host::types::Point {
@@ -717,6 +899,30 @@ impl<'a> Relate for &'a test::guest::api::Session {
     fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
         __relate_resource(
             &__ty(proxy::util::gamma::Owner::Guest, "test:guest/api@0.1.0.session"),
+            self.handle(),
+            true,
+            s,
+            e,
+        )
+    }
+}
+impl Relate for test::guest::tally::Counter {
+    const HAS: bool = true;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        __relate_resource(
+            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
+            self.handle(),
+            false,
+            s,
+            e,
+        )
+    }
+}
+impl<'a> Relate for &'a test::guest::tally::Counter {
+    const HAS: bool = true;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        __relate_resource(
+            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
             self.handle(),
             true,
             s,

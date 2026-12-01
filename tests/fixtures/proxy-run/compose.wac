@@ -10,6 +10,7 @@ let main = new test:main {
 };
 let driver = new test:driver {
   "test:guest/api@0.1.0": main["test:guest/api@0.1.0"],
+  "test:guest/tally@0.1.0": main["test:guest/tally@0.1.0"],
   "test:host/types@0.1.0": host["test:host/types@0.1.0"],
   ...
 };

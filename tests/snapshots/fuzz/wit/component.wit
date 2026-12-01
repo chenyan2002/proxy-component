@@ -9,6 +9,7 @@ world imports {
 }
 world tmp-exports {
   import test:guest/api@0.1.0;
+  import test:guest/tally@0.1.0;
   export proxy:recorder/start-replay@0.1.0;
 }
 world exports {
@@ -17,5 +18,6 @@ world exports {
   import proxy:conversion/conversion;
   import test:host/types@0.1.0;
   import test:guest/api@0.1.0;
+  import test:guest/tally@0.1.0;
   export proxy:recorder/start-replay@0.1.0;
 }

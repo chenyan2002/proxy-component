@@ -212,6 +212,63 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                                 });
                             __check_ret(&res, &__wave);
                         }
+                        "new test:guest/tally/counter@0.1.0" => {
+                            if args.len() != 1usize {
+                                __fail(
+                                    format!(
+                                        "{} takes {} arguments, the trace has {}",
+                                        "new test:guest/tally/counter@0.1.0", 1usize, args.len()
+                                    ),
+                                );
+                            }
+                            let start: u32 = __parse(
+                                    &<u32 as ValueTyped>::value_type(),
+                                    &args[0usize],
+                                )
+                                .to_rust();
+                            let res = test::guest::tally::Counter::new(start);
+                            let __wave = proxy::recorder::replay::export_ret(
+                                    "new test:guest/tally/counter@0.1.0",
+                                )
+                                .unwrap_or_else(|| {
+                                    __fail(
+                                        format!(
+                                            "{} returns a value, the trace has none",
+                                            "new test:guest/tally/counter@0.1.0"
+                                        ),
+                                    )
+                                });
+                            __check_ret(&res, &__wave);
+                            std::mem::forget(res);
+                        }
+                        "test:guest/tally/counter@0.1.0.get" => {
+                            if args.len() != 1usize {
+                                __fail(
+                                    format!(
+                                        "{} takes {} arguments, the trace has {}",
+                                        "test:guest/tally/counter@0.1.0.get", 1usize, args.len()
+                                    ),
+                                );
+                            }
+                            let self_: &test::guest::tally::Counter = __parse(
+                                    &<&test::guest::tally::Counter as ValueTyped>::value_type(),
+                                    &args[0usize],
+                                )
+                                .to_rust();
+                            let res = test::guest::tally::Counter::get(self_);
+                            let __wave = proxy::recorder::replay::export_ret(
+                                    "test:guest/tally/counter@0.1.0.get",
+                                )
+                                .unwrap_or_else(|| {
+                                    __fail(
+                                        format!(
+                                            "{} returns a value, the trace has none",
+                                            "test:guest/tally/counter@0.1.0.get"
+                                        ),
+                                    )
+                                });
+                            __check_ret(&res, &__wave);
+                        }
                         _ => {
                             __fail(
                                 format!(
@@ -231,6 +288,13 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                             __ty.owner, proxy::util::gamma::Owner::Guest
                         ) => {
                             drop(unsafe { test::guest::api::Session::from_handle(__id) })
+                        }
+                        "test:guest/tally@0.1.0.counter" if matches!(
+                            __ty.owner, proxy::util::gamma::Owner::Guest
+                        ) => {
+                            drop(unsafe {
+                                test::guest::tally::Counter::from_handle(__id)
+                            })
                         }
                         _ => {
                             __fail(
@@ -304,6 +368,71 @@ impl<'a> ToRust<&'a test::guest::api::Session> for Value {
                         &__ty(
                             proxy::util::gamma::Owner::Guest,
                             "test:guest/api@0.1.0.session",
+                        ),
+                    ),
+                )
+            };
+            &**SCOPED_ALLOC
+                .with(|alloc| alloc.borrow_mut().alloc(std::mem::ManuallyDrop::new(__r)))
+        }
+    }
+}
+impl ValueTyped for test::guest::tally::Counter {
+    fn value_type() -> Type {
+        Type::handle("counter")
+    }
+}
+impl<'a> ValueTyped for &'a test::guest::tally::Counter {
+    fn value_type() -> Type {
+        Type::handle("counter")
+    }
+}
+impl ToValue for test::guest::tally::Counter {
+    fn to_value(&self) -> Value {
+        __show_resource(
+            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
+            self.handle(),
+            false,
+        )
+    }
+}
+impl<'a> ToValue for &'a test::guest::tally::Counter {
+    fn to_value(&self) -> Value {
+        __show_resource(
+            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
+            self.handle(),
+            true,
+        )
+    }
+}
+impl ToRust<test::guest::tally::Counter> for Value {
+    fn to_rust(&self) -> test::guest::tally::Counter {
+        let label = __label(self, false);
+        unsafe {
+            test::guest::tally::Counter::from_handle(
+                proxy::util::gamma::consume(
+                    &label,
+                    &__ty(
+                        proxy::util::gamma::Owner::Guest,
+                        "test:guest/tally@0.1.0.counter",
+                    ),
+                ),
+            )
+        }
+    }
+}
+impl<'a> ToRust<&'a test::guest::tally::Counter> for Value {
+    #[allow(unreachable_code, unused_variables)]
+    fn to_rust(&self) -> &'a test::guest::tally::Counter {
+        let label = __label(self, true);
+        {
+            let __r = unsafe {
+                test::guest::tally::Counter::from_handle(
+                    proxy::util::gamma::lookup(
+                        &label,
+                        &__ty(
+                            proxy::util::gamma::Owner::Guest,
+                            "test:guest/tally@0.1.0.counter",
                         ),
                     ),
                 )
@@ -591,6 +720,30 @@ impl<'a> Relate for &'a test::guest::api::Session {
     fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
         __relate_resource(
             &__ty(proxy::util::gamma::Owner::Guest, "test:guest/api@0.1.0.session"),
+            self.handle(),
+            true,
+            s,
+            e,
+        )
+    }
+}
+impl Relate for test::guest::tally::Counter {
+    const HAS: bool = true;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        __relate_resource(
+            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
+            self.handle(),
+            false,
+            s,
+            e,
+        )
+    }
+}
+impl<'a> Relate for &'a test::guest::tally::Counter {
+    const HAS: bool = true;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        __relate_resource(
+            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
             self.handle(),
             true,
             s,
