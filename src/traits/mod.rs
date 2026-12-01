@@ -1,43 +1,18 @@
 use crate::Mode;
 use crate::codegen::wit::WitType;
 use crate::codegen::{ItemFlag, State, TypeInfo};
-use proc_macro2::TokenStream;
-use quote::quote;
 use syn::{Item, ItemEnum, ItemStruct};
 
+mod check;
 mod dialog;
 mod fuzz;
 mod proxy;
+pub mod resource;
 mod wave;
 
 pub struct TraitGenerator<'a> {
     state: &'a State,
     traits: Vec<Box<dyn Trait + 'a>>,
-}
-
-/// Code making a mock of a host resource with `handle`, through its `proxy:conversion`
-/// function. The main component's own resources have none: only its constructors create them.
-fn new_mock(wit: &WitType, handle: TokenStream) -> TokenStream {
-    match &wit.conversion {
-        Some(call) => quote! { proxy::conversion::conversion::#call(#handle) },
-        // TODO: It's exported resource from the main component. We cannot mock it, instead
-        // we need an instance table to track these resources.
-        None => {
-            let message = format!(
-                "cannot mock `{}`, a resource of the main component",
-                wit.name
-            );
-            // A function rather than `unimplemented!()` itself, which would make the code
-            // around it unreachable.
-            quote! {{
-                fn cannot_mock<T>() -> T {
-                    unimplemented!(#message)
-                }
-                let _ = #handle;
-                cannot_mock()
-            }}
-        }
-    }
 }
 
 pub trait Trait {
@@ -52,44 +27,16 @@ pub trait Trait {
 
 impl<'a> TraitGenerator<'a> {
     pub fn new(state: &'a State) -> TraitGenerator<'a> {
-        let mut traits: Vec<Box<dyn Trait + 'a>> = Vec::new();
+        // WAVE conversions, in every mode.
+        let mut traits: Vec<Box<dyn Trait + 'a>> = vec![Box::new(wave::WaveTrait { state })];
         match &state.mode {
-            Mode::Record => {
-                traits.push(Box::new(wave::WaveTrait {
-                    to_value: true,
-                    to_rust: false,
-                    has_replay_table: false,
-                    wrapped_labels: true,
-                }));
-                traits.push(Box::new(proxy::ProxyTrait::new(state)));
-            }
-            Mode::Replay => {
-                traits.push(Box::new(wave::WaveTrait {
-                    to_value: true,
-                    to_rust: true,
-                    has_replay_table: true,
-                    wrapped_labels: false,
-                }));
-            }
-            Mode::Fuzz => {
-                traits.push(Box::new(wave::WaveTrait {
-                    to_value: true,
-                    to_rust: false,
-                    has_replay_table: true,
-                    wrapped_labels: false,
-                }));
-                traits.push(Box::new(fuzz::FuzzTrait {}));
-            }
-            Mode::Dialog => {
-                traits.push(Box::new(wave::WaveTrait {
-                    to_value: true,
-                    to_rust: true,
-                    has_replay_table: true,
-                    wrapped_labels: false,
-                }));
-                traits.push(Box::new(dialog::DialogTrait {}));
-            }
+            Mode::Record => traits.push(Box::new(proxy::ProxyTrait::new(state))),
+            Mode::Replay => (),
+            Mode::Fuzz => traits.push(Box::new(fuzz::FuzzTrait {})),
+            Mode::Dialog => traits.push(Box::new(dialog::DialogTrait {})),
         }
+        // Γ's rules for the values the guest sends, in every mode.
+        traits.push(Box::new(check::RelateTrait { state }));
         TraitGenerator { state, traits }
     }
 

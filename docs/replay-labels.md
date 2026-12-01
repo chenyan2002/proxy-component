@@ -1,6 +1,6 @@
 # Labels as linear bindings
 
-Status: design, not implemented.
+Status: implemented.
 
 ## Motivation
 
@@ -164,24 +164,17 @@ it from the trace (replay) or a generator (fuzz, dialog).
 
 ### Modes
 
-Check, Synth and Elab are one relation, the four resource rules below, run in different modes,
-as in moded logic programming. A mode says which halves of an occurrence are inputs (⁺, known
-when a rule is applied) and which are outputs (⁻, produced by it). A mode's determinism says how
-many answers it can give:
+Check, Synth and Elab are the same four resource rules below, applied in different directions.
+In each mode, each half of an occurrence is either an input (⁺, known when a rule is applied)
+or an output (⁻, produced by it). The table also says how many answers a mode can have, which
+decides whether the tool has to choose one.
 
-| Determinism | Answers |
-|---|---|
-| `det` | exactly 1 |
-| `semidet` | 0 or 1; 0 is a failure |
-| `multi` | 1 or more |
-| `nondet` | 0 or more |
-
-| Mode | L | ι | Determinism |
+| Mode | L | ι | Answers |
 |---|---|---|---|
-| **Check** | ⁺ from the trace | ⁺ from the run | `semidet`: every premise is a test, and a failure is a divergence |
-| **Synth** | ⁻ from Γ | ⁺ from the run | Move, Borrow: `det`. Bind, Lend: `multi` |
-| **Elab**, from the trace | ⁺ from the trace | ⁻ from Γ(L), or fresh | `semidet` |
-| **Elab**, chosen | ⁻ chosen | ⁻ from Γ(L), or fresh | Bind, Lend: `multi`. Move, Borrow: `nondet` |
+| **Check** | ⁺ from the trace | ⁺ from the run | At most one: every premise is a test, and no answer is a divergence |
+| **Synth** | ⁻ from Γ | ⁺ from the run | Move, Borrow: exactly one. Bind, Lend: any free label |
+| **Elab**, from the trace | ⁺ from the trace | ⁻ from Γ(L), or fresh | At most one |
+| **Elab**, chosen | ⁻ chosen | ⁻ from Γ(L), or fresh | Bind, Lend: any free label. Move, Borrow: any label in `live(τ)`, possibly none |
 
 Each tool runs one mode for the values the guest sends (import arguments, export results,
 `ImportDrop`) and one for the values the host sends (import results, export arguments,
@@ -206,18 +199,17 @@ Where a mode has more than one answer, one is chosen:
 
 Consequences for the design:
 
-- **The identity requirement makes Synth's Move and Borrow `det`.** Finding the L with
-  `L : τ = ι ∈ Γ` is a reverse lookup, which has exactly one answer because live identities are
+- **The identity requirement gives Synth's Move and Borrow exactly one answer.** Finding the L
+  with `L : τ = ι ∈ Γ` is a reverse lookup, which has one answer because live identities are
   distinct per owner. `label-of` is the reverse index this mode needs.
 - **Record's labels are unique by construction.** Every label record writes comes from
   `fresh` or `label-of`, so two live resources never share one, whatever their owners, names or
   handle numbers.
-- **An output comes from the call that produces it.** In fuzz and dialog, Elab outputs L, so
-  their Elab helpers return the labels they used, and printing uses those. Recovering an output
-  later with `label-of` would read a Γ that has since changed: a guest resource moved into an
-  export call is no longer bound when the arguments are printed.
-- **Check exists so that nothing has to be unified.** Check and Synth correspond to checking
-  and synthesis in bidirectional type checking. Synthesizing the guest's result and then
+- **An output comes from the call that produces it.** In fuzz and dialog, Elab outputs L, and
+  printing reads it back from Γ with `label-of`. That works for every resource Elab builds but
+  one: a guest resource moved into an export call is no longer bound when the arguments are
+  printed. So that Move keeps its label (see [Values the host sends](#values-the-host-sends-elab-replay-fuzz-dialog)).
+- **Check exists so that nothing has to be unified.** Synthesizing the guest's result and then
   comparing it with the trace would need a placeholder for each label not bound yet, i.e. a
   unification variable. Checking against the trace supplies those labels as inputs instead.
 
@@ -242,8 +234,9 @@ Borrow ────────────────────────�
 ```
 
 **Owner invariant.** A label is bound only by its owner (`S = owner(τ)`) and used only by the
-other side (`S ≠ owner(τ)`). The judgment fixes S and τ fixes the owner, so code generation
-picks the rule for each position and Γ doesn't store owners.
+other side (`S ≠ owner(τ)`). The judgment fixes S and τ fixes the owner, so the generated code
+picks the rule for each occurrence from τ, own or borrow, and the sender, and Γ doesn't store
+owners.
 
 What each rule means in each mode. The owner condition fixes τ's kind: in a value the guest
 sends, Bind applies to exported types and Move and Borrow to imported ones; in a value the host
@@ -398,6 +391,9 @@ interface gamma {
   fresh: func(ty: resource-type) -> string;
   /// The labels bound (not lent) at τ. Fuzz and dialog only.
   live: func(ty: resource-type) -> list<string>;
+  /// Traps with `message`: the run diverged from the trace. The generated components report
+  /// divergences through this, because their own panics have no message.
+  fail: func(message: string);
 }
 
 world crate-gamma {
@@ -476,8 +472,8 @@ The imports component implements these, and the exports component calls them. Th
 touch Γ.
 
 ```wit
-/// A fresh mock, or a scoped one, whose destructor isn't a drop.
-get-mock-x: func(scoped: bool) -> x;
+/// A fresh mock.
+get-mock-x: func() -> x;
 /// The mock's identity ι (its id; see Code generation).
 get-id-x: func(x: borrow<x>) -> u32;
 ```
@@ -558,14 +554,14 @@ Labels come from the sources in the tables above.
 |---|---|---|---|---|
 | Check, Synth; guest sends (import args, export result) | Move: `consume(L, τ)`, which must equal ⌊r⌋ | Borrow: `lookup(L, τ)`, which must equal ⌊r⌋ | Bind: `bind(L, τ, ⌊r⌋, false)` | (no rule) |
 | Synth; host sends (record: import result, export args) | Bind: `bind(fresh(τ), τ, ⌊r⌋, false)` | (not supported by record, see [Not in scope](#not-in-scope)) | Move: `consume(label-of(τ, ⌊r⌋), τ)` | Borrow: `label-of(τ, ⌊r⌋)` |
-| Elab; host sends (import result, export args) | Bind: r = a fresh mock; `bind(L, τ, ⌊r⌋, false)` | Lend: r = a fresh scoped mock; `bind(L, τ, ⌊r⌋, true)` | Move: r = `from_handle(consume(L, τ))` | Borrow: r = a borrow of `from_handle(lookup(L, τ))` that is never dropped |
+| Elab; host sends (import result, export args) | Bind: r = a fresh mock; `bind(L, τ, ⌊r⌋, false)` | Lend: r = a fresh mock; `bind(L, τ, ⌊r⌋, true)` | Move: r = `from_handle(consume(L, τ))` | Borrow: r = a borrow of `from_handle(lookup(L, τ))` that is never dropped |
 | Drop | T-Drop. Replay: `consume(L, τ)` with L from `import-drop()`, which must equal ⌊r⌋. Record, fuzz, dialog: `consume(label-of(τ, ⌊r⌋), τ)` | — | T-Drop. Replay: `(τ, ι) = take(L)` with L from `replay-export`'s `drop`, then `drop(<τ>::from_handle(ι))`. Record: `consume(label-of(τ, ⌊r⌋), τ)`. Fuzz, dialog: `from_handle(consume(L, τ))`, then drop it | — |
 
 In Synth, a guest-sent Move or Borrow takes L = `label-of(τ, ⌊r⌋)`, and a Bind takes
 L = `fresh(τ)`. Record writes each L it gets into the trace.
 
-A fresh mock is `X::new(MockedResource::new(scoped))` in the imports component, and
-`get-mock-x(scoped)` in the exports component.
+A fresh mock is `X::new(MockedResource::new())` in the imports component, and `get-mock-x()`
+in the exports component.
 
 ### `MockedResource`, in replay, fuzz and dialog
 
@@ -574,37 +570,57 @@ struct MockedResource {
     /// ι, from a counter in the imports component: never reused, so ids of live mocks are
     /// distinct.
     id: u32,
-    /// A lent mock: its drop, when SCOPED_ALLOC clears, is not a drop.
-    scoped: bool,
 }
 ```
 
 The mock doesn't carry its label or its type name. Printing, where a mode prints, goes through
 Synth or `label-of`.
 
-### Values the guest sends: `Check` and `Synth` (new: `src/traits/check.rs`)
+**A mock's drop is a drop only if Γ still binds it.** The host side drops mocks that the guest
+doesn't, and those are already unbound:
+
+| Mock | Dropped | Γ then |
+|---|---|---|
+| moved to the host by an import | when the import returns, which has nowhere to keep it | consumed by Move |
+| lent for an export call | when `SCOPED_ALLOC` clears, after `end-scope` | its lent binding removed |
+| dropped by the guest | any time | still bound: a drop |
+
+So the destructor applies T-Drop only when `label-of(τ, ⌊r⌋)` finds a label. The start loop
+calls `end-scope` before clearing `SCOPED_ALLOC` for this.
+
+### Values the guest sends: Check and Synth (`src/traits/check.rs`)
+
+One trait, `Relate`, serves both modes, because they differ only in where labels come from:
 
 ```rust
-/// Replay: applies Γ ⊢_Guest occ(self) ⊣ Γ′, with labels from `expected`, and requires the
-/// rest of self to equal `expected`. Panics at the first divergence; replay stops there, so
-/// nothing in Γ needs to be undone.
-trait Check { fn check(&self, expected: &Value); }
-
-/// Record (either sender), fuzz and dialog (guest sends): applies Γ ⊢_S occ(self) ⊣ Γ′, with
-/// labels from Γ (`fresh` for Bind and Lend, `label-of` for Move and Borrow), and returns
-/// self's trace form, which record writes and fuzz and dialog print.
-trait Synth { fn synth(&self, sender: Sender) -> Value; }
+trait Relate: ToValue {
+    /// Whether a value of the type can contain a resource. Without one, the value is a leaf.
+    const HAS: bool = false;
+    /// Applies Γ ⊢_S occ(self) ⊣ Γ′. With `e`, the trace's value, labels come from it and the
+    /// rest of `self` must equal it (Check); without, labels come from Γ (Synth). Returns
+    /// self's trace form.
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value;
+    /// Check (replay): the guest sent `self`, and the trace has `expected`.
+    fn check(&self, expected: &Value) { self.relate(Sender::Guest, Some(expected)); }
+    /// Synth (record, fuzz, dialog): `s` sent `self`; returns its trace form, which record
+    /// writes and fuzz and dialog print.
+    fn synth(&self, s: Sender) -> Value { self.relate(s, None) }
+}
 ```
 
-`Synth` takes the sender because the same resource type gets a different rule from each side.
-In record's exports component, a guest resource in an export result is a Bind, and the same
-resource passed back in an export argument is a Move.
-
-One generator emits both. Their impls for records (by WIT field name), variants and enums,
-flags and containers find the occurrences in print order and are the same in both; only the
-label source differs. Generic impls in `trait_defs` cover
-primitives and strings (through `ToValue`), `Vec<T>`, `Option<T>`, `Result<T, E>` and tuples.
-Resource impls follow the table above.
+- **The sender is a parameter** because the same resource type gets a different rule from each
+  side. In record's exports component, a guest resource in an export result is a Bind, and the
+  same resource passed back in an export argument is a Move.
+- **Leaves** are compared or printed as a whole, by WAVE text. A type without resources is a
+  leaf, so `list<u8>`, for example, keeps WAVE's own printing.
+- **Generated impls** cover records (by WIT field name), variants and enums, flags, and
+  resources. Generic impls in `trait_defs` cover primitives and strings, `Vec<T>`,
+  `Option<T>`, the four shapes of `Result` that `wasm-wave` distinguishes, and tuples.
+- **Resources** call one generated function, `__relate_resource(τ, ι, borrow, sender, e)`,
+  which applies the rule the owner condition selects (see
+  [Resource rules](#resource-rules)), and fails with a message through Γ's `fail`.
+- **A method's `self`** in the imports component is the mock itself, whose type doesn't say τ,
+  so the import function relates it with its τ inline.
 
 ### Values the host sends: Elab (replay, fuzz, dialog)
 
@@ -617,9 +633,19 @@ L and τ. Replay passes L from the trace. Fuzz and dialog pass:
 - `fresh(τ)` for an imported τ;
 - a label from `live(τ)` for an exported τ: `u.choose` in fuzz, a selection in dialog.
 
-In fuzz and dialog, L is an output of Elab (see [Modes](#modes)), so the helpers record each L
-they use, in order. Printing the value walks it in print order, which is the order the helpers
-ran in, so the k-th resource position takes the k-th recorded label.
+Fuzz and dialog print the values Elab built, and `ToValue` of a resource prints its label in
+Γ. Every resource Elab builds is still bound at that point, except a guest resource moved into
+an export call: Move consumed its binding. So that Move records the label it consumed, under
+the resource's `(τ, ι)`, and printing falls back to the record when `label-of` finds nothing.
+The record is cleared before each export call. Printing doesn't depend on the order of
+resources, and has no side effects.
+
+A borrowed resource argument of an export keeps its reference type, `&R`, so that it is
+elaborated as a Lend (host resource) or Borrow (guest resource), not as an own handle.
+
+Before fuzz or dialog call an export, they check that every guest resource it takes directly
+has a live label. If not, they skip the call. A guest resource nested deeper, e.g. in a list,
+can still find none live: fuzz then skips the call, and dialog fails.
 
 ### Call sites
 
@@ -627,15 +653,16 @@ ran in, so the k-th resource position takes the k-th recorded label.
   1. Replay: `w̄ = import-args(m)`, then `rᵢ.check(&parse(wᵢ))` for each argument.
      Fuzz and dialog: `rᵢ.synth()` for each argument, then print the call.
   2. Build the result with Elab. Replay: `import-ret()`, then `ToRust`. Fuzz and dialog:
-     `Arbitrary` and `Dialog`, then print the result with the recorded labels.
-  3. Drop the owned arguments under `MOVING`. They were already consumed by Move, so this is
-     not a drop.
-- **Mock destructor** (imports component): unless `MOVING` is set or the mock is `scoped`,
-  apply T-Drop. Replay: `L = import-drop()`, then `consume(L, τ)`, which must equal ⌊r⌋.
-  Fuzz and dialog: consume `label-of(τ, ⌊r⌋)` and
-  print `drop #L`.
+     `Arbitrary` and `Dialog`, then print the result. A constructor's result is the mock
+     itself, so it is printed with τ from the constructor.
+  3. The owned arguments drop when the function returns. Move already consumed them, so their
+     drops aren't drops (see `MockedResource`).
+- **Mock destructor** (imports component): if Γ still binds the mock, apply T-Drop. Replay:
+  `L = import-drop()`, then `consume(L, τ)`, which must equal ⌊r⌋. Fuzz and dialog: consume
+  `label-of(τ, ⌊r⌋)` and print `drop #L`.
 - **Start loop** (exports component), per export call:
-  1. Elaborate the arguments. Fuzz and dialog print the call with the recorded labels.
+  1. Elaborate the arguments. Fuzz and dialog print the call, using the labels recorded for
+     moves.
   2. `r = f(r̄)`.
   3. Relate the result. Replay: if `export-ret(f)` returns `w`, run `r.check(&parse(w))`;
      otherwise assert that `f` returns nothing. Fuzz and dialog: print `r.synth()`.
@@ -768,7 +795,7 @@ Both labels are free at the end and could be bound again.
   - **Guest resource passed back in:** a guest resource in an export argument, the old
     `cannot_mock` case. Replay passes.
   - **Lent resource:** `run(p, #borrow-c)` with an unbound `c`. Replay passes: Lend applies,
-    and the scoped mock's drop is not checked against the trace.
+    and the lent mock's drop, after `end-scope`, isn't checked against the trace.
   - **Errors:** a use after a drop, a second bind of a live label, a label used at the wrong
     type, the guest passing a different resource, and a move of a lent label. Each fails with
     the matching error.

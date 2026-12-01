@@ -26,8 +26,9 @@ pub struct WitFunc {
     pub resource: Option<String>,
     /// The WIT types of the parameters, without a method's `self`, e.g. `list<u8>`
     pub params: Vec<String>,
-    /// Whether each parameter, without a method's `self`, owns a resource, which the call moves
-    pub params_own: Vec<bool>,
+    /// The resource of each parameter, without a method's `self`, that is a handle itself, and
+    /// whether it is a borrow, e.g. `(counter, true)` for `borrow<counter>`
+    pub params_handle: Vec<Option<(TypeId, bool)>>,
     /// The WIT type of the result
     pub result: Option<String>,
     /// Whether the result owns a resource
@@ -167,6 +168,25 @@ impl State {
         printer.print_type_name(&self.resolve, ty).unwrap();
         printer.output.to_string()
     }
+    /// The resource of a handle type, and whether the handle is a borrow.
+    fn handle_of(&self, ty: &Type) -> Option<(TypeId, bool)> {
+        let Type::Id(id) = ty else {
+            return None;
+        };
+        match self.resolve.types[dealias(&self.resolve, *id)].kind {
+            TypeDefKind::Handle(Handle::Own(r)) => Some((dealias(&self.resolve, r), false)),
+            TypeDefKind::Handle(Handle::Borrow(r)) => Some((dealias(&self.resolve, r), true)),
+            _ => None,
+        }
+    }
+    /// The Rust module and WIT type of a type of the bindings.
+    pub fn module_of(&self, id: TypeId) -> Option<(Vec<String>, WitType)> {
+        let wit_parser::TypeOwner::Interface(iface) = self.resolve.types[id].owner else {
+            return None;
+        };
+        let (path, _) = self.interfaces.iter().find(|(_, i)| **i == iface)?;
+        Some((path.clone(), self.wit_type(path, id)))
+    }
     /// Whether a value of `ty` owns a resource, e.g. `option<counter>`, but not `borrow<counter>`.
     fn owns_resource(&self, ty: &Type) -> bool {
         matches!(ty, Type::Id(id) if self.type_info.get(*id).has_own_handle)
@@ -222,15 +242,6 @@ impl State {
         });
         syn::parse_str(func).unwrap()
     }
-    /// The WIT name of the resource a `proxy:conversion` function returns.
-    pub fn conversion_resource(&self, func: &Ident) -> String {
-        let (id, _) = self
-            .conversions
-            .iter()
-            .find(|(_, name)| *func == name)
-            .unwrap_or_else(|| panic!("{func} is not a conversion function"));
-        self.resolve.types[*id].name.clone().unwrap()
-    }
     /// The WIT function of a Rust function of `module_path`, which belongs to the Rust
     /// `resource`, if any. `None` for Rust functions without one.
     pub fn wit_func(
@@ -275,9 +286,9 @@ impl State {
                 .iter()
                 .map(|param| self.type_name(&param.ty))
                 .collect(),
-            params_own: params
+            params_handle: params
                 .iter()
-                .map(|param| self.owns_resource(&param.ty))
+                .map(|param| self.handle_of(&param.ty))
                 .collect(),
             result: wit_func.result.as_ref().map(|ty| self.type_name(ty)),
             result_owns: wit_func.result.is_some_and(|ty| self.owns_resource(&ty)),

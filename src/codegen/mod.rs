@@ -55,8 +55,11 @@ struct ExportFunc {
     arg_names: Vec<Ident>,
     /// WIT argument types, e.g. `list<u8>`
     arg_wit_tys: Vec<String>,
-    /// Owned argument types, e.g. `String` for `&str`
+    /// Owned argument types, e.g. `String` for `&str`. A borrowed resource keeps its reference,
+    /// so that the host side lends it rather than giving it.
     arg_tys: Vec<Type>,
+    /// τ of each argument that is a guest resource itself, which must be live to make the call
+    guest_args: Vec<proc_macro2::TokenStream>,
     /// Arguments at the call site, borrowed where the function expects a reference
     call_params: Vec<syn::Expr>,
     has_ret: bool,
@@ -85,9 +88,12 @@ pub fn generate(
     state.generate_stubs();
     let traits = crate::traits::TraitGenerator::new(&state).generate();
     state.output.extend(traits);
-    if matches!(mode, Mode::Replay) {
-        let defs = state.replay_defs();
-        state.output.extend(defs);
+    match mode {
+        Mode::Replay | Mode::Fuzz | Mode::Dialog => {
+            let defs = state.replay_defs();
+            state.output.extend(defs);
+        }
+        Mode::Record => (),
     }
     let mut file = state.into_output_file();
     if use_custom_allocator {
@@ -210,12 +216,13 @@ impl State {
                 _ => (),
             }
         }
-        match (&self.mode, &resource) {
-            (Mode::Record, Some(_)) => {
-                methods.push(syn::ImplItem::Fn(self.generate_record_drop(module_path)))
-            }
-            (Mode::Replay, Some(_)) => methods.push(syn::ImplItem::Fn(self.generate_replay_drop())),
-            _ => (),
+        if let Some(resource) = &resource {
+            let drop = match &self.mode {
+                Mode::Record => self.generate_record_drop(module_path, resource),
+                Mode::Replay => self.generate_replay_drop(module_path, resource),
+                Mode::Fuzz | Mode::Dialog => self.generate_synth_drop(module_path, resource),
+            };
+            methods.push(syn::ImplItem::Fn(drop));
         }
         parse_quote! {
             impl #trait_path for #stub {
@@ -226,18 +233,20 @@ impl State {
 
     fn generate_conversion_func(&self, sig: &Signature) -> syn::ImplItemFn {
         let func_name = &sig.ident.to_string();
-        let body = if func_name.starts_with("get_wrapped_") || func_name.starts_with("get_host_") {
-            quote! { x.to_proxy() }
-        } else if func_name.starts_with("get_handle_") {
-            quote! { x.to_proxy().handle() }
-        } else if func_name.starts_with("get_mock_") {
-            let resource = get_return_type(&sig.output).unwrap();
-            let name = self.conversion_resource(&sig.ident);
-            quote! {
-                #resource::new(MockedResource { handle, name: #name.to_string() })
+        let body = match &self.mode {
+            Mode::Record if func_name.starts_with("get_id_") => {
+                // The host handle the imports component holds, which a wrapper wraps.
+                quote! { x.to_proxy().handle() }
             }
-        } else {
-            unreachable!()
+            Mode::Record => quote! { x.to_proxy() },
+            Mode::Replay | Mode::Fuzz | Mode::Dialog if func_name.starts_with("get_mock_") => {
+                let resource = get_return_type(&sig.output).unwrap();
+                quote! { #resource::new(MockedResource::new()) }
+            }
+            Mode::Replay | Mode::Fuzz | Mode::Dialog => {
+                assert!(func_name.starts_with("get_id_"));
+                quote! { x.get::<MockedResource>().id }
+            }
         };
         parse_quote! {
             #sig {
@@ -264,13 +273,43 @@ impl State {
                         continue;
                     }
                     let args = extract_arg_info(sig);
+                    let borrows_resource: Vec<bool> = wit_func
+                        .params_handle
+                        .iter()
+                        .map(|handle| matches!(handle, Some((_, true))))
+                        .collect();
                     let arg_tys = args
                         .iter()
-                        .map(|arg| {
+                        .zip(&borrows_resource)
+                        .map(|(arg, borrows)| {
                             let mut ty = arg.ty.clone();
                             FullTypePath { module_path: path }.visit_type_mut(&mut ty);
-                            get_owned_type(&ty).unwrap_or(ty)
+                            if *borrows {
+                                ty
+                            } else {
+                                get_owned_type(&ty).unwrap_or(ty)
+                            }
                         })
+                        .collect();
+                    let call_params = args
+                        .iter()
+                        .zip(&borrows_resource)
+                        .map(|(arg, borrows)| {
+                            let ident = &arg.ident;
+                            if *borrows {
+                                parse_quote! { #ident }
+                            } else {
+                                arg.call_param()
+                            }
+                        })
+                        .collect();
+                    let guest_args = wit_func
+                        .params_handle
+                        .iter()
+                        .flatten()
+                        .filter_map(|(id, _)| self.module_of(*id))
+                        .filter(|(_, wit)| !crate::traits::resource::is_host_owned(wit))
+                        .map(|(_, wit)| crate::traits::resource::ty(&wit))
                         .collect();
                     let func_name = match resource {
                         Some(resource) => format!("{}::{}", resource, sig.ident),
@@ -282,7 +321,8 @@ impl State {
                         func: make_path(path, &func_name),
                         arg_names: args.iter().map(|arg| arg.ident.clone()).collect(),
                         arg_tys,
-                        call_params: args.iter().map(|arg| arg.call_param()).collect(),
+                        guest_args,
+                        call_params,
                         has_ret: get_return_type(&sig.output).is_some(),
                         ret_owns: wit_func.result_owns,
                     });
@@ -290,6 +330,23 @@ impl State {
             }
         }
         res
+    }
+    /// The guest's resources, which the exports component holds handles to: τ, and the Rust
+    /// path, for dropping one by its identity.
+    fn guest_resources(&self) -> Vec<(proc_macro2::TokenStream, String, syn::Path)> {
+        self.types
+            .iter()
+            .filter(|(module_path, _)| module_path[0] != "exports")
+            .flat_map(|(module_path, types)| types.iter().map(move |ty| (module_path, ty)))
+            .filter_map(|(module_path, (id, info))| match info {
+                TypeInfo::Resource(item) if !self.conversions.contains_key(id) => {
+                    let wit = self.wit_type(module_path, *id);
+                    let path = make_path(module_path, &item.ident.to_string());
+                    Some((crate::traits::resource::ty(&wit), wit.qualified_name, path))
+                }
+                _ => None,
+            })
+            .collect()
     }
     fn into_output_file(self) -> File {
         File {

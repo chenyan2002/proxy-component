@@ -1,6 +1,7 @@
 package component:proxy;
 world imports {
   import proxy:recorder/%record@0.1.0;
+  import proxy:util/gamma;
   export proxy:conversion/conversion;
   import test:host/types@0.1.0;
   export wrapped-test:host/types@0.1.0;
@@ -15,6 +16,7 @@ world tmp-exports {
 }
 world exports {
   import proxy:recorder/%record@0.1.0;
+  import proxy:util/gamma;
   import proxy:conversion/conversion;
   import wrapped-test:host/types@0.1.0;
   import wrapped-test:guest/api@0.1.0;

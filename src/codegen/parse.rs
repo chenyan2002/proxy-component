@@ -134,6 +134,11 @@ impl State {
             .or_default()
     }
     fn push_type(&mut self, module_path: &[String], id: TypeId, type_info: TypeInfo) {
+        // The tool's own interfaces, e.g. `proxy:util/gamma`, aren't the main component's: their
+        // types don't cross between the guest and the host.
+        if module_path.first().is_some_and(|m| m == "proxy") {
+            return;
+        }
         self.types
             .entry(module_path.to_vec())
             .or_default()

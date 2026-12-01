@@ -1,6 +1,6 @@
 use crate::codegen::util::make_path;
 use crate::codegen::wit::WitType;
-use crate::traits::{Trait, new_mock};
+use crate::traits::{Trait, resource};
 use quote::quote;
 use syn::{Item, ItemEnum, ItemStruct, parse_quote};
 
@@ -13,53 +13,66 @@ impl Trait for FuzzTrait {
         resource: &ItemStruct,
         wit: &WitType,
     ) -> Vec<Item> {
-        let mut res = Vec::new();
         let resource_path = make_path(module_path, &resource.ident.to_string());
-        let wit_name = &wit.name;
+        let ty = resource::ty(wit);
         let in_import = module_path[0] != "exports";
-        if in_import {
-            let mock = new_mock(wit, quote! { 42 });
-            res.push(parse_quote! {
+        // Elab, with labels chosen: fresh for the host's resources, live ones for the guest's.
+        let label = |borrow: bool| {
+            // A Move consumes the binding: keep the label for printing the call.
+            let record_move = if borrow {
+                quote! {}
+            } else {
+                quote! { __record_move(&#ty, proxy::util::gamma::lookup(&label, &#ty), &label); }
+            };
+            if resource::is_host_owned(wit) {
+                quote! {
+                    let label = proxy::util::gamma::fresh(&#ty);
+                }
+            } else {
+                quote! {
+                    let live = proxy::util::gamma::live(&#ty);
+                    if live.is_empty() {
+                        return Err(arbitrary::Error::NotEnoughData);
+                    }
+                    let label = u.choose(&live)?.clone();
+                    #record_move
+                }
+            }
+        };
+        let own_label = label(false);
+        let own = resource::elab(module_path, &resource.ident, wit, false, quote! { &label });
+        let mut res: Vec<Item> = vec![parse_quote! {
             impl Arbitrary<'_> for #resource_path {
-                fn arbitrary(_u: &mut Unstructured<'_>) -> Result<Self> {
-                    Ok(#mock)
+                #[allow(unused_variables)]
+                fn arbitrary(u: &mut Unstructured<'_>) -> Result<Self> {
+                    #own_label
+                    Ok(#own)
                 }
                 fn size_hint(_: usize) -> (usize, Option<usize>) {
                     (0, Some(0))
                 }
             }
-            });
+        }];
+        if in_import {
+            let borrow_label = label(true);
+            let borrow = resource::elab(module_path, &resource.ident, wit, true, quote! { &label });
             res.push(parse_quote! {
-            impl<'a> Arbitrary<'_> for &'a #resource_path {
-                fn arbitrary(_u: &mut Unstructured<'_>) -> Result<Self> {
-                    SCOPED_ALLOC.with(|alloc| {
-                        let mut alloc = alloc.borrow_mut();
-                        Ok(alloc.alloc(#mock))
-                    })
+                impl<'a> Arbitrary<'_> for &'a #resource_path {
+                    #[allow(unused_variables)]
+                    fn arbitrary(u: &mut Unstructured<'_>) -> Result<Self> {
+                        #borrow_label
+                        Ok(#borrow)
+                    }
                 }
-            }
             });
         } else {
             let borrow_path = make_path(module_path, &format!("{}Borrow<'a>", resource.ident));
             res.push(parse_quote! {
-            impl Arbitrary<'_> for #resource_path {
-                fn arbitrary(_u: &mut Unstructured<'_>) -> Result<Self> {
-                    Ok(#resource_path::new(MockedResource {
-                        handle: 42,
-                        name: #wit_name.to_string(),
-                    }))
+                impl<'a> Arbitrary<'_> for #borrow_path {
+                    fn arbitrary(_u: &mut Unstructured<'_>) -> Result<Self> {
+                        unreachable!()
+                    }
                 }
-                fn size_hint(_: usize) -> (usize, Option<usize>) {
-                    (0, Some(0))
-                }
-            }
-            });
-            res.push(parse_quote! {
-            impl<'a> Arbitrary<'_> for #borrow_path {
-                fn arbitrary(_u: &mut Unstructured<'_>) -> Result<Self> {
-                    unreachable!()
-                }
-            }
             });
         }
         res
@@ -198,17 +211,6 @@ impl Trait for FuzzTrait {
         let ast: syn::File = parse_quote! {
           #[allow(unused_imports)]
           use arbitrary::{Arbitrary, Unstructured, Result};
-          impl Arbitrary<'_> for MockedResource {
-              fn arbitrary(_u: &mut Unstructured<'_>) -> Result<Self> {
-                  Ok(Self {
-                      handle: 42,
-                      name: "mocked-resource".to_string(),
-                  })
-              }
-              fn size_hint(_: usize) -> (usize, Option<usize>) {
-                  (0, Some(0))
-              }
-          }
         };
         ast.items
     }

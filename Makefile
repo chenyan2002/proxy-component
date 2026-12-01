@@ -31,6 +31,7 @@ test: test-cargo test-fuzz test-record test-fixture test-dialog
 # Snapshot tests of the generated sources
 test-cargo:
 	cargo test
+	cargo test -p gamma -p trace
 
 test-fuzz:
 	$(MAKE) run-fuzz WASM=tests/calculator.wasm
@@ -66,9 +67,21 @@ test-fixture:
 	wac compose $(FIXTURE)/compose.wac -d test:mockhost=$(FIXTURE_WASM)/proxy_host.wasm -d test:driver=$(FIXTURE_WASM)/proxy_driver.wasm -d test:main=composed.wasm -o $(FIXTURE_OUT)/record.wasm
 	$(WASMTIME) --invoke 'run()' $(FIXTURE_OUT)/record.wasm > $(FIXTURE_OUT)/trace.out
 	# the host's drops of the guest's sessions
-	grep -c '"ExportArgs":{"method":"drop"' $(FIXTURE_OUT)/trace.out | grep -qx 2
+	grep -c '"ExportDrop"' $(FIXTURE_OUT)/trace.out | grep -qx 2
 	$(INSTRUMENT) -m replay $(FIXTURE_WASM)/proxy_guest.wasm
 	$(WASMTIME) --invoke 'start()' composed.wasm < $(FIXTURE_OUT)/trace.out
+	# Labels are names, not handle numbers: rename them all, reusing `a` and `b` after their
+	# bindings end, and the trace still replays (see docs/replay-labels.md).
+	sed -e 's/#counter-1"/#a"/g; s/#borrow-counter-1"/#borrow-a"/g; s/#counter-2"/#b"/g' \
+	    -e 's/#counter-3"/#b"/g; s/#counter-5"/#a"/g; s/#borrow-counter-5"/#borrow-a"/g' \
+	    -e 's/#session-4"/#s"/g; s/#session-6"/#t"/g' \
+	    $(FIXTURE_OUT)/trace.out > $(FIXTURE_OUT)/renamed.out
+	! grep -q '#counter-\|#session-' $(FIXTURE_OUT)/renamed.out
+	$(WASMTIME) --invoke 'start()' composed.wasm < $(FIXTURE_OUT)/renamed.out
+	# A label bound twice while live is rejected.
+	sed -e '5s/"#b"/"#a"/' $(FIXTURE_OUT)/renamed.out > $(FIXTURE_OUT)/bound-twice.out
+	! $(WASMTIME) --invoke 'start()' composed.wasm < $(FIXTURE_OUT)/bound-twice.out 2> $(FIXTURE_OUT)/bound-twice.err
+	grep -q '#a is already bound' $(FIXTURE_OUT)/bound-twice.err
 	$(INSTRUMENT) -m replay --use-host-recorder $(FIXTURE_WASM)/proxy_guest.wasm
 	target/release/proxy-component run composed.wasm --invoke 'start()' --trace $(FIXTURE_OUT)/trace.out
 

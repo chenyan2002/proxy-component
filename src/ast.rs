@@ -301,16 +301,18 @@ impl<'a> Opt<'a> {
                     out.push_str(&format!(
                         "get-host-{func_name}: func(x: {wrapped_func}) -> host-{func_name};\n",
                     ));
-                    // The host handle of a wrapped resource, which labels it in traces, so that
-                    // the generated components label each instance alike.
+                    // The identity of a wrapped resource: the host handle it wraps, so that both
+                    // generated components name each instance alike in Γ.
                     out.push_str(&format!(
-                        "get-handle-{wrapped_func}: func(x: borrow<{wrapped_func}>) -> u32;\n",
+                        "get-id-{wrapped_func}: func(x: borrow<{wrapped_func}>) -> u32;\n",
                     ));
                 }
                 Mode::Replay | Mode::Fuzz | Mode::Dialog => {
                     out.push_str(&format!("\nuse {iface}.{{{resource} as {func_name}}};\n"));
+                    // A mock, and its identity.
+                    out.push_str(&format!("get-mock-{func_name}: func() -> {func_name};\n"));
                     out.push_str(&format!(
-                        "get-mock-{func_name}: func(handle: u32) -> {func_name};\n"
+                        "get-id-{func_name}: func(x: borrow<{func_name}>) -> u32;\n"
                     ));
                 }
             }

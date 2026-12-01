@@ -1,6 +1,6 @@
 use crate::codegen::util::make_path;
 use crate::codegen::wit::WitType;
-use crate::traits::{Trait, new_mock};
+use crate::traits::{Trait, resource};
 use quote::quote;
 use syn::{Item, ItemEnum, ItemStruct, parse_quote};
 
@@ -13,65 +13,67 @@ impl Trait for DialogTrait {
         resource: &ItemStruct,
         wit: &WitType,
     ) -> Vec<Item> {
-        let mut res = Vec::new();
         let resource_path = make_path(module_path, &resource.ident.to_string());
+        let ty = resource::ty(wit);
         let wit_name = &wit.name;
         let in_import = module_path[0] != "exports";
-        if in_import {
-            let mock = new_mock(wit, quote! { handle });
-            res.push(parse_quote! {
+        // Elab, with labels chosen: fresh for the host's resources; the user picks a live one
+        // of the guest's.
+        let label = |borrow: bool| {
+            // A Move consumes the binding: keep the label for printing the call.
+            let record_move = if borrow {
+                quote! {}
+            } else {
+                quote! { __record_move(&#ty, proxy::util::gamma::lookup(&label, &#ty), &label); }
+            };
+            if resource::is_host_owned(wit) {
+                quote! {
+                    let label = proxy::util::gamma::fresh(&#ty);
+                }
+            } else {
+                quote! {
+                    let live = proxy::util::gamma::live(&#ty);
+                    if live.is_empty() {
+                        __fail(format!("no {} is live", #wit_name));
+                    }
+                    let prompt = format!("Select a {}", #wit_name);
+                    let i = proxy::util::dialog::read_select(dep, &prompt, &live) as usize;
+                    let label = live[i].clone();
+                    #record_move
+                }
+            }
+        };
+        let own_label = label(false);
+        let own = resource::elab(module_path, &resource.ident, wit, false, quote! { &label });
+        let mut res: Vec<Item> = vec![parse_quote! {
             impl Dialog for #resource_path {
-                fn read_value(_dep: u32) -> Self {
-                    let handle = HANDLE_ID.with(|id| {
-                        let mut id = id.borrow_mut();
-                        let current_id = *id;
-                        *id += 1;
-                        current_id
-                    });
-                    #mock
+                #[allow(unused_variables)]
+                fn read_value(dep: u32) -> Self {
+                    #own_label
+                    #own
                 }
             }
-            });
+        }];
+        if in_import {
+            let borrow_label = label(true);
+            let borrow = resource::elab(module_path, &resource.ident, wit, true, quote! { &label });
             res.push(parse_quote! {
-            impl<'a> Dialog for &'a #resource_path {
-                fn read_value(_dep: u32) -> Self {
-                    let handle = HANDLE_ID.with(|id| {
-                        let mut id = id.borrow_mut();
-                        let current_id = *id;
-                        *id += 1;
-                        current_id
-                    });
-                    SCOPED_ALLOC.with(|alloc| {
-                        let mut alloc = alloc.borrow_mut();
-                        alloc.alloc(#mock)
-                    })
+                impl<'a> Dialog for &'a #resource_path {
+                    #[allow(unused_variables)]
+                    fn read_value(dep: u32) -> Self {
+                        #borrow_label
+                        #borrow
+                    }
                 }
-            }
             });
         } else {
             let borrow_path = make_path(module_path, &format!("{}Borrow<'a>", resource.ident));
             res.push(parse_quote! {
-            impl Dialog for #resource_path {
-                fn read_value(_dep: u32) -> Self {
-                    let handle = HANDLE_ID.with(|id| {
-                        let mut id = id.borrow_mut();
-                        let current_id = *id;
-                        *id += 1;
-                        current_id
-                    });
-                    #resource_path::new(MockedResource {
-                        handle,
-                        name: #wit_name.to_string(),
-                    })
+                impl<'a> Dialog for #borrow_path {
+                    fn read_value(_dep: u32) -> Self {
+                        unreachable!()
+                    }
                 }
-            }
-            });
-            res.push(parse_quote! {
-            impl<'a> Dialog for #borrow_path {
-                fn read_value(_dep: u32) -> Self {
-                    unreachable!()
-                }
-            }
             });
         }
         res
@@ -187,9 +189,6 @@ impl Trait for DialogTrait {
           trait Dialog {
             fn read_value(dep: u32) -> Self;
           }
-          thread_local! {
-            static HANDLE_ID: std::cell::RefCell<u32> = std::cell::RefCell::new(1);
-          }
           impl Dialog for () {
               fn read_value(_dep: u32) -> Self {
                   ()
@@ -227,20 +226,6 @@ impl Trait for DialogTrait {
                       Ok(Dialog::read_value(dep + 1))
                   } else {
                       Err(Dialog::read_value(dep + 1))
-                  }
-              }
-          }
-          impl Dialog for MockedResource {
-              fn read_value(_dep: u32) -> Self {
-                  let handle = HANDLE_ID.with(|id| {
-                        let mut id = id.borrow_mut();
-                        let current_id = *id;
-                        *id += 1;
-                        current_id
-                  });
-                  Self {
-                      handle,
-                      name: "mocked-resource".to_string(),
                   }
               }
           }

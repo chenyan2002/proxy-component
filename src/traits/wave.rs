@@ -1,18 +1,34 @@
-use crate::codegen::util::{is_wrapped_module, make_path};
+use crate::codegen::util::make_path;
 use crate::codegen::wit::WitType;
-use crate::traits::{Trait, new_mock};
-use quote::{format_ident, quote};
+use crate::Mode;
+use crate::codegen::State;
+use crate::traits::{Trait, resource};
+use quote::quote;
 use syn::{Item, ItemEnum, ItemStruct, parse_quote};
 
-pub struct WaveTrait {
-    pub to_value: bool,
-    pub to_rust: bool,
-    pub has_replay_table: bool,
-    /// Label wrapped host resources by their host handles, see `proxy:conversion`
-    pub wrapped_labels: bool,
+pub struct WaveTrait<'a> {
+    pub state: &'a State,
 }
 
-impl Trait for WaveTrait {
+impl WaveTrait<'_> {
+    /// Whether the generated components mock host resources, rather than forward to the host.
+    /// The matches list every mode, so that a new mode has to choose.
+    fn mocks_host(&self) -> bool {
+        match self.state.mode {
+            Mode::Replay | Mode::Fuzz | Mode::Dialog => true,
+            Mode::Record => false,
+        }
+    }
+    /// Whether values are parsed from WAVE: replay reads the trace, dialog reads the user.
+    fn parses_values(&self) -> bool {
+        match self.state.mode {
+            Mode::Replay | Mode::Dialog => true,
+            Mode::Record | Mode::Fuzz => false,
+        }
+    }
+}
+
+impl Trait for WaveTrait<'_> {
     fn resource_trait(
         &self,
         module_path: &[String],
@@ -23,6 +39,13 @@ impl Trait for WaveTrait {
         let resource_path = make_path(module_path, &resource.ident.to_string());
         let wit_name = &wit.name;
         let in_import = module_path[0] != "exports";
+        let ty = resource::ty(wit);
+        let borrow_path: syn::Type = if in_import {
+            parse_quote! { &'a #resource_path }
+        } else {
+            let path = make_path(module_path, &format!("{}Borrow<'a>", resource.ident));
+            parse_quote! { #path }
+        };
         res.push(parse_quote! {
             impl ValueTyped for #resource_path {
                 fn value_type() -> Type {
@@ -30,155 +53,54 @@ impl Trait for WaveTrait {
                 }
             }
         });
-        if in_import {
-            res.push(parse_quote! {
-            impl<'a> ValueTyped for &'a #resource_path {
-                fn value_type() -> Type {
-                    Type::handle(#wit_name)
-                }
-            }
-            });
-            if self.to_value {
-                // A wrapped host resource is labeled by its host handle, which the component
-                // wrapping it knows, so that both generated components label it alike.
-                let handle = match &wit.conversion {
-                    Some(conversion)
-                        if self.wrapped_labels && is_wrapped_module(&module_path[0]) =>
-                    {
-                        let conversion = conversion.to_string();
-                        let get_handle = format_ident!(
-                            "get_handle_{}",
-                            conversion.strip_prefix("get_").unwrap()
-                        );
-                        quote! { proxy::conversion::conversion::#get_handle(self) }
-                    }
-                    _ => quote! { self.handle() },
-                };
-                res.push(parse_quote! {
-                impl ToValue for #resource_path {
-                    fn to_value(&self) -> Value {
-                        let label = format!("{}-{}", #wit_name, #handle);
-                        Value::make_handle(label.into())
-                    }
-                }
-                });
-                res.push(parse_quote! {
-                impl<'a> ToValue for &'a #resource_path {
-                    fn to_value(&self) -> Value {
-                        let label = format!("borrow-{}-{}", #wit_name, #handle);
-                        Value::make_handle(label.into())
-                    }
-                }
-                });
-            }
-            if self.to_rust {
-                let mock = new_mock(wit, quote! { handle });
-                res.push(parse_quote! {
-                impl ToRust<#resource_path> for Value {
-                    fn to_rust(&self) -> #resource_path {
-                        let label = self.unwrap_handle();
-                        let handle = label
-                            .strip_prefix(&format!("{}-", #wit_name))
-                            .and_then(|s| s.parse::<u32>().ok())
-                            .expect("invalid handle label");
-                        #mock
-                    }
-                }
-                });
-                res.push(parse_quote! {
-                impl<'a> ToRust<&'a #resource_path> for Value {
-                    fn to_rust(&self) -> &'a #resource_path {
-                        let label = self.unwrap_handle();
-                        let handle = label
-                            .strip_prefix(&format!("borrow-{}-", #wit_name))
-                            .and_then(|s| s.parse::<u32>().ok())
-                            .expect("invalid handle label");
-                        SCOPED_ALLOC.with(|alloc| {
-                            let mut alloc = alloc.borrow_mut();
-                            alloc.alloc(#mock)
-                        })
-                    }
-                }
-                });
-            }
-        } else {
-            let borrow_path = make_path(module_path, &format!("{}Borrow<'a>", resource.ident));
-            res.push(parse_quote! {
+        res.push(parse_quote! {
             impl<'a> ValueTyped for #borrow_path {
                 fn value_type() -> Type {
                     Type::handle(#wit_name)
                 }
             }
-            });
-            if self.to_value {
-                if self.has_replay_table {
-                    res.push(parse_quote! {
-                    impl ToValue for #resource_path {
-                        fn to_value(&self) -> Value {
-                            let handle = self.get::<MockedResource>().handle;
-                            let label = format!("{}-{}", #wit_name, handle);
-                            Value::make_handle(label.into())
-                        }
-                    }});
-                    res.push(parse_quote! {
-                    impl<'a> ToValue for #borrow_path {
-                        fn to_value(&self) -> Value {
-                            let handle = self.get::<MockedResource>().handle;
-                            let label = format!("borrow-{}-{}", #wit_name, handle);
-                            Value::make_handle(label.into())
-                        }
-                    }});
-                } else {
-                    res.push(parse_quote! {
-                    impl ToValue for #resource_path {
-                        fn to_value(&self) -> Value {
-                            let label = format!("{}-{}", #wit_name, self.handle());
-                            Value::make_handle(label.into())
-                        }
-                    }
-                    });
-                    let proxy_path = crate::codegen::get_proxy_path(module_path);
-                    let proxy_path = make_path(&proxy_path, &resource.ident.to_string());
-                    res.push(parse_quote! {
-                    impl<'a> ToValue for #borrow_path {
-                        fn to_value(&self) -> Value {
-                            type T = #proxy_path;
-                            let label = format!("borrow-{}-{}", #wit_name, self.get::<T>().handle());
-                            Value::make_handle(label.into())
-                        }
-                    }
-                    });
+        });
+        // For printing: a resource's label in Γ, or the label Elab just used for it.
+        let own_id =
+            resource::identity(self.state, module_path, &resource.ident, wit, quote! { self });
+        // `self` is `&&R` for a borrow of an imported resource, which coerces to `&R`.
+        let borrow_id =
+            resource::identity(self.state, module_path, &resource.ident, wit, quote! { self });
+        res.push(parse_quote! {
+            impl ToValue for #resource_path {
+                fn to_value(&self) -> Value {
+                    __show_resource(&#ty, #own_id, false)
                 }
             }
-            if self.to_rust && self.has_replay_table {
-                res.push(parse_quote! {
+        });
+        res.push(parse_quote! {
+            impl<'a> ToValue for #borrow_path {
+                fn to_value(&self) -> Value {
+                    __show_resource(&#ty, #borrow_id, true)
+                }
+            }
+        });
+        if self.parses_values() && self.mocks_host() {
+            // Elab, with the label from the trace's value.
+            let own = resource::elab(module_path, &resource.ident, wit, false, quote! { &label });
+            let borrow = resource::elab(module_path, &resource.ident, wit, true, quote! { &label });
+            res.push(parse_quote! {
                 impl ToRust<#resource_path> for Value {
                     fn to_rust(&self) -> #resource_path {
-                        let label = self.unwrap_handle();
-                        let expect_handle = label
-                            .strip_prefix(&format!("{}-", #wit_name))
-                            .and_then(|s| s.parse::<u32>().ok())
-                            .expect("invalid handle label");
-                        let handle = #resource_path::new(MockedResource {
-                            handle: expect_handle,
-                            name: #wit_name.to_string(),
-                        });
-                        // handle.handle() is not expected to match expect_handle, because each component
-                        // has its own resource table, and the order of resource creation can be different.
-                        // However, for the user component, the handle id should match, but we don't have a
-                        // way to check that at the moment.
-                        handle
+                        let label = __label(self, false);
+                        #own
                     }
                 }
-                });
-                res.push(parse_quote! {
+            });
+            res.push(parse_quote! {
                 impl<'a> ToRust<#borrow_path> for Value {
+                    #[allow(unreachable_code, unused_variables)]
                     fn to_rust(&self) -> #borrow_path {
-                        unreachable!()
+                        let label = __label(self, true);
+                        #borrow
                     }
                 }
-                });
-            }
+            });
         }
         res
     }
@@ -216,7 +138,7 @@ impl Trait for WaveTrait {
                 }
             }
         });
-        if self.to_value {
+        {
             res.push(parse_quote! {
             impl #impl_generics ToValue for #struct_name #ty_generics #where_clause {
                 fn to_value(&self) -> Value {
@@ -229,7 +151,7 @@ impl Trait for WaveTrait {
             }
             });
         }
-        if self.to_rust {
+        if self.parses_values() {
             res.push(parse_quote! {
             impl #impl_generics ToRust<#struct_name #ty_generics> for Value #where_clause {
                 fn to_rust(&self) -> #struct_name #ty_generics {
@@ -269,7 +191,7 @@ impl Trait for WaveTrait {
                 }
             }
         });
-        if self.to_value {
+        {
             let arms = enum_item.variants.iter().zip(&wit.members).map(|(variant, wit_name)| {
                 let tag = &variant.ident;
                 match &variant.fields {
@@ -291,7 +213,7 @@ impl Trait for WaveTrait {
             }
             });
         }
-        if self.to_rust {
+        if self.parses_values() {
             let arms = enum_item.variants.iter().zip(&wit.members).map(|(variant, wit_name)| {
                 let tag = &variant.ident;
                 match &variant.fields {
@@ -333,7 +255,7 @@ impl Trait for WaveTrait {
                 }
             }
         });
-        if self.to_value {
+        {
             let check_flags = item.flags.iter().zip(&wit.members).map(|(f, wit_name)| {
                 quote! {
                     if *self & Self::#f != Self::empty() {
@@ -352,7 +274,7 @@ impl Trait for WaveTrait {
             }
             });
         }
-        if self.to_rust {
+        if self.parses_values() {
             let set_flags = item.flags.iter().zip(&wit.members).map(|(f, wit_name)| {
                 quote! {
                     if flags.iter().any(|flag| flag == #wit_name) {
@@ -374,7 +296,7 @@ impl Trait for WaveTrait {
         res
     }
     fn trait_defs(&self) -> Vec<Item> {
-        let mocked_resource = if self.has_replay_table {
+        let mocked_resource = if self.mocks_host() {
             quote! {
                 use std::{alloc::Layout, cell::RefCell};
                 // Used to store borrowed resources when calling proxy::conversion during ToRust trait
@@ -414,47 +336,32 @@ impl Trait for WaveTrait {
                         self.clear();
                     }
                 }
-                #[derive(Default, Debug)]
+                /// The representation of a host resource the host side mocks. The mock doesn't
+                /// carry its label or type: Γ binds its label to its identity `id`.
+                #[derive(Debug)]
+                #[allow(dead_code)]
                 struct MockedResource {
-                    handle: u32,
-                    name: String,
+                    /// Its identity: from a counter in the imports component, never reused.
+                    id: u32,
                 }
+                thread_local! {
+                    static LAST_MOCK_ID: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+                }
+                #[allow(dead_code)]
+                impl MockedResource {
+                    fn new() -> Self {
+                        let id = LAST_MOCK_ID.with(|last| {
+                            last.set(last.get() + 1);
+                            last.get()
+                        });
+                        Self { id }
+                    }
+                }
+                // A constructor's result in the imports component, whose type is the mock. It is
+                // printed through `__show_resource`, with τ from the constructor.
                 impl ValueTyped for MockedResource {
                     fn value_type() -> Type {
                         Type::handle("mocked-resource")
-                    }
-                }
-                impl ToValue for MockedResource {
-                    fn to_value(&self) -> Value {
-                        let label = format!("{}-{}", self.name, self.handle);
-                        Value::make_handle(label.into())
-                    }
-                }
-                impl ValueTyped for &MockedResource {
-                    fn value_type() -> Type {
-                        Type::handle("mocked-resource")
-                    }
-                }
-                impl ToValue for &MockedResource {
-                    fn to_value(&self) -> Value {
-                        let label = format!("borrow-{}-{}", self.name, self.handle);
-                        Value::make_handle(label.into())
-                    }
-                }
-                // Only called by constructor
-                impl ToRust<MockedResource> for Value {
-                    fn to_rust(&self) -> MockedResource {
-                        let label = self.unwrap_handle();
-                        let (name, handle) = label
-                            .rsplit_once('-')
-                            .and_then(|(name, handle_str)| {
-                                handle_str.parse::<u32>().ok().map(|h| (name.to_string(), h))
-                            })
-                            .expect("invalid handle label");
-                        MockedResource {
-                            handle,
-                            name,
-                        }
                     }
                 }
             }
