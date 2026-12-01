@@ -19,11 +19,12 @@ impl WaveTrait<'_> {
             Mode::Record => false,
         }
     }
-    /// Whether values are parsed from WAVE: replay reads the trace, dialog reads the user.
+    /// Whether values are elaborated from WAVE: replay reads the trace, and fuzz and dialog
+    /// make their values in trace form first.
     fn parses_values(&self) -> bool {
         match self.state.mode {
-            Mode::Replay | Mode::Dialog => true,
-            Mode::Record | Mode::Fuzz => false,
+            Mode::Replay | Mode::Fuzz | Mode::Dialog => true,
+            Mode::Record => false,
         }
     }
 }
@@ -39,7 +40,6 @@ impl Trait for WaveTrait<'_> {
         let resource_path = make_path(module_path, &resource.ident.to_string());
         let wit_name = &wit.name;
         let in_import = module_path[0] != "exports";
-        let ty = resource::ty(wit);
         let borrow_path: syn::Type = if in_import {
             parse_quote! { &'a #resource_path }
         } else {
@@ -60,23 +60,19 @@ impl Trait for WaveTrait<'_> {
                 }
             }
         });
-        // For printing: a resource's label in Γ, or the label Elab just used for it.
-        let own_id =
-            resource::identity(self.state, module_path, &resource.ident, wit, quote! { self });
-        // `self` is `&&R` for a borrow of an imported resource, which coerces to `&R`.
-        let borrow_id =
-            resource::identity(self.state, module_path, &resource.ident, wit, quote! { self });
+        // Only for the bounds of containers and of `Relate`: a resource's trace form comes from
+        // Γ's rules, through `Relate` or `ToRust`, never from `ToValue`.
         res.push(parse_quote! {
             impl ToValue for #resource_path {
                 fn to_value(&self) -> Value {
-                    __show_resource(&#ty, #own_id, false)
+                    unreachable!("a resource's trace form comes from Γ's rules")
                 }
             }
         });
         res.push(parse_quote! {
             impl<'a> ToValue for #borrow_path {
                 fn to_value(&self) -> Value {
-                    __show_resource(&#ty, #borrow_id, true)
+                    unreachable!("a resource's trace form comes from Γ's rules")
                 }
             }
         });
@@ -357,8 +353,8 @@ impl Trait for WaveTrait<'_> {
                         Self { id }
                     }
                 }
-                // A constructor's result in the imports component, whose type is the mock. It is
-                // printed through `__show_resource`, with τ from the constructor.
+                // A constructor's result in the imports component, whose type is the mock: its
+                // type, for parsing the trace's value.
                 impl ValueTyped for MockedResource {
                     fn value_type() -> Type {
                         Type::handle("mocked-resource")

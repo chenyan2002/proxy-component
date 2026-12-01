@@ -1,13 +1,56 @@
+//! Fuzz and dialog play the host with values they choose: in trace form first, then elaborated
+//! with `ToRust`, as replay does (see `docs/replay-labels.md`). Fuzz writes its session through
+//! `proxy:recorder/record`, so that it is a trace replay can check; dialog prints it.
 use super::util::{ResourceFuncKind, extract_arg_info, get_return_type};
 use super::{ExportFunc, State};
+use crate::Mode;
 use crate::traits::resource;
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Signature, parse_quote};
 
 impl State {
-    /// Synth of the arguments the guest sends to an import, into `__params`, in fuzz and dialog.
-    pub fn synth_import_args(
+    /// Reports a call, whose arguments are the `&[String]` expression `args`: fuzz records it,
+    /// dialog prints it.
+    fn report_call(&self, is_export: bool, name: &str, args: TokenStream) -> TokenStream {
+        match self.mode {
+            Mode::Fuzz => quote! {
+                proxy::recorder::record::record_args(Some(#name), #args, #is_export);
+            },
+            Mode::Dialog => {
+                let kind = if is_export { "export" } else { "import" };
+                quote! {
+                    proxy::util::dialog::print(0, &format!("{}: {}({})", #kind, #name, (#args).join(", ")));
+                }
+            }
+            Mode::Record | Mode::Replay => unreachable!(),
+        }
+    }
+    /// Reports what a call returns, the `Option<String>` expression `ret`.
+    fn report_ret(&self, is_export: bool, name: &str, ret: TokenStream) -> TokenStream {
+        match self.mode {
+            Mode::Fuzz => quote! {
+                proxy::recorder::record::record_ret(Some(#name), (#ret).as_deref(), #is_export);
+            },
+            Mode::Dialog => quote! {
+                if let Some(ret) = #ret {
+                    proxy::util::dialog::print(0, &format!("ret: {ret}"));
+                }
+            },
+            Mode::Record | Mode::Replay => unreachable!(),
+        }
+    }
+    /// Reports a drop of the handle value `handle`, a `&str` expression, by the host
+    /// (`is_export`) or the guest.
+    pub fn report_drop(&self, handle: TokenStream, is_export: bool) -> TokenStream {
+        match self.mode {
+            Mode::Fuzz => quote! { proxy::recorder::record::record_drop(#handle, #is_export); },
+            Mode::Dialog => quote! { proxy::util::dialog::print(0, &format!("drop {}", #handle)); },
+            Mode::Record | Mode::Replay => unreachable!(),
+        }
+    }
+    /// Synth of the arguments the guest sends to an import, into `__params`.
+    fn synth_import_args(
         &self,
         module_path: &[String],
         sig: &Signature,
@@ -33,30 +76,53 @@ impl State {
             )*
         }
     }
-    /// The result of a constructor in fuzz and dialog: a fresh mock.
-    pub fn elab_fresh_constructor(&self, module_path: &[String], resource: &str) -> TokenStream {
-        let wit = resource::wit_type(self, module_path, resource);
-        let ty = resource::ty(&wit);
-        let elab = resource::elab_constructor(&wit, quote! { &__label });
-        quote! {{
-            let __label = proxy::util::gamma::fresh(&#ty);
-            #elab
-        }}
-    }
-    /// The trace form of an import's result `res`, for printing. A constructor's result is the
-    /// mock itself, whose type doesn't say τ.
-    pub fn show_import_ret(
+    /// An import of the main component in fuzz and dialog: Synth of the guest's arguments, then
+    /// a result in trace form from `gen_ret`, which Elab turns into the import's result.
+    /// `gen_ret` gets the result's Rust type, and makes a `Value`.
+    pub fn generate_chosen_import_func(
         &self,
         module_path: &[String],
+        sig: &Signature,
         resource: Option<&str>,
-        wit_func: &super::wit::WitFunc,
-    ) -> TokenStream {
-        match wit_func.constructor_resource() {
-            Some(_) => {
-                let ty = self.resource_ty(module_path, resource.unwrap());
-                quote! { __show_resource(&#ty, res.id, false) }
+        gen_ret: impl Fn(&syn::Type, &str) -> TokenStream,
+    ) -> syn::ImplItemFn {
+        let wit_func = self.expect_wit_func(module_path, resource, &sig.ident);
+        let display_name = &wit_func.display_name;
+        let synth_args = self.synth_import_args(module_path, sig, resource);
+        let report_call = self.report_call(false, display_name, quote! { &__params });
+        let ret = match get_return_type(&sig.output) {
+            Some(ret_ty) => {
+                // A constructor's result is a fresh mock, which needs nothing chosen.
+                let (gen_w, elab) = match wit_func.constructor_resource() {
+                    Some(_) => {
+                        let wit = resource::wit_type(self, module_path, resource.unwrap());
+                        let ty = resource::ty(&wit);
+                        (
+                            quote! { __handle_value(false, &proxy::util::gamma::fresh(&#ty)) },
+                            resource::elab_constructor(&wit, quote! { &__label(&__w, false) }),
+                        )
+                    }
+                    None => (gen_ret(&ret_ty, display_name), quote! { __w.to_rust() }),
+                };
+                let report_ret = self.report_ret(
+                    false,
+                    display_name,
+                    quote! { Some(wasm_wave::to_string(&__w).unwrap()) },
+                );
+                quote! {
+                    let __w: Value = #gen_w;
+                    #report_ret
+                    #elab
+                }
             }
-            None => quote! { ToValue::to_value(&res) },
+            None => self.report_ret(false, display_name, quote! { None::<String> }),
+        };
+        parse_quote! {
+            #sig {
+                #synth_args
+                #report_call
+                #ret
+            }
         }
     }
     pub fn generate_fuzz_import_func(
@@ -65,59 +131,41 @@ impl State {
         sig: &Signature,
         resource: Option<&str>,
     ) -> syn::ImplItemFn {
-        let func_name = &sig.ident;
-        let wit_func = self.expect_wit_func(module_path, resource, func_name);
-        let display_name = &wit_func.display_name;
-        let synth_args = self.synth_import_args(module_path, sig, resource);
-        let ret = if get_return_type(&sig.output).is_some() {
-            let gen_ret = match wit_func.constructor_resource() {
-                // A fresh mock, which needs no data.
-                Some(_) => self.elab_fresh_constructor(module_path, resource.unwrap()),
-                None => quote! {{
-                    let mut __buf = __params.join(",");
-                    __buf += #display_name;
-                    let mut u = Unstructured::new(&__buf.as_bytes());
-                    u.arbitrary().unwrap()
-                }},
-            };
-            let show = self.show_import_ret(module_path, resource, &wit_func);
-            quote! {
-                let res = #gen_ret;
-                let res_str = wasm_wave::to_string(&#show).unwrap();
-                proxy::util::debug::print(&format!("ret: {}", res_str));
-                res
-            }
-        } else {
-            quote! {}
-        };
-        parse_quote! {
-            #sig {
-                #synth_args
-                proxy::util::debug::print(&format!("import: {}({})", #display_name, __params.join(", ")));
-                #ret
-            }
-        }
+        self.generate_chosen_import_func(module_path, sig, resource, |ret_ty, name| {
+            quote! {{
+                // Seeded by the call, so that the same call gets the same result.
+                let mut __buf = __params.join(",");
+                __buf += #name;
+                let mut __u = Unstructured::new(__buf.as_bytes());
+                let mut __g = Generator { u: &mut __u, used: Vec::new() };
+                <#ret_ty as Generate>::generate(&mut __g)
+                    .unwrap_or_else(|_| __fail(format!("no result for {}", #name)))
+            }}
+        })
     }
-    /// Calls an export with the arguments `read_args` makes, Elab with chosen labels, and prints
-    /// the call and its result. Breaks out of `'call` if a guest resource it needs isn't live.
-    pub(super) fn call_export(&self, func: &ExportFunc, read_args: TokenStream) -> TokenStream {
+    /// Calls an export with the arguments in trace form `gen_args` makes, as `__w: Vec<Value>`.
+    /// It reports the call, elaborates the arguments, calls the export, and reports its result.
+    /// `gen_args` changes nothing in Γ, so it skips the call, by breaking out of `'call`, when
+    /// it can't make the arguments, e.g. for want of a live guest resource.
+    pub(super) fn call_export(&self, func: &ExportFunc, gen_args: TokenStream) -> TokenStream {
         let ExportFunc {
             display_name,
             func,
             arg_names,
+            arg_tys,
             call_params,
             has_ret,
             ret_owns,
-            guest_args,
             ..
         } = func;
-        let print_call = self.print(quote! {
-            &format!("export: {}({})", #display_name, __params.join(", "))
-        });
+        let report_call = self.report_call(true, display_name, quote! { &__args });
+        let idx = 0..arg_names.len();
         let ret = if *has_ret {
-            let print_ret = self.print(quote! {
-                &format!("ret: {}", wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap())
-            });
+            let report_ret = self.report_ret(
+                true,
+                display_name,
+                quote! { Some(wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap()) },
+            );
             // The host keeps the resources it gets: Γ names them until it drops them.
             let keep = if *ret_owns {
                 quote! { std::mem::forget(res); }
@@ -126,27 +174,23 @@ impl State {
             };
             quote! {
                 let res = #func(#(#call_params),*);
-                #print_ret;
+                #report_ret
                 #keep
             }
         } else {
-            quote! { #func(#(#call_params),*); }
-        };
-        let missing = self.print(quote! {
-            &format!("skip {}: a resource it takes isn't live", #display_name)
-        });
-        quote! {
-            if false #(|| proxy::util::gamma::live(&#guest_args).is_empty())* {
-                #missing;
-                break 'call;
+            let report_ret = self.report_ret(true, display_name, quote! { None::<String> });
+            quote! {
+                #func(#(#call_params),*);
+                #report_ret
             }
-            __clear_moved();
-            #read_args
-            let mut __params: Vec<String> = Vec::new();
+        };
+        quote! {
+            #gen_args
+            let __args: Vec<String> = __w.iter().map(|w| wasm_wave::to_string(w).unwrap()).collect();
+            #report_call
             #(
-                __params.push(wasm_wave::to_string(&ToValue::to_value(&#arg_names)).unwrap());
+                let #arg_names: #arg_tys = __w[#idx].to_rust();
             )*
-            #print_call;
             #ret
         }
     }
@@ -163,22 +207,22 @@ impl State {
         let mut arms: Vec<_> = funcs
             .iter()
             .map(|func| {
-                let ExportFunc {
-                    arg_names, arg_tys, ..
-                } = func;
-                let read_args = quote! {
-                    #(
-                        let #arg_names: #arg_tys = match u.arbitrary() {
-                            Ok(v) => v,
+                let arg_tys = &func.arg_tys;
+                let gen_args = quote! {
+                    let mut __g = Generator { u: &mut u, used: Vec::new() };
+                    let __w: Vec<Value> = vec![#(
+                        match <#arg_tys as Generate>::generate(&mut __g) {
+                            Ok(w) => w,
                             Err(_) => break 'call,
-                        };
-                    )*
+                        }
+                    ),*];
                 };
-                self.call_export(func, read_args)
+                self.call_export(func, gen_args)
             })
             .collect();
         if !self.guest_resources().is_empty() {
             let live = self.live_guest_resources();
+            let report = self.report_drop(quote! { &format!("#{__label}") }, true);
             let drop = self.drop_guest_resource(quote! { &__label });
             arms.push(quote! {
                 #live
@@ -186,7 +230,7 @@ impl State {
                     break 'call;
                 }
                 let __label = u.choose(&__live).unwrap().clone();
-                proxy::util::debug::print(&format!("drop #{__label}"));
+                #report
                 #drop
             });
         }

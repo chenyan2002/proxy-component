@@ -175,7 +175,10 @@ decides whether the tool has to choose one.
 | **Check** | ⁺ from the trace | ⁺ from the run | At most one: every premise is a test, and no answer is a divergence |
 | **Synth** | ⁻ from Γ | ⁺ from the run | Move, Borrow: exactly one. Bind, Lend: any free label |
 | **Elab**, from the trace | ⁺ from the trace | ⁻ from Γ(L), or fresh | At most one |
-| **Elab**, chosen | ⁻ chosen | ⁻ from Γ(L), or fresh | Bind, Lend: any free label. Move, Borrow: any label in `live(τ)`, possibly none |
+| **Elab**, chosen | ⁻ chosen, before Elab | ⁻ from Γ(L), or fresh | Bind, Lend: any free label. Move, Borrow: any label in `live(τ)`, possibly none |
+
+In fuzz and dialog, L is chosen into a value in trace form before Elab runs, and Elab then
+takes it as an input, as in replay. The table lists it as an output of the tool as a whole.
 
 Each tool runs one mode for the values the guest sends (import arguments, export results,
 `ImportDrop`) and one for the values the host sends (import results, export arguments,
@@ -196,7 +199,7 @@ Where a mode has more than one answer, one is chosen:
 | Rule | Answers | Choice |
 |---|---|---|
 | Bind and Lend in Synth, and in Elab, chosen | any free label | `fresh(τ)` |
-| Move and Borrow in Elab, chosen | the labels in `live(τ)` | fuzz picks one at random; dialog lets the user pick. With none, fuzz picks another export. |
+| Move and Borrow in Elab, chosen | the labels in `live(τ)` that the call hasn't used | fuzz picks one at random; dialog lets the user pick. With none, the call is skipped. |
 
 Consequences for the design:
 
@@ -206,10 +209,10 @@ Consequences for the design:
 - **Record's labels are unique by construction.** Every label record writes comes from
   `fresh` or `label-of`, so two live resources never share one, whatever their owners, names or
   handle numbers.
-- **An output comes from the call that produces it.** In fuzz and dialog, Elab outputs L, and
-  printing reads it back from Γ with `label-of`. That works for every resource Elab builds but
-  one: a guest resource moved into an export call is no longer bound when the arguments are
-  printed. So that Move keeps its label (see [Values the host sends](#values-the-host-sends-elab-replay-fuzz-dialog)).
+- **Labels are chosen before the rules apply.** Fuzz and dialog choose L into a value in trace
+  form, report that value, and only then apply the rules to it with replay's Elab (see
+  [Values the host sends](#values-the-host-sends-elab-replay-fuzz-dialog)). Nothing has to be
+  read back from Γ after it changed, and a call that can't be built changes nothing.
 - **Check exists so that nothing has to be unified.** Synthesizing the guest's result and then
   comparing it with the trace would need a placeholder for each label not bound yet, i.e. a
   unification variable. Checking against the trace supplies those labels as inputs instead.
@@ -503,7 +506,7 @@ resource by the same identity, and Γ gives it the same label everywhere.
 |---|---|---|---|
 | record, replay | the recorder | the recorder, inline | — |
 | record, replay with `--use-host-recorder` | the host | the gamma component | — |
-| fuzz | — | the gamma component | `proxy:util/debug`: the debug component |
+| fuzz | the recorder: fuzz writes its session as a trace | the recorder, inline | `proxy:util/debug`: the debug component |
 | dialog | — | the gamma component | `proxy:util/dialog`: the host |
 
 No recorder applies the rules, so a host recorder implements only the trace interfaces, as
@@ -574,8 +577,9 @@ struct MockedResource {
 }
 ```
 
-The mock doesn't carry its label or its type name. Printing, where a mode prints, goes through
-Synth or `label-of`.
+The mock doesn't carry its label or its type name. A resource's trace form always comes from
+Γ's rules, through `Relate` or `ToRust`; its `ToValue` impl exists only for trait bounds, and is
+never called.
 
 **A mock's drop is a drop only if Γ still binds it.** The host side drops mocks that the guest
 doesn't, and those are already unbound:
@@ -625,34 +629,32 @@ trait Relate: ToValue {
 
 ### Values the host sends: Elab (replay, fuzz, dialog)
 
-The existing traits stay: `ToRust` (replay), `Arbitrary` (fuzz) and `Dialog` (dialog). Their
-leaf and container impls are unchanged.
+Elab is `ToRust` in every mode: it builds a Rust value from a value in trace form, applying the
+rules with the labels it has (the Elab row of the table above). The modes differ only in where
+that value comes from:
 
-Their resource impls call shared generated helpers, one per Elab cell of the table, which take
-L and τ. Replay passes L from the trace. Fuzz and dialog pass:
+- **replay** parses it from the trace;
+- **fuzz** generates it, with the `Generate` trait (`src/traits/fuzz.rs`), from random data;
+- **dialog** reads it from the user, with the `Dialog` trait (`src/traits/dialog.rs`).
 
-- `fresh(τ)` for an imported τ;
-- a label from `live(τ)` for an exported τ: `u.choose` in fuzz, a selection in dialog.
+`Generate` and `Dialog` produce a `Value`, and choose labels without touching Γ:
 
-Fuzz and dialog print the values Elab built, and `ToValue` of a resource prints its label in
-Γ. Every resource Elab builds is still bound at that point, except a guest resource moved into
-an export call: Move consumed its binding. So that Move records the label it consumed, under
-the resource's `(τ, ι)`, and printing falls back to the record when `label-of` finds nothing.
-The record is cleared before each export call. Printing doesn't depend on the order of
-resources, and has no side effects.
+- a host resource gets `fresh(τ)`, which only names it: Elab's `bind` claims the label;
+- a guest resource gets a label from `live(τ)` that the call hasn't used yet: picked at random
+  in fuzz, by the user in dialog. The labels a call already uses are an argument, so a call
+  doesn't pass the same guest resource twice.
+
+So a call is generated in full before anything changes. Fuzz and dialog then report the values
+they generated, which are exactly the call's trace form, and only then elaborate them, where a
+Move consumes a binding. A call that can't be generated, because a guest resource it needs
+isn't live, is skipped and changes nothing.
 
 A borrowed resource argument of an export keeps its reference type, `&R`, so that it is
 elaborated as a Lend (host resource) or Borrow (guest resource), not as an own handle.
 
-Before fuzz or dialog call an export, they check that every guest resource type its arguments
-can contain, at any depth, has a live label. If not, they skip the call.
-
-A call can still need more distinct guest resources of a type than are live, e.g. a list of
-them. Elab changes Γ as it builds each argument, so when a later one fails, the earlier ones
-have already bound fresh mocks or consumed moved resources. Fuzz then skips the call, and
-dialog fails with a message. Γ stays consistent, but fuzz's output shows the drops of those
-mocks without the call that made them. Generating the value first, see
-[Not in scope](#not-in-scope), removes this.
+Generating the arguments is how fuzz and dialog find out whether a call can be made: there is
+no check beforehand. Fuzz's `Generate` fails, and dialog's `Dialog` returns `None` after telling
+the user, when a guest resource has no live label the call hasn't used.
 
 ### Exports the start loop calls
 
@@ -666,28 +668,31 @@ host's, so the start loop skips them. Those are the interfaces the `imports` wor
 
 - **Import function** (imports component):
   1. Replay: `w̄ = import-args(m)`, then `rᵢ.check(&parse(wᵢ))` for each argument.
-     Fuzz and dialog: `rᵢ.synth()` for each argument, then print the call.
-  2. Build the result with Elab. Replay: `import-ret()`, then `ToRust`. Fuzz and dialog:
-     `Arbitrary` and `Dialog`, then print the result. A constructor's result is the mock
-     itself, so it is printed with τ from the constructor.
-  3. The owned arguments drop when the function returns. Move already consumed them, so their
+     Fuzz and dialog: `rᵢ.synth()` for each argument, then report the call.
+  2. Get the result in trace form, `w`. Replay: `import-ret()`. Fuzz: `Generate`, seeded by
+     the call. Dialog: `Dialog`. A constructor's result is a fresh label. Fuzz and dialog
+     report `w`.
+  3. Build the result with Elab: `w.to_rust()`, or a mock under the label for a constructor.
+  4. The owned arguments drop when the function returns. Move already consumed them, so their
      drops aren't drops (see `MockedResource`).
 - **Mock destructor** (imports component): if Γ still binds the mock, apply T-Drop. Replay:
   `L = import-drop()`, then `consume(L, τ)`, which must equal ⌊r⌋. Fuzz and dialog: consume
-  `label-of(τ, ⌊r⌋)` and print `drop #L`.
+  `label-of(τ, ⌊r⌋)` and report `drop #L`.
 - **Start loop** (exports component), per export call:
-  1. Elaborate the arguments. Fuzz and dialog print the call, using the labels recorded for
-     moves.
-  2. `r = f(r̄)`.
-  3. Relate the result. Replay: if `export-ret(f)` returns `w`, run `r.check(&parse(w))`;
-     otherwise assert that `f` returns nothing. Fuzz and dialog: print `r.synth()`.
-  4. `forget(r)`.
-  5. `end-scope()`.
-  6. Clear `SCOPED_ALLOC`. Borrowed guest resources must not be dropped.
+  1. Get the arguments in trace form, `w̄`. Replay: from `replay-export`. Fuzz: `Generate`.
+     Dialog: `Dialog`. Fuzz and dialog skip the call if they can't, and report it otherwise.
+  2. Elaborate the arguments: `wᵢ.to_rust()`.
+  3. `r = f(r̄)`.
+  4. Relate the result. Replay: if `export-ret(f)` returns `w`, run `r.check(&parse(w))`;
+     otherwise assert that `f` returns nothing. Fuzz and dialog: report `r.synth()`.
+  5. `forget(r)`.
+  6. `end-scope()`.
+  7. Clear `SCOPED_ALLOC`. Borrowed guest resources must not be dropped.
 - **Host's drop** (exports component): `drop(<τ>::from_handle(ι))`.
   - Replay gets L from `replay-export`'s `drop` event, then `(τ, ι) = take(L)`, and
     dispatches on τ. τ must be exported; otherwise the trace is wrong.
-  - Fuzz and dialog choose L from `live(τ)`, take `ι = consume(L, τ)`, and print `drop #L`.
+  - Fuzz and dialog choose L from `live(τ)`, report `drop #L`, then `(τ, ι) = take(L)` and
+    drop it as replay does.
 - **Record, import function** (imports component): `rᵢ.synth(Guest)` for each argument,
   then `record-args`. Call the host. Then `r.synth(Host)` for the result, then `record-ret`.
 - **Record, export function** (exports component): convert each argument with `to_proxy`, then
@@ -702,6 +707,9 @@ host's, so the start loop skips them. Those are the interfaces the `imports` wor
 `r` is forgotten because the handles it gives the host must stay alive for Γ. Imported
 resources inside it were consumed by Move, and their mocks are leaked, never dropped.
 
+Fuzz reports through `proxy:recorder/record` (`record-args`, `record-ret`, `record-drop`), so
+its output is a trace that replay checks. Dialog prints to the user.
+
 ### Changes to record behavior
 
 - Labels come from Γ, so live labels are unique whatever the owners, names and handle numbers.
@@ -713,8 +721,9 @@ resources inside it were consumed by Move, and their mocks are leaked, never dro
 
 - An export's result is kept: its guest resources are bound in Γ instead of dropped.
 - Exports that take guest resources become callable, with arguments from `live(τ)`.
-- Drops are explicit events, printed as `drop #L`.
-- Every label printed is unique among live resources.
+- Drops are explicit events.
+- Every label is unique among live resources.
+- Fuzz writes its session as a trace, through the bundled recorder, and the session replays.
 
 ### Removed
 
@@ -722,8 +731,8 @@ resources inside it were consumed by Move, and their mocks are leaked, never dro
 - `cannot_mock`
 - `replay_export_drop`'s handle parsing
 - The `handle` and `name` fields of `MockedResource`, and the `HANDLE_ID` counters
-- Record's labels from handle numbers: `wrapped_labels`, and the `ToValue` impls of resources
-  in record mode, which `Synth` replaces
+- Record's labels from handle numbers: `wrapped_labels`. Resources' `ToValue` impls no longer
+  make labels in any mode
 - String comparison of arguments and results in `Logger`
 - `trace::DROP`
 - `assert-export-ret` and `replay-import`
@@ -793,13 +802,9 @@ Both labels are free at the end and could be bound again.
   itself stays one context per run, because labels belong to the whole run.
 - **Record mode for borrowed host resources in exports.** It is still `unreachable!()` in
   `ToProxy`, so only hand-written traces have them.
-- **Replayable fuzz and dialog sessions.** They print valid labels and drops, but a call that
-  fails partway leaves output no trace has (see
-  [Values the host sends](#values-the-host-sends-elab-replay-fuzz-dialog)). To write sessions as
-  traces, fuzz and dialog should generate a call's arguments in trace form first, choosing
-  labels without touching Γ, and then elaborate them with the same `ToRust` as replay. A call
-  that can't be built then changes nothing, what they print is exactly the trace's value, and
-  the record of moved labels goes away. This rewrites both generators to produce `Value`s.
+- **Dialog sessions as traces.** Dialog builds its values the way fuzz does, so they are trace
+  values, but it prints them for the user. Writing them through `proxy:recorder/record` too
+  would make a session replayable.
 - **Bit-for-bit compatibility with existing traces.** Record now names resources by `fresh(τ)`,
   so a new recording of the same run can number its labels differently from an old one. Both
   replay, since replay doesn't depend on the numbers.
@@ -830,10 +835,12 @@ Both labels are free at the end and could be bound again.
     guest's)`.
   - **Errors:** the host dropping a session it moved back (`#session-10 is not bound`), and the
     host returning a counter under a label it lends (`#c is already bound`).
-  - **Fuzz** on the guest: it passes live sessions to `end` and `peek`, and drops them.
+  - **Fuzz** on the guest: it passes live sessions to `end` and `peek`, and drops them. Its
+    session is a trace, which replays.
 - **Record and replay of the Go, Python and Rust test guests** under Viceroy, and replay of the
   Rust trace against a debug build (`make test-record`).
-- **Fuzz** of the calculator and `wasi_http` guests, and **dialog** builds (`make test-fuzz`,
+- **Fuzz** of the calculator and `wasi_http` guests, whose sessions replay, and **dialog**
+  builds (`make test-fuzz`,
   `make test-dialog`).
 
 Not covered by a test: a guest that imports and exports the same interface, whose resources

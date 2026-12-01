@@ -51,11 +51,18 @@ is still valid with the new binary.
 
 ```
 $ proxy-component instrument -m fuzz <component.wasm>
-$ wasmtime --invoke 'start()' composed.wasm
+$ wasmtime --invoke 'start()' composed.wasm > fuzz.out
 ```
 
-Fuzzing the import return and export input based on the WIT type. This mode requires a [Debug component](components/debug/) to get random numbers and logging. The `composed.wasm` can be run in
+Fuzzing the import return and export input based on the WIT type. This mode requires a [Debug component](components/debug/) to get random numbers. The `composed.wasm` can be run in
 a standalone `wasmtime` without any special host functions.
+
+A fuzz session is written as a trace, in the same format as record's, so it can be replayed:
+
+```
+$ proxy-component instrument -m replay <component.wasm>
+$ wasmtime --invoke 'start()' composed.wasm < fuzz.out
+```
 
 ### Dialog
 

@@ -26,11 +26,9 @@ pub struct WitFunc {
     pub resource: Option<String>,
     /// The WIT types of the parameters, without a method's `self`, e.g. `list<u8>`
     pub params: Vec<String>,
-    /// The resource of each parameter, without a method's `self`, that is a handle itself, and
-    /// whether it is a borrow, e.g. `(counter, true)` for `borrow<counter>`
-    pub params_handle: Vec<Option<(TypeId, bool)>>,
-    /// The WIT types of the parameters, without a method's `self`
-    pub param_types: Vec<Type>,
+    /// Whether each parameter, without a method's `self`, is a borrow handle itself, e.g.
+    /// `borrow<counter>`
+    pub params_borrow: Vec<bool>,
     /// The WIT type of the result
     pub result: Option<String>,
     /// Whether the result owns a resource
@@ -189,64 +187,10 @@ impl State {
         printer.print_type_name(&self.resolve, ty).unwrap();
         printer.output.to_string()
     }
-    /// The resource of a handle type, and whether the handle is a borrow.
-    fn handle_of(&self, ty: &Type) -> Option<(TypeId, bool)> {
-        let Type::Id(id) = ty else {
-            return None;
-        };
-        match self.resolve.types[dealias(&self.resolve, *id)].kind {
-            TypeDefKind::Handle(Handle::Own(r)) => Some((dealias(&self.resolve, r), false)),
-            TypeDefKind::Handle(Handle::Borrow(r)) => Some((dealias(&self.resolve, r), true)),
-            _ => None,
-        }
-    }
-    /// The resources without a `proxy:conversion` function, i.e. the guest's, that a value of
-    /// `ty` can contain, at any depth.
-    pub fn guest_resources_in(&self, ty: &Type, out: &mut std::collections::BTreeSet<TypeId>) {
-        let Type::Id(id) = ty else {
-            return;
-        };
-        let id = dealias(&self.resolve, *id);
-        match &self.resolve.types[id].kind {
-            TypeDefKind::Handle(Handle::Own(r) | Handle::Borrow(r)) => {
-                let r = dealias(&self.resolve, *r);
-                if !self.conversions.contains_key(&r) {
-                    out.insert(r);
-                }
-            }
-            TypeDefKind::Record(record) => {
-                for field in &record.fields {
-                    self.guest_resources_in(&field.ty, out);
-                }
-            }
-            TypeDefKind::Tuple(tuple) => {
-                for ty in &tuple.types {
-                    self.guest_resources_in(ty, out);
-                }
-            }
-            TypeDefKind::Variant(variant) => {
-                for ty in variant.cases.iter().filter_map(|case| case.ty.as_ref()) {
-                    self.guest_resources_in(ty, out);
-                }
-            }
-            TypeDefKind::Option(ty) | TypeDefKind::List(ty) | TypeDefKind::Type(ty) => {
-                self.guest_resources_in(ty, out)
-            }
-            TypeDefKind::Result(result) => {
-                for ty in result.ok.iter().chain(&result.err) {
-                    self.guest_resources_in(ty, out);
-                }
-            }
-            _ => (),
-        }
-    }
-    /// The Rust module and WIT type of a type of the bindings.
-    pub fn module_of(&self, id: TypeId) -> Option<(Vec<String>, WitType)> {
-        let wit_parser::TypeOwner::Interface(iface) = self.resolve.types[id].owner else {
-            return None;
-        };
-        let (path, _) = self.interfaces.iter().find(|(_, i)| **i == iface)?;
-        Some((path.clone(), self.wit_type(path, id)))
+    /// Whether `ty` is a borrow handle, e.g. `borrow<counter>`.
+    fn is_borrow(&self, ty: &Type) -> bool {
+        matches!(ty, Type::Id(id)
+            if matches!(self.resolve.types[dealias(&self.resolve, *id)].kind, TypeDefKind::Handle(Handle::Borrow(_))))
     }
     /// Whether a value of `ty` owns a resource, e.g. `option<counter>`, but not `borrow<counter>`.
     fn owns_resource(&self, ty: &Type) -> bool {
@@ -347,11 +291,7 @@ impl State {
                 .iter()
                 .map(|param| self.type_name(&param.ty))
                 .collect(),
-            params_handle: params
-                .iter()
-                .map(|param| self.handle_of(&param.ty))
-                .collect(),
-            param_types: params.iter().map(|param| param.ty).collect(),
+            params_borrow: params.iter().map(|param| self.is_borrow(&param.ty)).collect(),
             result: wit_func.result.as_ref().map(|ty| self.type_name(ty)),
             result_owns: wit_func.result.is_some_and(|ty| self.owns_resource(&ty)),
         })

@@ -1,7 +1,11 @@
+//! `Dialog`: the user's values for what the host sends, in trace form (see
+//! `docs/replay-labels.md`). Labels are chosen without touching Γ: a host resource gets a fresh
+//! label, and the user picks a guest resource among the live labels the call hasn't used. The
+//! call then elaborates the values with `ToRust`, as replay does.
 use crate::codegen::util::make_path;
 use crate::codegen::wit::WitType;
 use crate::traits::{Trait, resource};
-use quote::quote;
+use quote::{format_ident, quote};
 use syn::{Item, ItemEnum, ItemStruct, parse_quote};
 
 pub struct DialogTrait;
@@ -17,60 +21,38 @@ impl Trait for DialogTrait {
         let ty = resource::ty(wit);
         let wit_name = &wit.name;
         let in_import = module_path[0] != "exports";
-        // Elab, with labels chosen: fresh for the host's resources; the user picks a live one
-        // of the guest's.
-        let label = |borrow: bool| {
-            // A Move consumes the binding: keep the label for printing the call.
-            let record_move = if borrow {
-                quote! {}
-            } else {
-                quote! { __record_move(&#ty, proxy::util::gamma::lookup(&label, &#ty), &label); }
-            };
+        let read_label = |borrow: bool| {
             if resource::is_host_owned(wit) {
-                quote! {
-                    let label = proxy::util::gamma::fresh(&#ty);
-                }
+                quote! { Some(__handle_value(#borrow, &proxy::util::gamma::fresh(&#ty))) }
             } else {
-                quote! {
-                    let live = proxy::util::gamma::live(&#ty);
-                    if live.is_empty() {
-                        __fail(format!("no {} is live", #wit_name));
-                    }
-                    let prompt = format!("Select a {}", #wit_name);
-                    let i = proxy::util::dialog::read_select(dep, &prompt, &live) as usize;
-                    let label = live[i].clone();
-                    #record_move
-                }
+                quote! { __select_live(dep, used, &#ty, #wit_name, #borrow) }
             }
         };
-        let own_label = label(false);
-        let own = resource::elab(module_path, &resource.ident, wit, false, quote! { &label });
+        let own = read_label(false);
         let mut res: Vec<Item> = vec![parse_quote! {
             impl Dialog for #resource_path {
                 #[allow(unused_variables)]
-                fn read_value(dep: u32) -> Self {
-                    #own_label
+                fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
                     #own
                 }
             }
         }];
         if in_import {
-            let borrow_label = label(true);
-            let borrow = resource::elab(module_path, &resource.ident, wit, true, quote! { &label });
+            let borrow = read_label(true);
             res.push(parse_quote! {
                 impl<'a> Dialog for &'a #resource_path {
                     #[allow(unused_variables)]
-                    fn read_value(dep: u32) -> Self {
-                        #borrow_label
+                    fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
                         #borrow
                     }
                 }
             });
         } else {
+            // The host doesn't return borrows.
             let borrow_path = make_path(module_path, &format!("{}Borrow<'a>", resource.ident));
             res.push(parse_quote! {
                 impl<'a> Dialog for #borrow_path {
-                    fn read_value(_dep: u32) -> Self {
+                    fn read_value(_dep: u32, _used: &mut Vec<String>) -> Option<Value> {
                         unreachable!()
                     }
                 }
@@ -84,72 +66,61 @@ impl Trait for DialogTrait {
         struct_item: &ItemStruct,
         wit: &WitType,
     ) -> Vec<Item> {
-        let mut res = Vec::new();
         let struct_name = make_path(module_path, &struct_item.ident.to_string());
         let struct_wit_name = &wit.qualified_name;
         let field_wit_names = &wit.members;
         let field_wit_tys = &wit.field_types;
         let (impl_generics, ty_generics, where_clause) = struct_item.generics.split_for_impl();
-        let field_names: Vec<_> = match &struct_item.fields {
+        let tys: Vec<_> = match &struct_item.fields {
+            syn::Fields::Named(fields) => fields.named.iter().map(|f| &f.ty).collect(),
             syn::Fields::Unit => Vec::new(),
-            syn::Fields::Named(fields) => fields
-                .named
-                .iter()
-                .map(|f| f.ident.clone().unwrap())
-                .collect(),
             syn::Fields::Unnamed(_) => unreachable!(),
         };
-        res.push(parse_quote! {
-        impl #impl_generics Dialog for #struct_name #ty_generics #where_clause {
-            fn read_value(dep: u32) -> Self {
-                proxy::util::dialog::print(dep, &format!("provide value for struct {}", #struct_wit_name));
-                #(
-                    proxy::util::dialog::print(dep + 1, &format!("provide value for field {}: {}", #field_wit_names, #field_wit_tys));
-                    let #field_names = Dialog::read_value(dep + 1);
-                )*
-                Self {
+        vec![parse_quote! {
+            impl #impl_generics Dialog for #struct_name #ty_generics #where_clause {
+                fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
+                    proxy::util::dialog::print(dep, &format!("provide value for struct {}", #struct_wit_name));
+                    let mut fields = Vec::new();
                     #(
-                        #field_names,
+                        proxy::util::dialog::print(dep + 1, &format!("provide value for field {}: {}", #field_wit_names, #field_wit_tys));
+                        fields.push((#field_wit_names, <#tys as Dialog>::read_value(dep + 1, used)?));
                     )*
+                    Some(Value::make_record(&Self::value_type(), fields).unwrap())
                 }
             }
-        }
-        });
-        res
+        }]
     }
     fn enum_trait(&self, module_path: &[String], enum_item: &ItemEnum, wit: &WitType) -> Vec<Item> {
-        let mut res = Vec::new();
         let enum_name = make_path(module_path, &enum_item.ident.to_string());
         let (impl_generics, ty_generics, where_clause) = enum_item.generics.split_for_impl();
-        let tags = &wit.members;
-        let tags = quote! { [#( #tags.to_string() ),*] };
-        let arms = enum_item.variants.iter().enumerate().map(|(idx, variant)| {
-            let tag = &variant.ident;
-            match &variant.fields {
-                syn::Fields::Unit => quote! {
-                    #idx => #enum_name::#tag
-                },
-                syn::Fields::Unnamed(_) => quote! {
-                    #idx => #enum_name::#tag(Dialog::read_value(dep + 1))
-                },
+        let cases = &wit.members;
+        let arms = enum_item
+            .variants
+            .iter()
+            .enumerate()
+            .map(|(idx, variant)| match &variant.fields {
+                syn::Fields::Unit => quote! { #idx => None },
+                syn::Fields::Unnamed(f) => {
+                    let ty = &f.unnamed.first().unwrap().ty;
+                    quote! { #idx => Some(<#ty as Dialog>::read_value(dep + 1, used)?) }
+                }
                 syn::Fields::Named(_) => unreachable!(),
-            }
-        });
+            });
         let enum_wit_name = &wit.qualified_name;
-        res.push(parse_quote! {
-        impl #impl_generics Dialog for #enum_name #ty_generics #where_clause {
-            fn read_value(dep: u32) -> Self {
-                let idx = proxy::util::dialog::read_select(dep, &format!("Select a variant for {}", #enum_wit_name), &#tags) as usize;
-                match idx {
-                    #(
-                        #arms,
-                    )*
-                    _ => unreachable!(),
+        vec![parse_quote! {
+            impl #impl_generics Dialog for #enum_name #ty_generics #where_clause {
+                fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
+                    let cases = [#(#cases),*];
+                    let names: Vec<String> = cases.iter().map(|c| c.to_string()).collect();
+                    let idx = proxy::util::dialog::read_select(dep, &format!("Select a variant for {}", #enum_wit_name), &names) as usize;
+                    let payload = match idx {
+                        #(#arms,)*
+                        _ => unreachable!(),
+                    };
+                    Some(Value::make_variant(&Self::value_type(), cases[idx], payload).unwrap())
                 }
             }
-        }
-        });
-        res
+        }]
     }
     fn flag_trait(
         &self,
@@ -157,124 +128,142 @@ impl Trait for DialogTrait {
         item: &crate::codegen::ItemFlag,
         wit: &WitType,
     ) -> Vec<Item> {
-        let mut res = Vec::new();
         let flag_path = make_path(module_path, &item.name.to_string());
         let flag_wit_name = &wit.qualified_name;
-        let flags = &item.flags;
-        let flag_names = &wit.members;
-        let flag_names = quote! { [#( #flag_names.to_string() ),*] };
-        let flags = flags.iter().map(|flag| quote! { #flag_path::#flag });
-        let idxs = 0..flags.len();
-        res.push(parse_quote! {
-        impl Dialog for #flag_path {
-            fn read_value(dep: u32) -> Self {
-                let selections = proxy::util::dialog::read_multi_select(dep, &format!("Select flags for {}", #flag_wit_name), &#flag_names);
-                let mut res = #flag_path::empty();
-                for idx in selections {
-                    match idx as usize {
-                        #(
-                            #idxs => res |= #flags,
-                        )*
-                        _ => unreachable!(),
-                    }
+        let names = &wit.members;
+        vec![parse_quote! {
+            impl Dialog for #flag_path {
+                fn read_value(dep: u32, _used: &mut Vec<String>) -> Option<Value> {
+                    let names = [#(#names),*];
+                    let items: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+                    let selections = proxy::util::dialog::read_multi_select(dep, &format!("Select flags for {}", #flag_wit_name), &items);
+                    let flags: Vec<&str> = selections.iter().map(|i| names[*i as usize]).collect();
+                    Some(Value::make_flags(&Self::value_type(), flags).unwrap())
                 }
-                res
             }
-        }
-        });
-        res
+        }]
     }
     fn trait_defs(&self) -> Vec<Item> {
-        let ast: syn::File = parse_quote! {
-          trait Dialog {
-            fn read_value(dep: u32) -> Self;
-          }
-          impl Dialog for () {
-              fn read_value(_dep: u32) -> Self {
-                  ()
-              }
-          }
-          impl<T: Dialog> Dialog for Option<T> {
-              fn read_value(dep: u32) -> Self {
-                  let selection = proxy::util::dialog::read_select(dep, "Select an option tag", &["none".to_string(), "some".to_string()]);
-                  if selection == 0 {
-                      None
-                  } else {
-                      Some(Dialog::read_value(dep + 1))
-                  }
-              }
-          }
-          impl<T: Dialog + 'static> Dialog for Vec<T> {
-              fn read_value(dep: u32) -> Self {
-                use std::any::TypeId;
-                if TypeId::of::<T>() == TypeId::of::<u8>() {
-                    let hex = proxy::util::dialog::read_raw_string(dep, "Enter a string as list<u8>");
-                    let bytes = hex.into_bytes();
-                    unsafe {
-                        std::mem::transmute::<Vec<u8>, Vec<T>>(bytes)
-                    }
-                } else {
-                  let len = proxy::util::dialog::read_num(dep, "Enter the length of the list");
-                  (0..len).map(|_| Dialog::read_value(dep + 1)).collect()
+        let file: syn::File = parse_quote! {
+            /// Reads a value of the type from the user, in trace form. Its labels are chosen, not
+            /// yet bound: Γ changes only when the call elaborates the value. `used` holds the
+            /// guest resources the call already uses, so that it doesn't pass one twice. `None`
+            /// if a guest resource it needs isn't live: the call is then skipped.
+            trait Dialog: ValueTyped {
+                fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value>;
+            }
+            /// The user picks a live label of the guest's `ty` that the call hasn't used.
+            #[allow(dead_code)]
+            fn __select_live(
+                dep: u32,
+                used: &mut Vec<String>,
+                ty: &proxy::util::gamma::ResourceType,
+                name: &str,
+                borrow: bool,
+            ) -> Option<Value> {
+                let live: Vec<String> = proxy::util::gamma::live(ty)
+                    .into_iter()
+                    .filter(|label| !used.contains(label))
+                    .collect();
+                if live.is_empty() {
+                    proxy::util::dialog::print(dep, &format!("No {name} is live that the call doesn't use already"));
+                    return None;
                 }
-              }
-          }
-          impl <O: Dialog, E: Dialog> Dialog for Result<O, E> {
-              fn read_value(dep: u32) -> Self {
-                  let selection = proxy::util::dialog::read_select(dep, "Select result", &["ok".to_string(), "err".to_string()]);
-                  if selection == 0 {
-                      Ok(Dialog::read_value(dep + 1))
-                  } else {
-                      Err(Dialog::read_value(dep + 1))
-                  }
-              }
-          }
-          macro_rules! impl_dialog_primitive {
-              ($($ty:ty => $read_fn:ident),* $(,)?) => {
-                  $(
-                      impl Dialog for $ty {
-                          fn read_value(dep: u32) -> Self {
-                              let wave = proxy::util::dialog::$read_fn(dep);
-                              let ret: Value = wasm_wave::from_str(&<Self as ValueTyped>::value_type(), &wave).unwrap();
-                              ret.to_rust()
-                          }
-                      }
-                  )*
-              };
-          }
-          impl_dialog_primitive! {
-              bool => read_bool,
-              u8 => read_u8,
-              u16 => read_u16,
-              u32 => read_u32,
-              u64 => read_u64,
-              i8 => read_s8,
-              i16 => read_s16,
-              i32 => read_s32,
-              i64 => read_s64,
-              f32 => read_f32,
-              f64 => read_f64,
-              char => read_char,
-              String => read_string,
-          }
-          macro_rules! impl_dialog_tuple {
-              ($($T:ident),+) => {
-                  impl<$($T: Dialog),+> Dialog for ($($T,)+) {
-                      fn read_value(dep: u32) -> Self {
-                          ($($T::read_value(dep + 1),)+)
-                      }
-                  }
-              };
-          }
-          impl_dialog_tuple!(T1);
-          impl_dialog_tuple!(T1, T2);
-          impl_dialog_tuple!(T1, T2, T3);
-          impl_dialog_tuple!(T1, T2, T3, T4);
-          impl_dialog_tuple!(T1, T2, T3, T4, T5);
-          impl_dialog_tuple!(T1, T2, T3, T4, T5, T6);
-          impl_dialog_tuple!(T1, T2, T3, T4, T5, T6, T7);
-          impl_dialog_tuple!(T1, T2, T3, T4, T5, T6, T7, T8);
+                let i = proxy::util::dialog::read_select(dep, &format!("Select a {name}"), &live) as usize;
+                used.push(live[i].clone());
+                Some(__handle_value(borrow, &live[i]))
+            }
+            impl<T: Dialog> Dialog for Option<T> {
+                fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
+                    let selection = proxy::util::dialog::read_select(dep, "Select an option tag", &["none".to_string(), "some".to_string()]);
+                    let val = if selection != 0 { Some(T::read_value(dep + 1, used)?) } else { None };
+                    Some(Value::make_option(&Self::value_type(), val).unwrap())
+                }
+            }
+            impl<T: Dialog + 'static> Dialog for Vec<T> {
+                fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
+                    use std::any::TypeId;
+                    if TypeId::of::<T>() == TypeId::of::<u8>() {
+                        let text = proxy::util::dialog::read_raw_string(dep, "Enter a string as list<u8>");
+                        Some(text.into_bytes().to_value())
+                    } else {
+                        let len = proxy::util::dialog::read_num(dep, "Enter the length of the list");
+                        let items = (0..len).map(|_| T::read_value(dep + 1, used)).collect::<Option<Vec<_>>>()?;
+                        Some(Value::make_list(&Self::value_type(), items).unwrap())
+                    }
+                }
+            }
+            #[allow(dead_code)]
+            fn __read_result_case(dep: u32) -> bool {
+                proxy::util::dialog::read_select(dep, "Select result", &["ok".to_string(), "err".to_string()]) == 0
+            }
+            impl<T: Dialog, U: Dialog> Dialog for core::result::Result<T, U> {
+                fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
+                    let val = if __read_result_case(dep) {
+                        Ok(Some(T::read_value(dep + 1, used)?))
+                    } else {
+                        Err(Some(U::read_value(dep + 1, used)?))
+                    };
+                    Some(Value::make_result(&Self::value_type(), val).unwrap())
+                }
+            }
+            impl<U: Dialog> Dialog for core::result::Result<(), U> {
+                fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
+                    let val = if __read_result_case(dep) { Ok(None) } else { Err(Some(U::read_value(dep + 1, used)?)) };
+                    Some(Value::make_result(&Self::value_type(), val).unwrap())
+                }
+            }
+            impl<T: Dialog> Dialog for core::result::Result<T, ()> {
+                fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
+                    let val = if __read_result_case(dep) { Ok(Some(T::read_value(dep + 1, used)?)) } else { Err(None) };
+                    Some(Value::make_result(&Self::value_type(), val).unwrap())
+                }
+            }
+            impl Dialog for core::result::Result<(), ()> {
+                fn read_value(dep: u32, _used: &mut Vec<String>) -> Option<Value> {
+                    let val = if __read_result_case(dep) { Ok(None) } else { Err(None) };
+                    Some(Value::make_result(&Self::value_type(), val).unwrap())
+                }
+            }
+            macro_rules! impl_dialog_primitive {
+                ($($ty:ty => $read_fn:ident),* $(,)?) => {
+                    $(
+                        impl Dialog for $ty {
+                            fn read_value(dep: u32, _used: &mut Vec<String>) -> Option<Value> {
+                                Some(__parse(&<Self as ValueTyped>::value_type(), &proxy::util::dialog::$read_fn(dep)))
+                            }
+                        }
+                    )*
+                };
+            }
+            impl_dialog_primitive! {
+                bool => read_bool,
+                u8 => read_u8,
+                u16 => read_u16,
+                u32 => read_u32,
+                u64 => read_u64,
+                i8 => read_s8,
+                i16 => read_s16,
+                i32 => read_s32,
+                i64 => read_s64,
+                f32 => read_f32,
+                f64 => read_f64,
+                char => read_char,
+                String => read_string,
+            }
         };
-        ast.items
+        let mut items = file.items;
+        for n in 1..=8 {
+            let tys: Vec<_> = (0..n).map(|i| format_ident!("T{i}")).collect();
+            items.push(parse_quote! {
+                impl<#(#tys: Dialog),*> Dialog for (#(#tys,)*) {
+                    fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
+                        let vals = vec![#(#tys::read_value(dep + 1, used)?),*];
+                        Some(Value::make_tuple(&Self::value_type(), vals).unwrap())
+                    }
+                }
+            });
+        }
+        items
     }
 }

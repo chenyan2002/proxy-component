@@ -105,9 +105,8 @@ test-fixture:
 	grep -q '#c is already bound' $(FIXTURE_OUT)/bound-twice.err
 	$(INSTRUMENT) -m replay --use-host-recorder $(FIXTURE_WASM)/proxy_guest.wasm
 	target/release/proxy-component run composed.wasm --invoke 'start()' --trace $(FIXTURE_OUT)/trace.out
-	# Fuzz passes live sessions back to `end` and `peek`.
-	$(INSTRUMENT) -m fuzz $(FIXTURE_WASM)/proxy_guest.wasm
-	$(WASMTIME) --invoke 'start()' composed.wasm
+	# Fuzz passes live sessions back to `end` and `peek`, and its session replays.
+	$(MAKE) run-fuzz WASM=$(FIXTURE_WASM)/proxy_guest.wasm
 
 test-dialog:
 	rm tests/composed.wasm || true
@@ -117,7 +116,10 @@ test-dialog:
 
 run-fuzz:
 	$(INSTRUMENT) -m fuzz $(WASM)
-	$(WASMTIME) --invoke 'start()' composed.wasm
+	$(WASMTIME) --invoke 'start()' composed.wasm > target/fuzz.out
+	# A fuzz session is a trace: replay it.
+	$(INSTRUMENT) -m replay $(WASM)
+	$(WASMTIME) --invoke 'start()' composed.wasm < target/fuzz.out
 
 run-record:
 	$(INSTRUMENT) -m record $(WASM)

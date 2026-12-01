@@ -104,27 +104,20 @@ impl State {
             }
         }
     }
-    /// The same override in fuzz and dialog, which print the drop.
+    /// The same override in fuzz and dialog, which report the drop.
     pub fn generate_synth_drop(&self, module_path: &[String], resource: &str) -> syn::ImplItemFn {
         let ty = self.resource_ty(module_path, resource);
-        let print = self.print(quote! { &format!("drop {}", wasm_wave::to_string(&__v).unwrap()) });
+        let report = self.report_drop(quote! { &wasm_wave::to_string(&__v).unwrap() }, false);
         parse_quote! {
             unsafe fn resource_from_raw_(handle: *mut Option<Self>) -> Option<Self> {
                 if let Some(res) = *unsafe { Box::from_raw(handle) } {
                     if proxy::util::gamma::label_of(&#ty, res.id).is_some() {
                         let __v = __relate_resource(&#ty, res.id, false, Sender::Guest, None);
-                        #print;
+                        #report
                     }
                 }
                 None
             }
-        }
-    }
-    /// Prints a `&str` in fuzz and dialog.
-    pub fn print(&self, msg: TokenStream) -> TokenStream {
-        match self.mode {
-            crate::Mode::Dialog => quote! { proxy::util::dialog::print(0, #msg) },
-            _ => quote! { proxy::util::debug::print(#msg) },
         }
     }
     /// Items the virtualized modes' functions use.

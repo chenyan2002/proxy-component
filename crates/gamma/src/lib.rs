@@ -182,17 +182,11 @@ impl Gamma {
     }
 
     /// A label not in `dom(Γ)`: τ's short name and the next value of a counter that is never
-    /// reused, e.g. `counter-3`. It only returns a name; the `bind` that follows claims it.
+    /// reused, e.g. `counter-3`. Every label of the modes that call `fresh` comes from it, so
+    /// the number alone makes it free. It only returns a name; the `bind` that follows claims it.
     pub fn fresh(&mut self, ty: &ResourceType) -> String {
-        loop {
-            self.last += 1;
-            let label = format!("{}-{}", ty.short_name(), self.last);
-            // Every label of the modes that call `fresh` comes from it, so this always holds
-            // the first time. The loop only guards labels bound by hand, e.g. in tests.
-            if !self.bindings.contains_key(&label) {
-                return label;
-            }
-        }
+        self.last += 1;
+        format!("{}-{}", ty.short_name(), self.last)
     }
 
     /// The labels bound, not lent, at τ, in order.
@@ -216,15 +210,6 @@ impl Gamma {
             });
         }
         Ok(binding)
-    }
-}
-
-/// Splits a handle value's label, as `Value::unwrap_handle` returns it, into whether it is a
-/// borrow and the label it refers to: `borrow-c` is a borrow of `c`.
-pub fn split_borrow(label: &str) -> (bool, &str) {
-    match label.strip_prefix("borrow-") {
-        Some(label) => (true, label),
-        None => (false, label),
     }
 }
 
@@ -313,6 +298,7 @@ mod tests {
     #[test]
     fn lend_is_scoped() {
         let mut g = Gamma::new();
+        g.bind("a", &counter(), 2, false).unwrap();
         g.bind("c", &counter(), 1, true).unwrap();
         assert_eq!(g.lookup("c", &counter()), Ok(1));
         assert_eq!(
@@ -320,22 +306,14 @@ mod tests {
             Err(Error::Lent { label: "c".into() })
         );
         assert_eq!(g.take("c"), Err(Error::Lent { label: "c".into() }));
-        assert!(g.live(&counter()).is_empty());
+        assert_eq!(g.live(&counter()), vec!["a"]);
+        // The end of the call removes only the lent binding.
         g.end_scope();
         assert_eq!(
             g.lookup("c", &counter()),
             Err(Error::NotBound { label: "c".into() })
         );
-    }
-
-    #[test]
-    fn end_scope_keeps_bindings() {
-        let mut g = Gamma::new();
-        g.bind("a", &counter(), 1, false).unwrap();
-        g.bind("b", &counter(), 2, true).unwrap();
-        g.end_scope();
-        assert_eq!(g.lookup("a", &counter()), Ok(1));
-        assert!(g.lookup("b", &counter()).is_err());
+        assert_eq!(g.lookup("a", &counter()), Ok(2));
     }
 
     #[test]
@@ -362,13 +340,6 @@ mod tests {
     }
 
     #[test]
-    fn fresh_avoids_bound_labels() {
-        let mut g = Gamma::new();
-        g.bind("counter-1", &counter(), 1, false).unwrap();
-        assert_eq!(g.fresh(&counter()), "counter-2");
-    }
-
-    #[test]
     fn fresh_is_unique_across_same_short_names() {
         let v1 = ResourceType::new(Owner::Host, "wasi:io/streams@0.2.0.output-stream");
         let v2 = ResourceType::new(Owner::Host, "wasi:io/streams@0.2.6.output-stream");
@@ -390,11 +361,6 @@ mod tests {
         assert_eq!(g.label_of(&counter(), 2), None);
     }
 
-    #[test]
-    fn split() {
-        assert_eq!(split_borrow("borrow-c"), (true, "c"));
-        assert_eq!(split_borrow("c"), (false, "c"));
-    }
 }
 
 thread_local! {

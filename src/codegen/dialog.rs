@@ -1,4 +1,3 @@
-use super::util::get_return_type;
 use super::{ExportFunc, State};
 use quote::quote;
 use syn::{Signature, parse_quote};
@@ -10,33 +9,16 @@ impl State {
         sig: &Signature,
         resource: Option<&str>,
     ) -> syn::ImplItemFn {
-        let func_name = &sig.ident;
-        let wit_func = self.expect_wit_func(module_path, resource, func_name);
-        let display_name = &wit_func.display_name;
-        let synth_args = self.synth_import_args(module_path, sig, resource);
-        let ret = if get_return_type(&sig.output).is_some() {
-            let ret_name = wit_func.result.as_ref().unwrap();
-            let read_ret = match wit_func.constructor_resource() {
-                Some(_) => self.elab_fresh_constructor(module_path, resource.unwrap()),
-                None => quote! { Dialog::read_value(0) },
-            };
-            let show = self.show_import_ret(module_path, resource, &wit_func);
-            quote! {
+        let wit_func = self.expect_wit_func(module_path, resource, &sig.ident);
+        let ret_name = wit_func.result.clone().unwrap_or_default();
+        self.generate_chosen_import_func(module_path, sig, resource, |ret_ty, _| {
+            quote! {{
                 proxy::util::dialog::print(0, &format!("return type: {}", #ret_name));
-                let res = #read_ret;
-                proxy::util::dialog::print(0, &format!("ret: {}", wasm_wave::to_string(&#show).unwrap()));
-                res
-            }
-        } else {
-            quote! {}
-        };
-        parse_quote! {
-            #sig {
-                #synth_args
-                proxy::util::dialog::print(0, &format!("import: {}({})", #display_name, __params.join(", ")));
-                #ret
-            }
-        }
+                let mut __used = Vec::new();
+                // The host's results don't contain the guest's resources, so there is one.
+                <#ret_ty as Dialog>::read_value(0, &mut __used).unwrap()
+            }}
+        })
     }
     pub fn generate_dialog_start_func(&self, sig: &Signature) -> syn::ImplItemFn {
         let funcs = self.export_funcs();
@@ -51,19 +33,24 @@ impl State {
                     arg_tys,
                     ..
                 } = func;
-                let read_args = quote! {
+                let gen_args = quote! {
                     proxy::util::dialog::print(0, &format!("call export func {}", #display_name));
-                    #(
+                    let mut __used = Vec::new();
+                    let __w: Vec<Value> = vec![#({
                         proxy::util::dialog::print(0, &format!("provide argument for {}: {}", stringify!(#arg_names), #arg_wit_tys));
-                        let #arg_names: #arg_tys = Dialog::read_value(0);
-                    )*
+                        match <#arg_tys as Dialog>::read_value(0, &mut __used) {
+                            Some(w) => w,
+                            None => break 'call,
+                        }
+                    }),*];
                 };
-                self.call_export(func, read_args)
+                self.call_export(func, gen_args)
             })
             .collect();
         if !self.guest_resources().is_empty() {
             display_names.push("Drop a resource".to_string());
             let live = self.live_guest_resources();
+            let report = self.report_drop(quote! { &format!("#{__label}") }, true);
             let drop = self.drop_guest_resource(quote! { &__label });
             arms.push(quote! {
                 #live
@@ -73,7 +60,7 @@ impl State {
                 }
                 let i = proxy::util::dialog::read_select(0, "Select a resource to drop", &__live) as usize;
                 let __label = __live[i].clone();
-                proxy::util::dialog::print(0, &format!("drop #{__label}"));
+                #report
                 #drop
             });
         }

@@ -172,14 +172,6 @@ impl Trait for RelateTrait<'_> {
                 wasm_wave::from_str(ty, wave)
                     .unwrap_or_else(|err| __fail(format!("invalid value {wave}: {err}")))
             }
-            /// Whether a handle value's label is a borrow, and the label it refers to.
-            #[allow(dead_code)]
-            fn __split_borrow(label: &str) -> (bool, String) {
-                match label.strip_prefix("borrow-") {
-                    Some(label) => (true, label.to_string()),
-                    None => (false, label.to_string()),
-                }
-            }
             #[allow(dead_code)]
             fn __handle_value(borrow: bool, label: &str) -> Value {
                 let label = if borrow {
@@ -192,44 +184,16 @@ impl Trait for RelateTrait<'_> {
             /// The label of a handle value in the trace, which must be own or a borrow.
             #[allow(dead_code)]
             fn __label(e: &Value, borrow: bool) -> String {
-                let (is_borrow, label) = __split_borrow(&e.unwrap_handle());
+                let label = e.unwrap_handle();
+                let (is_borrow, label) = match label.strip_prefix("borrow-") {
+                    Some(label) => (true, label.to_string()),
+                    None => (false, label.to_string()),
+                };
                 if is_borrow != borrow {
                     let kind = |b| if b { "a borrow" } else { "an own handle" };
                     __fail(format!("the trace has {} #{label}, where the guest has {}", kind(is_borrow), kind(borrow)));
                 }
                 label
-            }
-            thread_local! {
-                /// The labels of the guest resources Elab moved into the current export call, by
-                /// identity (fuzz, dialog). Move consumed their bindings, so printing the call
-                /// can't find them in Γ.
-                static MOVED: std::cell::RefCell<Vec<(proxy::util::gamma::ResourceType, u32, String)>> =
-                    const { std::cell::RefCell::new(Vec::new()) };
-            }
-            #[allow(dead_code)]
-            fn __record_move(ty: &proxy::util::gamma::ResourceType, id: u32, label: &str) {
-                MOVED.with_borrow_mut(|moved| moved.push((ty.clone(), id, label.to_string())));
-            }
-            #[allow(dead_code)]
-            fn __clear_moved() {
-                MOVED.with_borrow_mut(|moved| moved.clear());
-            }
-            /// A resource's handle value, for printing: its label in Γ, or the label it had when
-            /// Elab moved it into the current call.
-            #[allow(dead_code)]
-            fn __show_resource(ty: &proxy::util::gamma::ResourceType, id: u32, borrow: bool) -> Value {
-                let label = proxy::util::gamma::label_of(ty, id).or_else(|| {
-                    MOVED.with_borrow(|moved| {
-                        moved
-                            .iter()
-                            .find(|(t, i, _)| t.owner == ty.owner && t.name == ty.name && *i == id)
-                            .map(|(_, _, label)| label.clone())
-                    })
-                });
-                match label {
-                    Some(label) => __handle_value(borrow, &label),
-                    None => Value::make_handle("unbound".into()),
-                }
             }
             /// A value without resources: Check requires it to equal the trace's, by WAVE text.
             #[allow(dead_code)]

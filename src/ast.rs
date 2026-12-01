@@ -52,7 +52,11 @@ impl<'a> Opt<'a> {
                     ident(self.mode.to_str())
                 ));
             }
-            Mode::Fuzz => out.push_str("import proxy:util/debug;\n"),
+            // Fuzz writes its session as a trace.
+            Mode::Fuzz => {
+                out.push_str("import proxy:util/debug;\n");
+                out.push_str("import proxy:recorder/%record@0.1.0;\n");
+            }
             Mode::Dialog => out.push_str("import proxy:util/dialog;\n"),
         }
         out.push_str("import proxy:util/gamma;\n");
@@ -64,7 +68,8 @@ impl<'a> Opt<'a> {
             (Mode::Record | Mode::Replay, false) => false,
             // A host recorder implements only the trace interfaces.
             (Mode::Record | Mode::Replay, true) => true,
-            (Mode::Fuzz | Mode::Dialog, _) => true,
+            (Mode::Fuzz, _) => false,
+            (Mode::Dialog, _) => true,
         }
     }
     /// Whether the composition needs the bundled recorder (`import:recorder`).
@@ -72,7 +77,9 @@ impl<'a> Opt<'a> {
         match (&self.mode, self.args.use_host_recorder) {
             (Mode::Record | Mode::Replay, false) => true,
             (Mode::Record | Mode::Replay, true) => false,
-            (Mode::Fuzz | Mode::Dialog, _) => false,
+            // Fuzz writes its session as a trace.
+            (Mode::Fuzz, _) => true,
+            (Mode::Dialog, _) => false,
         }
     }
     fn generate_main_wit(

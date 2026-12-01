@@ -60,9 +60,6 @@ struct ExportFunc {
     /// Owned argument types, e.g. `String` for `&str`. A borrowed resource keeps its reference,
     /// so that the host side lends it rather than giving it.
     arg_tys: Vec<Type>,
-    /// τ of each guest resource the arguments can contain, at any depth, which must have a live
-    /// label to make the call
-    guest_args: Vec<proc_macro2::TokenStream>,
     /// Arguments at the call site, borrowed where the function expects a reference
     call_params: Vec<syn::Expr>,
     has_ret: bool,
@@ -295,16 +292,12 @@ impl State {
         wit_func: wit::WitFunc,
     ) -> ExportFunc {
         let args = extract_arg_info(sig);
-        let borrows_resource: Vec<bool> = wit_func
-            .params_handle
-            .iter()
-            .map(|handle| matches!(handle, Some((_, true))))
-            .collect();
+        let borrows_resource = &wit_func.params_borrow;
         let mut arg_names: Vec<Ident> = args.iter().map(|arg| arg.ident.clone()).collect();
         let mut arg_wit_tys = wit_func.params.clone();
         let mut arg_tys: Vec<Type> = args
             .iter()
-            .zip(&borrows_resource)
+            .zip(borrows_resource)
             .map(|(arg, borrows)| {
                 let mut ty = arg.ty.clone();
                 FullTypePath { module_path: path }.visit_type_mut(&mut ty);
@@ -317,7 +310,7 @@ impl State {
             .collect();
         let mut call_params: Vec<syn::Expr> = args
             .iter()
-            .zip(&borrows_resource)
+            .zip(borrows_resource)
             .map(|(arg, borrows)| {
                 let ident = &arg.ident;
                 if *borrows {
@@ -327,27 +320,16 @@ impl State {
                 }
             })
             .collect();
-        // The guest resources the arguments can contain, which must be live to make the call.
-        let mut guest_ids = BTreeSet::new();
-        for ty in &wit_func.param_types {
-            self.guest_resources_in(ty, &mut guest_ids);
-        }
         // A method's `self` comes first, as a borrow of the guest resource, as in the trace.
         if matches!(wit_func.kind, Some(ResourceFuncKind::Method)) {
             let resource = resource.unwrap();
             let id = self.wit_type_id(path, resource).unwrap();
-            guest_ids.insert(id);
             let path = make_path(path, resource);
             arg_names.insert(0, parse_quote! { self_ });
             arg_wit_tys.insert(0, format!("borrow<{}>", self.resolve.types[id].name.as_ref().unwrap()));
             arg_tys.insert(0, parse_quote! { &#path });
             call_params.insert(0, parse_quote! { self_ });
         }
-        let guest_args = guest_ids
-            .into_iter()
-            .filter_map(|id| self.module_of(id))
-            .map(|(_, wit)| crate::traits::resource::ty(&wit))
-            .collect();
         let func_name = match resource {
             Some(resource) => format!("{}::{}", resource, sig.ident),
             None => sig.ident.to_string(),
@@ -358,7 +340,6 @@ impl State {
             func: make_path(path, &func_name),
             arg_names,
             arg_tys,
-            guest_args,
             call_params,
             has_ret: get_return_type(&sig.output).is_some(),
             ret_owns: wit_func.result_owns,

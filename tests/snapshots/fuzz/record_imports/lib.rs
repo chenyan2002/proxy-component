@@ -20,20 +20,30 @@ impl exports::test::host::types::Guest for Stub {
         let mut __params: Vec<String> = Vec::new();
         __params.push(wasm_wave::to_string(&Relate::synth(&x, Sender::Guest)).unwrap());
         __params.push(wasm_wave::to_string(&Relate::synth(&y, Sender::Guest)).unwrap());
-        proxy::util::debug::print(
-            &format!(
-                "import: {}({})", "test:host/types@0.1.0.make-point", __params.join(", ")
-            ),
+        proxy::recorder::record::record_args(
+            Some("test:host/types@0.1.0.make-point"),
+            &__params,
+            false,
         );
-        let res = {
+        let __w: Value = {
             let mut __buf = __params.join(",");
             __buf += "test:host/types@0.1.0.make-point";
-            let mut u = Unstructured::new(&__buf.as_bytes());
-            u.arbitrary().unwrap()
+            let mut __u = Unstructured::new(__buf.as_bytes());
+            let mut __g = Generator {
+                u: &mut __u,
+                used: Vec::new(),
+            };
+            <exports::test::host::types::Point as Generate>::generate(&mut __g)
+                .unwrap_or_else(|_| __fail(
+                    format!("no result for {}", "test:host/types@0.1.0.make-point"),
+                ))
         };
-        let res_str = wasm_wave::to_string(&ToValue::to_value(&res)).unwrap();
-        proxy::util::debug::print(&format!("ret: {}", res_str));
-        res
+        proxy::recorder::record::record_ret(
+            Some("test:host/types@0.1.0.make-point"),
+            (Some(wasm_wave::to_string(&__w).unwrap())).as_deref(),
+            false,
+        );
+        __w.to_rust()
     }
     fn check(
         p: exports::test::host::types::Perms,
@@ -42,20 +52,33 @@ impl exports::test::host::types::Guest for Stub {
         let mut __params: Vec<String> = Vec::new();
         __params.push(wasm_wave::to_string(&Relate::synth(&p, Sender::Guest)).unwrap());
         __params.push(wasm_wave::to_string(&Relate::synth(&c, Sender::Guest)).unwrap());
-        proxy::util::debug::print(
-            &format!(
-                "import: {}({})", "test:host/types@0.1.0.check", __params.join(", ")
-            ),
+        proxy::recorder::record::record_args(
+            Some("test:host/types@0.1.0.check"),
+            &__params,
+            false,
         );
-        let res = {
+        let __w: Value = {
             let mut __buf = __params.join(",");
             __buf += "test:host/types@0.1.0.check";
-            let mut u = Unstructured::new(&__buf.as_bytes());
-            u.arbitrary().unwrap()
+            let mut __u = Unstructured::new(__buf.as_bytes());
+            let mut __g = Generator {
+                u: &mut __u,
+                used: Vec::new(),
+            };
+            <::core::result::Result<
+                exports::test::host::types::Shape,
+                String,
+            > as Generate>::generate(&mut __g)
+                .unwrap_or_else(|_| __fail(
+                    format!("no result for {}", "test:host/types@0.1.0.check"),
+                ))
         };
-        let res_str = wasm_wave::to_string(&ToValue::to_value(&res)).unwrap();
-        proxy::util::debug::print(&format!("ret: {}", res_str));
-        res
+        proxy::recorder::record::record_ret(
+            Some("test:host/types@0.1.0.check"),
+            (Some(wasm_wave::to_string(&__w).unwrap())).as_deref(),
+            false,
+        );
+        __w.to_rust()
     }
     fn open(
         name: String,
@@ -63,18 +86,33 @@ impl exports::test::host::types::Guest for Stub {
         let mut __params: Vec<String> = Vec::new();
         __params
             .push(wasm_wave::to_string(&Relate::synth(&name, Sender::Guest)).unwrap());
-        proxy::util::debug::print(
-            &format!("import: {}({})", "test:host/types@0.1.0.open", __params.join(", ")),
+        proxy::recorder::record::record_args(
+            Some("test:host/types@0.1.0.open"),
+            &__params,
+            false,
         );
-        let res = {
+        let __w: Value = {
             let mut __buf = __params.join(",");
             __buf += "test:host/types@0.1.0.open";
-            let mut u = Unstructured::new(&__buf.as_bytes());
-            u.arbitrary().unwrap()
+            let mut __u = Unstructured::new(__buf.as_bytes());
+            let mut __g = Generator {
+                u: &mut __u,
+                used: Vec::new(),
+            };
+            <::core::result::Result<
+                exports::test::host::types::Counter,
+                String,
+            > as Generate>::generate(&mut __g)
+                .unwrap_or_else(|_| __fail(
+                    format!("no result for {}", "test:host/types@0.1.0.open"),
+                ))
         };
-        let res_str = wasm_wave::to_string(&ToValue::to_value(&res)).unwrap();
-        proxy::util::debug::print(&format!("ret: {}", res_str));
-        res
+        proxy::recorder::record::record_ret(
+            Some("test:host/types@0.1.0.open"),
+            (Some(wasm_wave::to_string(&__w).unwrap())).as_deref(),
+            false,
+        );
+        __w.to_rust()
     }
 }
 impl exports::test::host::types::GuestCounter for MockedResource {
@@ -82,43 +120,32 @@ impl exports::test::host::types::GuestCounter for MockedResource {
         let mut __params: Vec<String> = Vec::new();
         __params
             .push(wasm_wave::to_string(&Relate::synth(&start, Sender::Guest)).unwrap());
-        proxy::util::debug::print(
-            &format!(
-                "import: {}({})", "new test:host/types/counter@0.1.0", __params
-                .join(", ")
+        proxy::recorder::record::record_args(
+            Some("new test:host/types/counter@0.1.0"),
+            &__params,
+            false,
+        );
+        let __w: Value = __handle_value(
+            false,
+            &proxy::util::gamma::fresh(
+                &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             ),
         );
-        let res = {
-            let __label = proxy::util::gamma::fresh(
+        proxy::recorder::record::record_ret(
+            Some("new test:host/types/counter@0.1.0"),
+            (Some(wasm_wave::to_string(&__w).unwrap())).as_deref(),
+            false,
+        );
+        {
+            let __m = MockedResource::new();
+            proxy::util::gamma::bind(
+                &__label(&__w, false),
                 &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+                __m.id,
+                false,
             );
-            {
-                let __m = MockedResource::new();
-                proxy::util::gamma::bind(
-                    &__label,
-                    &__ty(
-                        proxy::util::gamma::Owner::Host,
-                        "test:host/types@0.1.0.counter",
-                    ),
-                    __m.id,
-                    false,
-                );
-                __m
-            }
-        };
-        let res_str = wasm_wave::to_string(
-                &__show_resource(
-                    &__ty(
-                        proxy::util::gamma::Owner::Host,
-                        "test:host/types@0.1.0.counter",
-                    ),
-                    res.id,
-                    false,
-                ),
-            )
-            .unwrap();
-        proxy::util::debug::print(&format!("ret: {}", res_str));
-        res
+            __m
+        }
     }
     fn get(&self) -> u32 {
         let mut __params: Vec<String> = Vec::new();
@@ -130,21 +157,30 @@ impl exports::test::host::types::GuestCounter for MockedResource {
             None,
         );
         __params.push(wasm_wave::to_string(&__v).unwrap());
-        proxy::util::debug::print(
-            &format!(
-                "import: {}({})", "test:host/types/counter@0.1.0.get", __params
-                .join(", ")
-            ),
+        proxy::recorder::record::record_args(
+            Some("test:host/types/counter@0.1.0.get"),
+            &__params,
+            false,
         );
-        let res = {
+        let __w: Value = {
             let mut __buf = __params.join(",");
             __buf += "test:host/types/counter@0.1.0.get";
-            let mut u = Unstructured::new(&__buf.as_bytes());
-            u.arbitrary().unwrap()
+            let mut __u = Unstructured::new(__buf.as_bytes());
+            let mut __g = Generator {
+                u: &mut __u,
+                used: Vec::new(),
+            };
+            <u32 as Generate>::generate(&mut __g)
+                .unwrap_or_else(|_| __fail(
+                    format!("no result for {}", "test:host/types/counter@0.1.0.get"),
+                ))
         };
-        let res_str = wasm_wave::to_string(&ToValue::to_value(&res)).unwrap();
-        proxy::util::debug::print(&format!("ret: {}", res_str));
-        res
+        proxy::recorder::record::record_ret(
+            Some("test:host/types/counter@0.1.0.get"),
+            (Some(wasm_wave::to_string(&__w).unwrap())).as_deref(),
+            false,
+        );
+        __w.to_rust()
     }
     fn add(&self, n: u32) -> () {
         let mut __params: Vec<String> = Vec::new();
@@ -157,11 +193,15 @@ impl exports::test::host::types::GuestCounter for MockedResource {
         );
         __params.push(wasm_wave::to_string(&__v).unwrap());
         __params.push(wasm_wave::to_string(&Relate::synth(&n, Sender::Guest)).unwrap());
-        proxy::util::debug::print(
-            &format!(
-                "import: {}({})", "test:host/types/counter@0.1.0.add", __params
-                .join(", ")
-            ),
+        proxy::recorder::record::record_args(
+            Some("test:host/types/counter@0.1.0.add"),
+            &__params,
+            false,
+        );
+        proxy::recorder::record::record_ret(
+            Some("test:host/types/counter@0.1.0.add"),
+            (None::<String>).as_deref(),
+            false,
         );
     }
     fn merge(
@@ -171,21 +211,30 @@ impl exports::test::host::types::GuestCounter for MockedResource {
         let mut __params: Vec<String> = Vec::new();
         __params.push(wasm_wave::to_string(&Relate::synth(&a, Sender::Guest)).unwrap());
         __params.push(wasm_wave::to_string(&Relate::synth(&b, Sender::Guest)).unwrap());
-        proxy::util::debug::print(
-            &format!(
-                "import: {}({})", "test:host/types/counter@0.1.0.merge", __params
-                .join(", ")
-            ),
+        proxy::recorder::record::record_args(
+            Some("test:host/types/counter@0.1.0.merge"),
+            &__params,
+            false,
         );
-        let res = {
+        let __w: Value = {
             let mut __buf = __params.join(",");
             __buf += "test:host/types/counter@0.1.0.merge";
-            let mut u = Unstructured::new(&__buf.as_bytes());
-            u.arbitrary().unwrap()
+            let mut __u = Unstructured::new(__buf.as_bytes());
+            let mut __g = Generator {
+                u: &mut __u,
+                used: Vec::new(),
+            };
+            <exports::test::host::types::Counter as Generate>::generate(&mut __g)
+                .unwrap_or_else(|_| __fail(
+                    format!("no result for {}", "test:host/types/counter@0.1.0.merge"),
+                ))
         };
-        let res_str = wasm_wave::to_string(&ToValue::to_value(&res)).unwrap();
-        proxy::util::debug::print(&format!("ret: {}", res_str));
-        res
+        proxy::recorder::record::record_ret(
+            Some("test:host/types/counter@0.1.0.merge"),
+            (Some(wasm_wave::to_string(&__w).unwrap())).as_deref(),
+            false,
+        );
+        __w.to_rust()
     }
     unsafe fn resource_from_raw_(handle: *mut Option<Self>) -> Option<Self> {
         if let Some(res) = *unsafe { Box::from_raw(handle) } {
@@ -208,8 +257,9 @@ impl exports::test::host::types::GuestCounter for MockedResource {
                     Sender::Guest,
                     None,
                 );
-                proxy::util::debug::print(
-                    &format!("drop {}", wasm_wave::to_string(& __v).unwrap()),
+                proxy::recorder::record::record_drop(
+                    &wasm_wave::to_string(&__v).unwrap(),
+                    false,
                 );
             }
         }
@@ -221,8 +271,15 @@ impl exports::test::log0_1_0::sink::Guest for Stub {
         let mut __params: Vec<String> = Vec::new();
         __params
             .push(wasm_wave::to_string(&Relate::synth(&msg, Sender::Guest)).unwrap());
-        proxy::util::debug::print(
-            &format!("import: {}({})", "test:log/sink@0.1.0.write", __params.join(", ")),
+        proxy::recorder::record::record_args(
+            Some("test:log/sink@0.1.0.write"),
+            &__params,
+            false,
+        );
+        proxy::recorder::record::record_ret(
+            Some("test:log/sink@0.1.0.write"),
+            (None::<String>).as_deref(),
+            false,
         );
     }
 }
@@ -231,18 +288,30 @@ impl exports::test::log0_2_0::sink::Guest for Stub {
         let mut __params: Vec<String> = Vec::new();
         __params
             .push(wasm_wave::to_string(&Relate::synth(&msg, Sender::Guest)).unwrap());
-        proxy::util::debug::print(
-            &format!("import: {}({})", "test:log/sink@0.2.0.write", __params.join(", ")),
+        proxy::recorder::record::record_args(
+            Some("test:log/sink@0.2.0.write"),
+            &__params,
+            false,
         );
-        let res = {
+        let __w: Value = {
             let mut __buf = __params.join(",");
             __buf += "test:log/sink@0.2.0.write";
-            let mut u = Unstructured::new(&__buf.as_bytes());
-            u.arbitrary().unwrap()
+            let mut __u = Unstructured::new(__buf.as_bytes());
+            let mut __g = Generator {
+                u: &mut __u,
+                used: Vec::new(),
+            };
+            <bool as Generate>::generate(&mut __g)
+                .unwrap_or_else(|_| __fail(
+                    format!("no result for {}", "test:log/sink@0.2.0.write"),
+                ))
         };
-        let res_str = wasm_wave::to_string(&ToValue::to_value(&res)).unwrap();
-        proxy::util::debug::print(&format!("ret: {}", res_str));
-        res
+        proxy::recorder::record::record_ret(
+            Some("test:log/sink@0.2.0.write"),
+            (Some(wasm_wave::to_string(&__w).unwrap())).as_deref(),
+            false,
+        );
+        __w.to_rust()
     }
 }
 impl ValueTyped for exports::test::host::types::Point {
@@ -264,6 +333,16 @@ impl ToValue for exports::test::host::types::Point {
             .to_value())
         ];
         Value::make_record(&ty, fields).unwrap()
+    }
+}
+impl ToRust<exports::test::host::types::Point> for Value {
+    fn to_rust(&self) -> exports::test::host::types::Point {
+        let fields: std::collections::BTreeMap<_, _> = self.unwrap_record().collect();
+        exports::test::host::types::Point {
+            x: fields["x"].to_rust(),
+            y: fields["y"].to_rust(),
+            label: fields["label"].to_rust(),
+        }
     }
 }
 impl ValueTyped for exports::test::host::types::Shape {
@@ -292,6 +371,25 @@ impl ToValue for exports::test::host::types::Shape {
             .unwrap()
     }
 }
+impl ToRust<exports::test::host::types::Shape> for Value {
+    fn to_rust(&self) -> exports::test::host::types::Shape {
+        match self.unwrap_variant() {
+            (ref case, Some(val)) if case == "circle" => {
+                exports::test::host::types::Shape::Circle(val.to_rust())
+            }
+            (ref case, Some(val)) if case == "rect" => {
+                exports::test::host::types::Shape::Rect(val.to_rust())
+            }
+            (ref case, Some(val)) if case == "HTTP-error" => {
+                exports::test::host::types::Shape::HttpError(val.to_rust())
+            }
+            (ref case, None) if case == "empty" => {
+                exports::test::host::types::Shape::Empty
+            }
+            _ => unreachable!(),
+        }
+    }
+}
 impl ValueTyped for exports::test::host::types::Color {
     #[allow(unused_imports)]
     fn value_type() -> Type {
@@ -308,6 +406,20 @@ impl ToValue for exports::test::host::types::Color {
             Self::DnsBlue => Value::make_variant(&ty, "DNS-blue", None),
         }
             .unwrap()
+    }
+}
+impl ToRust<exports::test::host::types::Color> for Value {
+    fn to_rust(&self) -> exports::test::host::types::Color {
+        match self.unwrap_variant() {
+            (ref case, None) if case == "red" => exports::test::host::types::Color::Red,
+            (ref case, None) if case == "green" => {
+                exports::test::host::types::Color::Green
+            }
+            (ref case, None) if case == "DNS-blue" => {
+                exports::test::host::types::Color::DnsBlue
+            }
+            _ => unreachable!(),
+        }
     }
 }
 impl ValueTyped for exports::test::host::types::Perms {
@@ -331,6 +443,22 @@ impl ToValue for exports::test::host::types::Perms {
         Value::make_flags(&ty, flags).unwrap()
     }
 }
+impl ToRust<exports::test::host::types::Perms> for Value {
+    fn to_rust(&self) -> exports::test::host::types::Perms {
+        let flags: Vec<_> = self.unwrap_flags().map(|f| f.into_owned()).collect();
+        let mut res = exports::test::host::types::Perms::empty();
+        if flags.iter().any(|flag| flag == "read") {
+            res |= exports::test::host::types::Perms::READ;
+        }
+        if flags.iter().any(|flag| flag == "write") {
+            res |= exports::test::host::types::Perms::WRITE;
+        }
+        if flags.iter().any(|flag| flag == "exec") {
+            res |= exports::test::host::types::Perms::EXEC;
+        }
+        res
+    }
+}
 impl ValueTyped for exports::test::host::types::Counter {
     fn value_type() -> Type {
         Type::handle("counter")
@@ -343,20 +471,34 @@ impl<'a> ValueTyped for exports::test::host::types::CounterBorrow<'a> {
 }
 impl ToValue for exports::test::host::types::Counter {
     fn to_value(&self) -> Value {
-        __show_resource(
-            &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
-            self.get::<MockedResource>().id,
-            false,
-        )
+        unreachable!("a resource's trace form comes from Γ's rules")
     }
 }
 impl<'a> ToValue for exports::test::host::types::CounterBorrow<'a> {
     fn to_value(&self) -> Value {
-        __show_resource(
-            &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
-            self.get::<MockedResource>().id,
-            true,
-        )
+        unreachable!("a resource's trace form comes from Γ's rules")
+    }
+}
+impl ToRust<exports::test::host::types::Counter> for Value {
+    fn to_rust(&self) -> exports::test::host::types::Counter {
+        let label = __label(self, false);
+        {
+            let __m = MockedResource::new();
+            proxy::util::gamma::bind(
+                &label,
+                &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+                __m.id,
+                false,
+            );
+            exports::test::host::types::Counter::new(__m)
+        }
+    }
+}
+impl<'a> ToRust<exports::test::host::types::CounterBorrow<'a>> for Value {
+    #[allow(unreachable_code, unused_variables)]
+    fn to_rust(&self) -> exports::test::host::types::CounterBorrow<'a> {
+        let label = __label(self, true);
+        unreachable!()
     }
 }
 #[allow(unused_imports)]
@@ -423,113 +565,251 @@ impl ValueTyped for MockedResource {
         Type::handle("mocked-resource")
     }
 }
-impl Arbitrary<'_> for exports::test::host::types::Point {
-    fn arbitrary(u: &mut Unstructured<'_>) -> Result<Self> {
-        Ok(exports::test::host::types::Point {
-            x: u.arbitrary()?,
-            y: u.arbitrary()?,
-            label: u.arbitrary()?,
-        })
-    }
-    fn size_hint(depth: usize) -> (usize, Option<usize>) {
-        let mut res = (0, Some(0));
-        let size = <i32 as Arbitrary>::size_hint(depth + 1);
-        res = arbitrary::size_hint::and(res, size);
-        let size = <i32 as Arbitrary>::size_hint(depth + 1);
-        res = arbitrary::size_hint::and(res, size);
-        let size = <::core::option::Option<String> as Arbitrary>::size_hint(depth + 1);
-        res = arbitrary::size_hint::and(res, size);
-        res
-    }
-}
-impl Arbitrary<'_> for exports::test::host::types::Shape {
-    fn arbitrary(u: &mut Unstructured<'_>) -> Result<Self> {
-        let idx = u.choose_index(4usize)?;
-        match idx {
-            0usize => Ok(exports::test::host::types::Shape::Circle(u.arbitrary()?)),
-            1usize => Ok(exports::test::host::types::Shape::Rect(u.arbitrary()?)),
-            2usize => Ok(exports::test::host::types::Shape::HttpError(u.arbitrary()?)),
-            3usize => Ok(exports::test::host::types::Shape::Empty),
-            _ => unreachable!(),
-        }
-    }
-    #[allow(unused_variables, unused_mut)]
-    fn size_hint(depth: usize) -> (usize, Option<usize>) {
-        let mut res = (1, Some(1));
-        let size = <u32 as Arbitrary>::size_hint(depth + 1);
-        res = arbitrary::size_hint::or(res, size);
-        let size = <exports::test::host::types::Point as Arbitrary>::size_hint(
-            depth + 1,
-        );
-        res = arbitrary::size_hint::or(res, size);
-        let size = <String as Arbitrary>::size_hint(depth + 1);
-        res = arbitrary::size_hint::or(res, size);
-        res
-    }
-}
-impl Arbitrary<'_> for exports::test::host::types::Color {
-    fn arbitrary(u: &mut Unstructured<'_>) -> Result<Self> {
-        let idx = u.choose_index(3usize)?;
-        match idx {
-            0usize => Ok(exports::test::host::types::Color::Red),
-            1usize => Ok(exports::test::host::types::Color::Green),
-            2usize => Ok(exports::test::host::types::Color::DnsBlue),
-            _ => unreachable!(),
-        }
-    }
-    #[allow(unused_variables, unused_mut)]
-    fn size_hint(depth: usize) -> (usize, Option<usize>) {
-        let mut res = (1, Some(1));
-        res
-    }
-}
-impl Arbitrary<'_> for exports::test::host::types::Perms {
-    fn arbitrary(u: &mut Unstructured<'_>) -> Result<Self> {
-        let flag_count = u.int_in_range(0..=2usize)?;
-        let mut res = exports::test::host::types::Perms::empty();
-        let choices = [
-            exports::test::host::types::Perms::READ,
-            exports::test::host::types::Perms::WRITE,
-            exports::test::host::types::Perms::EXEC,
+impl Generate for exports::test::host::types::Point {
+    fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+        let fields = vec![
+            ("x", < i32 as Generate > ::generate(g) ?), ("y", < i32 as Generate >
+            ::generate(g) ?), ("label", < ::core::option::Option < String > as Generate >
+            ::generate(g) ?)
         ];
-        for _ in 0..flag_count {
-            let flag = u.choose(&choices)?;
-            res |= *flag;
+        Ok(Value::make_record(&Self::value_type(), fields).unwrap())
+    }
+}
+impl Generate for exports::test::host::types::Shape {
+    fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+        let cases = ["circle", "rect", "HTTP-error", "empty"];
+        let idx = g.u.choose_index(4usize)?;
+        let payload = match idx {
+            0usize => Some(<u32 as Generate>::generate(g)?),
+            1usize => Some(<exports::test::host::types::Point as Generate>::generate(g)?),
+            2usize => Some(<String as Generate>::generate(g)?),
+            3usize => None,
+            _ => unreachable!(),
+        };
+        Ok(Value::make_variant(&Self::value_type(), cases[idx], payload).unwrap())
+    }
+}
+impl Generate for exports::test::host::types::Color {
+    fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+        let cases = ["red", "green", "DNS-blue"];
+        let idx = g.u.choose_index(3usize)?;
+        let payload = match idx {
+            0usize => None,
+            1usize => None,
+            2usize => None,
+            _ => unreachable!(),
+        };
+        Ok(Value::make_variant(&Self::value_type(), cases[idx], payload).unwrap())
+    }
+}
+impl Generate for exports::test::host::types::Perms {
+    fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+        let mut flags = Vec::new();
+        for name in ["read", "write", "exec"] {
+            if g.u.arbitrary::<bool>()? {
+                flags.push(name);
+            }
         }
-        Ok(res)
-    }
-    fn size_hint(_: usize) -> (usize, Option<usize>) {
-        (1, Some(1 + 2usize))
+        Ok(Value::make_flags(&Self::value_type(), flags).unwrap())
     }
 }
-impl Arbitrary<'_> for exports::test::host::types::Counter {
-    #[allow(unused_variables)]
-    fn arbitrary(u: &mut Unstructured<'_>) -> Result<Self> {
-        let label = proxy::util::gamma::fresh(
-            &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
-        );
-        Ok({
-            let __m = MockedResource::new();
-            proxy::util::gamma::bind(
-                &label,
-                &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
-                __m.id,
+impl Generate for exports::test::host::types::Counter {
+    fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+        Ok(
+            __handle_value(
                 false,
-            );
-            exports::test::host::types::Counter::new(__m)
-        })
-    }
-    fn size_hint(_: usize) -> (usize, Option<usize>) {
-        (0, Some(0))
+                &proxy::util::gamma::fresh(
+                    &__ty(
+                        proxy::util::gamma::Owner::Host,
+                        "test:host/types@0.1.0.counter",
+                    ),
+                ),
+            ),
+        )
     }
 }
-impl<'a> Arbitrary<'_> for exports::test::host::types::CounterBorrow<'a> {
-    fn arbitrary(_u: &mut Unstructured<'_>) -> Result<Self> {
+impl<'a> Generate for exports::test::host::types::CounterBorrow<'a> {
+    fn generate(_g: &mut Generator<'_, '_>) -> Result<Value> {
         unreachable!()
     }
 }
 #[allow(unused_imports)]
 use arbitrary::{Arbitrary, Unstructured, Result};
+/// The random data a fuzz call's values come from, and the guest resources they
+/// already use, so that a call doesn't pass one twice.
+struct Generator<'a, 'b> {
+    u: &'b mut Unstructured<'a>,
+    used: Vec<String>,
+}
+impl Generator<'_, '_> {
+    /// A live label of the guest's `ty` the call hasn't used.
+    #[allow(dead_code)]
+    fn live(
+        &mut self,
+        ty: &proxy::util::gamma::ResourceType,
+        borrow: bool,
+    ) -> Result<Value> {
+        let live: Vec<String> = proxy::util::gamma::live(ty)
+            .into_iter()
+            .filter(|label| !self.used.contains(label))
+            .collect();
+        if live.is_empty() {
+            return Err(arbitrary::Error::NotEnoughData);
+        }
+        let label = self.u.choose(&live)?.clone();
+        self.used.push(label.clone());
+        Ok(__handle_value(borrow, &label))
+    }
+}
+/// Generates a value of the type in trace form. Its labels are chosen, not yet bound:
+/// Γ changes only when the call elaborates the value.
+trait Generate: ValueTyped {
+    fn generate(g: &mut Generator<'_, '_>) -> Result<Value>;
+}
+macro_rules! impl_generate_leaf {
+    ($($t:ty),*) => {
+        $(impl Generate for $t { fn generate(g : & mut Generator < '_, '_ >) -> Result <
+        Value > { Ok(g.u.arbitrary:: < $t > () ? .to_value()) } })*
+    };
+}
+impl_generate_leaf!(bool, u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, char, String);
+impl<T: Generate> Generate for Vec<T> {
+    fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+        let len = g.u.int_in_range(0..=8usize)?;
+        let items = (0..len).map(|_| T::generate(g)).collect::<Result<Vec<_>>>()?;
+        Ok(Value::make_list(&Self::value_type(), items).unwrap())
+    }
+}
+impl<T: Generate> Generate for Option<T> {
+    fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+        let val = if g.u.arbitrary::<bool>()? { Some(T::generate(g)?) } else { None };
+        Ok(Value::make_option(&Self::value_type(), val).unwrap())
+    }
+}
+impl<T: Generate, U: Generate> Generate for core::result::Result<T, U> {
+    fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+        let val = if g.u.arbitrary::<bool>()? {
+            Ok(Some(T::generate(g)?))
+        } else {
+            Err(Some(U::generate(g)?))
+        };
+        Ok(Value::make_result(&Self::value_type(), val).unwrap())
+    }
+}
+impl<U: Generate> Generate for core::result::Result<(), U> {
+    fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+        let val = if g.u.arbitrary::<bool>()? {
+            Ok(None)
+        } else {
+            Err(Some(U::generate(g)?))
+        };
+        Ok(Value::make_result(&Self::value_type(), val).unwrap())
+    }
+}
+impl<T: Generate> Generate for core::result::Result<T, ()> {
+    fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+        let val = if g.u.arbitrary::<bool>()? {
+            Ok(Some(T::generate(g)?))
+        } else {
+            Err(None)
+        };
+        Ok(Value::make_result(&Self::value_type(), val).unwrap())
+    }
+}
+impl Generate for core::result::Result<(), ()> {
+    fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+        let val = if g.u.arbitrary::<bool>()? { Ok(None) } else { Err(None) };
+        Ok(Value::make_result(&Self::value_type(), val).unwrap())
+    }
+}
+impl<T0: Generate> Generate for (T0,) {
+    fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+        let vals = vec![T0::generate(g) ?];
+        Ok(Value::make_tuple(&Self::value_type(), vals).unwrap())
+    }
+}
+impl<T0: Generate, T1: Generate> Generate for (T0, T1) {
+    fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+        let vals = vec![T0::generate(g) ?, T1::generate(g) ?];
+        Ok(Value::make_tuple(&Self::value_type(), vals).unwrap())
+    }
+}
+impl<T0: Generate, T1: Generate, T2: Generate> Generate for (T0, T1, T2) {
+    fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+        let vals = vec![T0::generate(g) ?, T1::generate(g) ?, T2::generate(g) ?];
+        Ok(Value::make_tuple(&Self::value_type(), vals).unwrap())
+    }
+}
+impl<T0: Generate, T1: Generate, T2: Generate, T3: Generate> Generate
+for (T0, T1, T2, T3) {
+    fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+        let vals = vec![
+            T0::generate(g) ?, T1::generate(g) ?, T2::generate(g) ?, T3::generate(g) ?
+        ];
+        Ok(Value::make_tuple(&Self::value_type(), vals).unwrap())
+    }
+}
+impl<T0: Generate, T1: Generate, T2: Generate, T3: Generate, T4: Generate> Generate
+for (T0, T1, T2, T3, T4) {
+    fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+        let vals = vec![
+            T0::generate(g) ?, T1::generate(g) ?, T2::generate(g) ?, T3::generate(g) ?,
+            T4::generate(g) ?
+        ];
+        Ok(Value::make_tuple(&Self::value_type(), vals).unwrap())
+    }
+}
+impl<
+    T0: Generate,
+    T1: Generate,
+    T2: Generate,
+    T3: Generate,
+    T4: Generate,
+    T5: Generate,
+> Generate for (T0, T1, T2, T3, T4, T5) {
+    fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+        let vals = vec![
+            T0::generate(g) ?, T1::generate(g) ?, T2::generate(g) ?, T3::generate(g) ?,
+            T4::generate(g) ?, T5::generate(g) ?
+        ];
+        Ok(Value::make_tuple(&Self::value_type(), vals).unwrap())
+    }
+}
+impl<
+    T0: Generate,
+    T1: Generate,
+    T2: Generate,
+    T3: Generate,
+    T4: Generate,
+    T5: Generate,
+    T6: Generate,
+> Generate for (T0, T1, T2, T3, T4, T5, T6) {
+    fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+        let vals = vec![
+            T0::generate(g) ?, T1::generate(g) ?, T2::generate(g) ?, T3::generate(g) ?,
+            T4::generate(g) ?, T5::generate(g) ?, T6::generate(g) ?
+        ];
+        Ok(Value::make_tuple(&Self::value_type(), vals).unwrap())
+    }
+}
+impl<
+    T0: Generate,
+    T1: Generate,
+    T2: Generate,
+    T3: Generate,
+    T4: Generate,
+    T5: Generate,
+    T6: Generate,
+    T7: Generate,
+> Generate for (T0, T1, T2, T3, T4, T5, T6, T7) {
+    fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+        let vals = vec![
+            T0::generate(g) ?, T1::generate(g) ?, T2::generate(g) ?, T3::generate(g) ?,
+            T4::generate(g) ?, T5::generate(g) ?, T6::generate(g) ?, T7::generate(g) ?
+        ];
+        Ok(Value::make_tuple(&Self::value_type(), vals).unwrap())
+    }
+}
 impl Relate for exports::test::host::types::Point {
     const HAS: bool = false || <i32 as Relate>::HAS || <i32 as Relate>::HAS
         || <::core::option::Option<String> as Relate>::HAS;
@@ -671,14 +951,6 @@ fn __parse(ty: &Type, wave: &str) -> Value {
     wasm_wave::from_str(ty, wave)
         .unwrap_or_else(|err| __fail(format!("invalid value {wave}: {err}")))
 }
-/// Whether a handle value's label is a borrow, and the label it refers to.
-#[allow(dead_code)]
-fn __split_borrow(label: &str) -> (bool, String) {
-    match label.strip_prefix("borrow-") {
-        Some(label) => (true, label.to_string()),
-        None => (false, label.to_string()),
-    }
-}
 #[allow(dead_code)]
 fn __handle_value(borrow: bool, label: &str) -> Value {
     let label = if borrow { format!("borrow-{label}") } else { label.to_string() };
@@ -687,7 +959,11 @@ fn __handle_value(borrow: bool, label: &str) -> Value {
 /// The label of a handle value in the trace, which must be own or a borrow.
 #[allow(dead_code)]
 fn __label(e: &Value, borrow: bool) -> String {
-    let (is_borrow, label) = __split_borrow(&e.unwrap_handle());
+    let label = e.unwrap_handle();
+    let (is_borrow, label) = match label.strip_prefix("borrow-") {
+        Some(label) => (true, label.to_string()),
+        None => (false, label.to_string()),
+    };
     if is_borrow != borrow {
         let kind = |b| if b { "a borrow" } else { "an own handle" };
         __fail(
@@ -698,48 +974,6 @@ fn __label(e: &Value, borrow: bool) -> String {
         );
     }
     label
-}
-thread_local! {
-    #[doc =
-    r" The labels of the guest resources Elab moved into the current export call, by"]
-    #[doc =
-    r" identity (fuzz, dialog). Move consumed their bindings, so printing the call"]
-    #[doc = r" can't find them in Γ."] static MOVED : std::cell::RefCell < Vec <
-    (proxy::util::gamma::ResourceType, u32, String) >> = const {
-    std::cell::RefCell::new(Vec::new()) };
-}
-#[allow(dead_code)]
-fn __record_move(ty: &proxy::util::gamma::ResourceType, id: u32, label: &str) {
-    MOVED.with_borrow_mut(|moved| moved.push((ty.clone(), id, label.to_string())));
-}
-#[allow(dead_code)]
-fn __clear_moved() {
-    MOVED.with_borrow_mut(|moved| moved.clear());
-}
-/// A resource's handle value, for printing: its label in Γ, or the label it had when
-/// Elab moved it into the current call.
-#[allow(dead_code)]
-fn __show_resource(
-    ty: &proxy::util::gamma::ResourceType,
-    id: u32,
-    borrow: bool,
-) -> Value {
-    let label = proxy::util::gamma::label_of(ty, id)
-        .or_else(|| {
-            MOVED
-                .with_borrow(|moved| {
-                    moved
-                        .iter()
-                        .find(|(t, i, _)| {
-                            t.owner == ty.owner && t.name == ty.name && *i == id
-                        })
-                        .map(|(_, _, label)| label.clone())
-                })
-        });
-    match label {
-        Some(label) => __handle_value(borrow, &label),
-        None => Value::make_handle("unbound".into()),
-    }
 }
 /// A value without resources: Check requires it to equal the trace's, by WAVE text.
 #[allow(dead_code)]
