@@ -70,20 +70,36 @@ test-fixture:
 	grep -c '"ExportDrop"' $(FIXTURE_OUT)/trace.out | grep -qx 2
 	$(INSTRUMENT) -m replay $(FIXTURE_WASM)/proxy_guest.wasm
 	$(WASMTIME) --invoke 'start()' composed.wasm < $(FIXTURE_OUT)/trace.out
-	# Labels are names, not handle numbers: rename them all, reusing `a` and `b` after their
+	# The host calls a method of a session, lends one to `peek`, and moves one back to `end`.
+	grep -q '"test:guest/api/session@0.1.0.name","args":\["#borrow-session-' $(FIXTURE_OUT)/trace.out
+	grep -q '"test:guest/api@0.1.0.peek","args":\["#borrow-session-' $(FIXTURE_OUT)/trace.out
+	grep -q '"test:guest/api@0.1.0.end","args":\["#session-' $(FIXTURE_OUT)/trace.out
+	# Labels are names, not handle numbers: rename them all, reusing `a`, `b` and `d` after their
 	# bindings end, and the trace still replays (see docs/replay-labels.md).
-	sed -e 's/#counter-1"/#a"/g; s/#borrow-counter-1"/#borrow-a"/g; s/#counter-2"/#b"/g' \
-	    -e 's/#counter-3"/#b"/g; s/#counter-5"/#a"/g; s/#borrow-counter-5"/#borrow-a"/g' \
-	    -e 's/#session-4"/#s"/g; s/#session-6"/#t"/g' \
+	sed -E -e 's/#(borrow-)?counter-1"/#\1a"/g; s/#(borrow-)?counter-2"/#\1b"/g; s/#(borrow-)?counter-3"/#\1b"/g' \
+	    -e 's/#(borrow-)?counter-5"/#\1a"/g; s/#(borrow-)?counter-7"/#\1c"/g; s/#(borrow-)?counter-8"/#\1d"/g' \
+	    -e 's/#(borrow-)?counter-9"/#\1d"/g; s/#(borrow-)?session-4"/#\1s"/g; s/#(borrow-)?session-6"/#\1t"/g' \
+	    -e 's/#(borrow-)?session-10"/#\1u"/g' \
 	    $(FIXTURE_OUT)/trace.out > $(FIXTURE_OUT)/renamed.out
-	! grep -q '#counter-\|#session-' $(FIXTURE_OUT)/renamed.out
+	! grep -q '#counter-\|#session-\|#borrow-counter-\|#borrow-session-' $(FIXTURE_OUT)/renamed.out
 	$(WASMTIME) --invoke 'start()' composed.wasm < $(FIXTURE_OUT)/renamed.out
-	# A label bound twice while live is rejected.
-	sed -e '5s/"#b"/"#a"/' $(FIXTURE_OUT)/renamed.out > $(FIXTURE_OUT)/bound-twice.out
+	# A session moved back to the guest is no longer the host's to drop.
+	sed -e 's/{"ExportDrop":{"handle":"#session-4"}}/{"ExportDrop":{"handle":"#session-10"}}/' \
+	    $(FIXTURE_OUT)/trace.out > $(FIXTURE_OUT)/moved.out
+	! $(WASMTIME) --invoke 'start()' composed.wasm < $(FIXTURE_OUT)/moved.out 2> $(FIXTURE_OUT)/moved.err
+	grep -q '#session-10 is not bound' $(FIXTURE_OUT)/moved.err
+	# The host lends a counter to `run`, which record can't produce: a trace by hand. `#c` is lent
+	# in two calls, and `#t` reused.
+	$(WASMTIME) --invoke 'start()' composed.wasm < $(FIXTURE)/lend.trace
+	# A label bound twice while live is rejected: the host returns `#c` while it lends `#c`.
+	sed -e '14s/ok(#t)/ok(#c)/' $(FIXTURE)/lend.trace > $(FIXTURE_OUT)/bound-twice.out
 	! $(WASMTIME) --invoke 'start()' composed.wasm < $(FIXTURE_OUT)/bound-twice.out 2> $(FIXTURE_OUT)/bound-twice.err
-	grep -q '#a is already bound' $(FIXTURE_OUT)/bound-twice.err
+	grep -q '#c is already bound' $(FIXTURE_OUT)/bound-twice.err
 	$(INSTRUMENT) -m replay --use-host-recorder $(FIXTURE_WASM)/proxy_guest.wasm
 	target/release/proxy-component run composed.wasm --invoke 'start()' --trace $(FIXTURE_OUT)/trace.out
+	# Fuzz passes live sessions back to `end` and `peek`.
+	$(INSTRUMENT) -m fuzz $(FIXTURE_WASM)/proxy_guest.wasm
+	$(WASMTIME) --invoke 'start()' composed.wasm
 
 test-dialog:
 	rm tests/composed.wasm || true

@@ -29,6 +29,8 @@ pub struct WitFunc {
     /// The resource of each parameter, without a method's `self`, that is a handle itself, and
     /// whether it is a borrow, e.g. `(counter, true)` for `borrow<counter>`
     pub params_handle: Vec<Option<(TypeId, bool)>>,
+    /// The WIT types of the parameters, without a method's `self`
+    pub param_types: Vec<Type>,
     /// The WIT type of the result
     pub result: Option<String>,
     /// Whether the result owns a resource
@@ -87,6 +89,25 @@ pub fn interface_modules(resolve: &Resolve, world: WorldId) -> BTreeMap<Vec<Stri
                 }
             }
             Some((path, *id))
+        })
+        .collect()
+}
+
+/// The interfaces the main component imports: those the generated `imports` world exports, in
+/// the package of `world`.
+pub fn host_interfaces(resolve: &Resolve, world: WorldId) -> std::collections::BTreeSet<InterfaceId> {
+    let Some(pkg) = resolve.worlds[world].package else {
+        return Default::default();
+    };
+    let Some(imports) = resolve.packages[pkg].worlds.get("imports") else {
+        return Default::default();
+    };
+    resolve.worlds[*imports]
+        .exports
+        .values()
+        .filter_map(|item| match item {
+            WorldItem::Interface { id, .. } => Some(*id),
+            _ => None,
         })
         .collect()
 }
@@ -177,6 +198,46 @@ impl State {
             TypeDefKind::Handle(Handle::Own(r)) => Some((dealias(&self.resolve, r), false)),
             TypeDefKind::Handle(Handle::Borrow(r)) => Some((dealias(&self.resolve, r), true)),
             _ => None,
+        }
+    }
+    /// The resources without a `proxy:conversion` function, i.e. the guest's, that a value of
+    /// `ty` can contain, at any depth.
+    pub fn guest_resources_in(&self, ty: &Type, out: &mut std::collections::BTreeSet<TypeId>) {
+        let Type::Id(id) = ty else {
+            return;
+        };
+        let id = dealias(&self.resolve, *id);
+        match &self.resolve.types[id].kind {
+            TypeDefKind::Handle(Handle::Own(r) | Handle::Borrow(r)) => {
+                let r = dealias(&self.resolve, *r);
+                if !self.conversions.contains_key(&r) {
+                    out.insert(r);
+                }
+            }
+            TypeDefKind::Record(record) => {
+                for field in &record.fields {
+                    self.guest_resources_in(&field.ty, out);
+                }
+            }
+            TypeDefKind::Tuple(tuple) => {
+                for ty in &tuple.types {
+                    self.guest_resources_in(ty, out);
+                }
+            }
+            TypeDefKind::Variant(variant) => {
+                for ty in variant.cases.iter().filter_map(|case| case.ty.as_ref()) {
+                    self.guest_resources_in(ty, out);
+                }
+            }
+            TypeDefKind::Option(ty) | TypeDefKind::List(ty) | TypeDefKind::Type(ty) => {
+                self.guest_resources_in(ty, out)
+            }
+            TypeDefKind::Result(result) => {
+                for ty in result.ok.iter().chain(&result.err) {
+                    self.guest_resources_in(ty, out);
+                }
+            }
+            _ => (),
         }
     }
     /// The Rust module and WIT type of a type of the bindings.
@@ -290,6 +351,7 @@ impl State {
                 .iter()
                 .map(|param| self.handle_of(&param.ty))
                 .collect(),
+            param_types: params.iter().map(|param| param.ty).collect(),
             result: wit_func.result.as_ref().map(|ty| self.type_name(ty)),
             result_owns: wit_func.result.is_some_and(|ty| self.owns_resource(&ty)),
         })

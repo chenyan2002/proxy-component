@@ -70,6 +70,44 @@ impl exports::test::guest::api::Guest for Stub {
         );
         res.to_proxy()
     }
+    fn end(s: exports::test::guest::api::Session) -> String {
+        let mut params: Vec<String> = Vec::new();
+        let s = s.to_proxy();
+        params.push(wasm_wave::to_string(&Relate::synth(&s, Sender::Host)).unwrap());
+        proxy::recorder::record::record_args(
+            Some("test:guest/api@0.1.0.end"),
+            &params,
+            true,
+        );
+        let res = wrapped_test::guest::api::end(s);
+        let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
+            .unwrap();
+        proxy::recorder::record::record_ret(
+            Some("test:guest/api@0.1.0.end"),
+            Some(&wave_res),
+            true,
+        );
+        res.to_proxy()
+    }
+    fn peek(s: exports::test::guest::api::SessionBorrow<'_>) -> String {
+        let mut params: Vec<String> = Vec::new();
+        let s = s.to_proxy();
+        params.push(wasm_wave::to_string(&Relate::synth(&s, Sender::Host)).unwrap());
+        proxy::recorder::record::record_args(
+            Some("test:guest/api@0.1.0.peek"),
+            &params,
+            true,
+        );
+        let res = wrapped_test::guest::api::peek(&s);
+        let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
+            .unwrap();
+        proxy::recorder::record::record_ret(
+            Some("test:guest/api@0.1.0.peek"),
+            Some(&wave_res),
+            true,
+        );
+        res.to_proxy()
+    }
 }
 impl exports::test::guest::api::GuestSession for wrapped_test::guest::api::Session {
     fn new(name: String) -> Self {

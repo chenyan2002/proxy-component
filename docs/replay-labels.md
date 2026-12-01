@@ -643,9 +643,23 @@ resources, and has no side effects.
 A borrowed resource argument of an export keeps its reference type, `&R`, so that it is
 elaborated as a Lend (host resource) or Borrow (guest resource), not as an own handle.
 
-Before fuzz or dialog call an export, they check that every guest resource it takes directly
-has a live label. If not, they skip the call. A guest resource nested deeper, e.g. in a list,
-can still find none live: fuzz then skips the call, and dialog fails.
+Before fuzz or dialog call an export, they check that every guest resource type its arguments
+can contain, at any depth, has a live label. If not, they skip the call.
+
+A call can still need more distinct guest resources of a type than are live, e.g. a list of
+them. Elab changes Γ as it builds each argument, so when a later one fails, the earlier ones
+have already bound fresh mocks or consumed moved resources. Fuzz then skips the call, and
+dialog fails with a message. Γ stays consistent, but fuzz's output shows the drops of those
+mocks without the call that made them. Generating the value first, see
+[Not in scope](#not-in-scope), removes this.
+
+### Exports the start loop calls
+
+The start loop calls the functions of the interfaces the guest exports: functions,
+constructors, static functions, and methods of its resources. A method's `self` is its first
+argument, a borrow of the guest resource (Borrow), as in the trace. The exports component also
+imports the host's interfaces that the guest's exports use types from; their functions are the
+host's, so the start loop skips them. Those are the interfaces the `imports` world exports.
 
 ### Call sites
 
@@ -778,34 +792,45 @@ Both labels are free at the end and could be bound again.
   itself stays one context per run, because labels belong to the whole run.
 - **Record mode for borrowed host resources in exports.** It is still `unreachable!()` in
   `ToProxy`, so only hand-written traces have them.
-- **Writing fuzz and dialog sessions as traces.** They now print valid labels and drops, so
-  this is a small step later.
+- **Replayable fuzz and dialog sessions.** They print valid labels and drops, but a call that
+  fails partway leaves output no trace has (see
+  [Values the host sends](#values-the-host-sends-elab-replay-fuzz-dialog)). To write sessions as
+  traces, fuzz and dialog should generate a call's arguments in trace form first, choosing
+  labels without touching Γ, and then elaborate them with the same `ToRust` as replay. A call
+  that can't be built then changes nothing, what they print is exactly the trace's value, and
+  the record of moved labels goes away. This rewrites both generators to produce `Value`s.
 - **Bit-for-bit compatibility with existing traces.** Record now names resources by `fresh(τ)`,
   so a new recording of the same run can number its labels differently from an old one. Both
   replay, since replay doesn't depend on the numbers.
 
 ## Tests
 
-- The existing `test-record`, `test-fixture`, `test-fuzz`, `test-dialog` and snapshots pass
-  after `BLESS=1`.
-- New replay traces from the `proxy-run` fixture:
-  - **Renamed labels:** every label renamed consistently, e.g. `#session-1` to `#s`. Replay
-    passes, so handle numbers no longer matter.
-  - **Reused label:** a label bound again after its drop. Replay passes.
-  - **Guest resource passed back in:** a guest resource in an export argument, the old
-    `cannot_mock` case. Replay passes.
-  - **Lent resource:** `run(p, #borrow-c)` with an unbound `c`. Replay passes: Lend applies,
-    and the lent mock's drop, after `end-scope`, isn't checked against the trace.
-  - **Errors:** a use after a drop, a second bind of a live label, a label used at the wrong
-    type, the guest passing a different resource, and a move of a lent label. Each fails with
-    the matching error.
-- Record:
-  - A recorded trace of the `proxy-run` fixture replays, as today.
-  - A guest that imports and exports resources with the same short name gets distinct live
-    labels in its trace, where today's `name-N` labels can collide. The trace replays.
-- Fuzz on the `proxy-run` guest calls exports that take a session, drops sessions, and prints
-  unique labels.
-- Unit tests in `crates/gamma` for each rule and each error.
+`make test` runs these.
+
+- **Unit tests:** `crates/gamma` tests each rule and error, and `crates/trace` tests the cursor
+  and the drop nodes (`make test-cargo`).
+- **Snapshots** of the generated sources for each mode (`cargo test`).
+- **The `proxy-run` fixture** (`make test-fixture`). Its guest's `end` takes a session the
+  host moves back, and `peek` one the host lends; the driver also calls `session.name`.
+  - **Record, then replay** the trace, with the bundled recorder and with
+    `--use-host-recorder`. The trace has `peek(#borrow-session-…)` and `end(#session-…)`:
+    guest resources passed back in, the old `cannot_mock` case. It also has the host calling a
+    method of a session, `session.name(#borrow-session-…)`.
+  - **Renamed labels:** every label renamed to a letter, reusing `a`, `b` and `d` after their
+    bindings end. Replay passes, so handle numbers don't matter.
+  - **Lend:** `lend.trace`, written by hand because record can't produce it, lends a counter
+    to `run` in two calls. Replay passes: each lent binding ends with its call, and the lent
+    mock's drop isn't checked against the trace.
+  - **Errors:** the host dropping a session it moved back (`#session-10 is not bound`), and the
+    host returning a counter under a label it lends (`#c is already bound`).
+  - **Fuzz** on the guest: it passes live sessions to `end` and `peek`, and drops them.
+- **Record and replay of the Go, Python and Rust test guests** under Viceroy, and replay of the
+  Rust trace against a debug build (`make test-record`).
+- **Fuzz** of the calculator and `wasi_http` guests, and **dialog** builds (`make test-fuzz`,
+  `make test-dialog`).
+
+Not covered by a test: a guest that imports and exports resources with the same short name,
+whose record labels used to collide.
 
 ## Open questions
 

@@ -99,6 +99,62 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                             __check_ret(&res, &__wave);
                             std::mem::forget(res);
                         }
+                        "test:guest/api@0.1.0.end" => {
+                            if args.len() != 1usize {
+                                __fail(
+                                    format!(
+                                        "{} takes {} arguments, the trace has {}",
+                                        "test:guest/api@0.1.0.end", 1usize, args.len()
+                                    ),
+                                );
+                            }
+                            let s: test::guest::api::Session = __parse(
+                                    &<test::guest::api::Session as ValueTyped>::value_type(),
+                                    &args[0usize],
+                                )
+                                .to_rust();
+                            let res = test::guest::api::end(s);
+                            let __wave = proxy::recorder::replay::export_ret(
+                                    "test:guest/api@0.1.0.end",
+                                )
+                                .unwrap_or_else(|| {
+                                    __fail(
+                                        format!(
+                                            "{} returns a value, the trace has none",
+                                            "test:guest/api@0.1.0.end"
+                                        ),
+                                    )
+                                });
+                            __check_ret(&res, &__wave);
+                        }
+                        "test:guest/api@0.1.0.peek" => {
+                            if args.len() != 1usize {
+                                __fail(
+                                    format!(
+                                        "{} takes {} arguments, the trace has {}",
+                                        "test:guest/api@0.1.0.peek", 1usize, args.len()
+                                    ),
+                                );
+                            }
+                            let s: &test::guest::api::Session = __parse(
+                                    &<&test::guest::api::Session as ValueTyped>::value_type(),
+                                    &args[0usize],
+                                )
+                                .to_rust();
+                            let res = test::guest::api::peek(s);
+                            let __wave = proxy::recorder::replay::export_ret(
+                                    "test:guest/api@0.1.0.peek",
+                                )
+                                .unwrap_or_else(|| {
+                                    __fail(
+                                        format!(
+                                            "{} returns a value, the trace has none",
+                                            "test:guest/api@0.1.0.peek"
+                                        ),
+                                    )
+                                });
+                            __check_ret(&res, &__wave);
+                        }
                         "new test:guest/api/session@0.1.0" => {
                             if args.len() != 1usize {
                                 __fail(
@@ -128,163 +184,33 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                             __check_ret(&res, &__wave);
                             std::mem::forget(res);
                         }
-                        "test:host/types@0.1.0.make-point" => {
-                            if args.len() != 2usize {
-                                __fail(
-                                    format!(
-                                        "{} takes {} arguments, the trace has {}",
-                                        "test:host/types@0.1.0.make-point", 2usize, args.len()
-                                    ),
-                                );
-                            }
-                            let x: i32 = __parse(
-                                    &<i32 as ValueTyped>::value_type(),
-                                    &args[0usize],
-                                )
-                                .to_rust();
-                            let y: i32 = __parse(
-                                    &<i32 as ValueTyped>::value_type(),
-                                    &args[1usize],
-                                )
-                                .to_rust();
-                            let res = test::host::types::make_point(x, y);
-                            let __wave = proxy::recorder::replay::export_ret(
-                                    "test:host/types@0.1.0.make-point",
-                                )
-                                .unwrap_or_else(|| {
-                                    __fail(
-                                        format!(
-                                            "{} returns a value, the trace has none",
-                                            "test:host/types@0.1.0.make-point"
-                                        ),
-                                    )
-                                });
-                            __check_ret(&res, &__wave);
-                        }
-                        "test:host/types@0.1.0.check" => {
-                            if args.len() != 2usize {
-                                __fail(
-                                    format!(
-                                        "{} takes {} arguments, the trace has {}",
-                                        "test:host/types@0.1.0.check", 2usize, args.len()
-                                    ),
-                                );
-                            }
-                            let p: test::host::types::Perms = __parse(
-                                    &<test::host::types::Perms as ValueTyped>::value_type(),
-                                    &args[0usize],
-                                )
-                                .to_rust();
-                            let c: test::host::types::Color = __parse(
-                                    &<test::host::types::Color as ValueTyped>::value_type(),
-                                    &args[1usize],
-                                )
-                                .to_rust();
-                            let res = test::host::types::check(p, c);
-                            let __wave = proxy::recorder::replay::export_ret(
-                                    "test:host/types@0.1.0.check",
-                                )
-                                .unwrap_or_else(|| {
-                                    __fail(
-                                        format!(
-                                            "{} returns a value, the trace has none",
-                                            "test:host/types@0.1.0.check"
-                                        ),
-                                    )
-                                });
-                            __check_ret(&res, &__wave);
-                        }
-                        "test:host/types@0.1.0.open" => {
+                        "test:guest/api/session@0.1.0.name" => {
                             if args.len() != 1usize {
                                 __fail(
                                     format!(
                                         "{} takes {} arguments, the trace has {}",
-                                        "test:host/types@0.1.0.open", 1usize, args.len()
+                                        "test:guest/api/session@0.1.0.name", 1usize, args.len()
                                     ),
                                 );
                             }
-                            let name: String = __parse(
-                                    &<String as ValueTyped>::value_type(),
+                            let self_: &test::guest::api::Session = __parse(
+                                    &<&test::guest::api::Session as ValueTyped>::value_type(),
                                     &args[0usize],
                                 )
                                 .to_rust();
-                            let res = test::host::types::open(&name);
+                            let res = test::guest::api::Session::name(self_);
                             let __wave = proxy::recorder::replay::export_ret(
-                                    "test:host/types@0.1.0.open",
+                                    "test:guest/api/session@0.1.0.name",
                                 )
                                 .unwrap_or_else(|| {
                                     __fail(
                                         format!(
                                             "{} returns a value, the trace has none",
-                                            "test:host/types@0.1.0.open"
+                                            "test:guest/api/session@0.1.0.name"
                                         ),
                                     )
                                 });
                             __check_ret(&res, &__wave);
-                            std::mem::forget(res);
-                        }
-                        "new test:host/types/counter@0.1.0" => {
-                            if args.len() != 1usize {
-                                __fail(
-                                    format!(
-                                        "{} takes {} arguments, the trace has {}",
-                                        "new test:host/types/counter@0.1.0", 1usize, args.len()
-                                    ),
-                                );
-                            }
-                            let start: u32 = __parse(
-                                    &<u32 as ValueTyped>::value_type(),
-                                    &args[0usize],
-                                )
-                                .to_rust();
-                            let res = test::host::types::Counter::new(start);
-                            let __wave = proxy::recorder::replay::export_ret(
-                                    "new test:host/types/counter@0.1.0",
-                                )
-                                .unwrap_or_else(|| {
-                                    __fail(
-                                        format!(
-                                            "{} returns a value, the trace has none",
-                                            "new test:host/types/counter@0.1.0"
-                                        ),
-                                    )
-                                });
-                            __check_ret(&res, &__wave);
-                            std::mem::forget(res);
-                        }
-                        "test:host/types/counter@0.1.0.merge" => {
-                            if args.len() != 2usize {
-                                __fail(
-                                    format!(
-                                        "{} takes {} arguments, the trace has {}",
-                                        "test:host/types/counter@0.1.0.merge", 2usize, args.len()
-                                    ),
-                                );
-                            }
-                            let a: &test::host::types::Counter = __parse(
-                                    &<&test::host::types::Counter as ValueTyped>::value_type(),
-                                    &args[0usize],
-                                )
-                                .to_rust();
-                            let b: test::host::types::Counter = __parse(
-                                    &<test::host::types::Counter as ValueTyped>::value_type(),
-                                    &args[1usize],
-                                )
-                                .to_rust();
-                            let res = test::host::types::Counter::merge(a, b);
-                            let __wave = proxy::recorder::replay::export_ret(
-                                    "test:host/types/counter@0.1.0.merge",
-                                )
-                                .unwrap_or_else(|| {
-                                    __fail(
-                                        format!(
-                                            "{} returns a value, the trace has none",
-                                            "test:host/types/counter@0.1.0.merge"
-                                        ),
-                                    )
-                                });
-                            __check_ret(&res, &__wave);
-                            std::mem::forget(res);
                         }
                         _ => {
                             __fail(

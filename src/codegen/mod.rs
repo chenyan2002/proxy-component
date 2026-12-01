@@ -28,6 +28,8 @@ pub struct State {
     pub interfaces: BTreeMap<Vec<String>, InterfaceId>,
     /// The `proxy:conversion` function returning each resource
     pub conversions: BTreeMap<TypeId, String>,
+    /// The interfaces the main component imports, i.e. the host's
+    pub host_interfaces: BTreeSet<InterfaceId>,
     /// What each WIT type has, e.g. own handles
     pub type_info: wit_bindgen_core::Types,
     pub traits: BTreeMap<Vec<String>, Vec<ItemTrait>>,
@@ -58,7 +60,8 @@ struct ExportFunc {
     /// Owned argument types, e.g. `String` for `&str`. A borrowed resource keeps its reference,
     /// so that the host side lends it rather than giving it.
     arg_tys: Vec<Type>,
-    /// τ of each argument that is a guest resource itself, which must be live to make the call
+    /// τ of each guest resource the arguments can contain, at any depth, which must have a live
+    /// label to make the call
     guest_args: Vec<proc_macro2::TokenStream>,
     /// Arguments at the call site, borrowed where the function expects a reference
     call_params: Vec<syn::Expr>,
@@ -113,6 +116,7 @@ impl State {
             mode,
             interfaces: wit::interface_modules(&resolve, world),
             conversions: wit::conversion_funcs(&resolve),
+            host_interfaces: wit::host_interfaces(&resolve, world),
             type_info: {
                 let mut types = wit_bindgen_core::Types::default();
                 types.analyze(&resolve);
@@ -255,7 +259,9 @@ impl State {
         }
     }
     /// Functions exported by the main component, which the `start` function of the virtualized
-    /// modes calls. Resource methods, and Rust functions that aren't WIT functions, are skipped.
+    /// modes calls: its interfaces' functions, constructors, static functions and methods.
+    /// Interfaces the exports component imports from the host side, for the types the main
+    /// component's exports use, and Rust functions that aren't WIT functions, are skipped.
     fn export_funcs(&self) -> Vec<ExportFunc> {
         let mut res = Vec::new();
         for (path, resources) in self
@@ -263,73 +269,100 @@ impl State {
             .iter()
             .filter(|(path, _)| path[0] != "exports" && path[0] != "proxy")
         {
+            let Some(iface) = self.interfaces.get(path) else {
+                continue;
+            };
+            if self.host_interfaces.contains(iface) {
+                continue;
+            }
             for (resource, sigs) in resources {
                 for sig in sigs {
                     let Some(wit_func) = self.wit_func(path, resource.as_deref(), &sig.ident)
                     else {
                         continue;
                     };
-                    if matches!(wit_func.kind, Some(ResourceFuncKind::Method)) {
-                        continue;
-                    }
-                    let args = extract_arg_info(sig);
-                    let borrows_resource: Vec<bool> = wit_func
-                        .params_handle
-                        .iter()
-                        .map(|handle| matches!(handle, Some((_, true))))
-                        .collect();
-                    let arg_tys = args
-                        .iter()
-                        .zip(&borrows_resource)
-                        .map(|(arg, borrows)| {
-                            let mut ty = arg.ty.clone();
-                            FullTypePath { module_path: path }.visit_type_mut(&mut ty);
-                            if *borrows {
-                                ty
-                            } else {
-                                get_owned_type(&ty).unwrap_or(ty)
-                            }
-                        })
-                        .collect();
-                    let call_params = args
-                        .iter()
-                        .zip(&borrows_resource)
-                        .map(|(arg, borrows)| {
-                            let ident = &arg.ident;
-                            if *borrows {
-                                parse_quote! { #ident }
-                            } else {
-                                arg.call_param()
-                            }
-                        })
-                        .collect();
-                    let guest_args = wit_func
-                        .params_handle
-                        .iter()
-                        .flatten()
-                        .filter_map(|(id, _)| self.module_of(*id))
-                        .filter(|(_, wit)| !crate::traits::resource::is_host_owned(wit))
-                        .map(|(_, wit)| crate::traits::resource::ty(&wit))
-                        .collect();
-                    let func_name = match resource {
-                        Some(resource) => format!("{}::{}", resource, sig.ident),
-                        None => sig.ident.to_string(),
-                    };
-                    res.push(ExportFunc {
-                        display_name: wit_func.display_name,
-                        arg_wit_tys: wit_func.params,
-                        func: make_path(path, &func_name),
-                        arg_names: args.iter().map(|arg| arg.ident.clone()).collect(),
-                        arg_tys,
-                        guest_args,
-                        call_params,
-                        has_ret: get_return_type(&sig.output).is_some(),
-                        ret_owns: wit_func.result_owns,
-                    });
+                    res.push(self.export_func(path, resource.as_deref(), sig, wit_func));
                 }
             }
         }
         res
+    }
+    fn export_func(
+        &self,
+        path: &[String],
+        resource: Option<&str>,
+        sig: &Signature,
+        wit_func: wit::WitFunc,
+    ) -> ExportFunc {
+        let args = extract_arg_info(sig);
+        let borrows_resource: Vec<bool> = wit_func
+            .params_handle
+            .iter()
+            .map(|handle| matches!(handle, Some((_, true))))
+            .collect();
+        let mut arg_names: Vec<Ident> = args.iter().map(|arg| arg.ident.clone()).collect();
+        let mut arg_wit_tys = wit_func.params.clone();
+        let mut arg_tys: Vec<Type> = args
+            .iter()
+            .zip(&borrows_resource)
+            .map(|(arg, borrows)| {
+                let mut ty = arg.ty.clone();
+                FullTypePath { module_path: path }.visit_type_mut(&mut ty);
+                if *borrows {
+                    ty
+                } else {
+                    get_owned_type(&ty).unwrap_or(ty)
+                }
+            })
+            .collect();
+        let mut call_params: Vec<syn::Expr> = args
+            .iter()
+            .zip(&borrows_resource)
+            .map(|(arg, borrows)| {
+                let ident = &arg.ident;
+                if *borrows {
+                    parse_quote! { #ident }
+                } else {
+                    arg.call_param()
+                }
+            })
+            .collect();
+        // The guest resources the arguments can contain, which must be live to make the call.
+        let mut guest_ids = BTreeSet::new();
+        for ty in &wit_func.param_types {
+            self.guest_resources_in(ty, &mut guest_ids);
+        }
+        // A method's `self` comes first, as a borrow of the guest resource, as in the trace.
+        if matches!(wit_func.kind, Some(ResourceFuncKind::Method)) {
+            let resource = resource.unwrap();
+            let id = self.wit_type_id(path, resource).unwrap();
+            guest_ids.insert(id);
+            let path = make_path(path, resource);
+            arg_names.insert(0, parse_quote! { self_ });
+            arg_wit_tys.insert(0, format!("borrow<{}>", self.resolve.types[id].name.as_ref().unwrap()));
+            arg_tys.insert(0, parse_quote! { &#path });
+            call_params.insert(0, parse_quote! { self_ });
+        }
+        let guest_args = guest_ids
+            .into_iter()
+            .filter_map(|id| self.module_of(id))
+            .map(|(_, wit)| crate::traits::resource::ty(&wit))
+            .collect();
+        let func_name = match resource {
+            Some(resource) => format!("{}::{}", resource, sig.ident),
+            None => sig.ident.to_string(),
+        };
+        ExportFunc {
+            display_name: wit_func.display_name,
+            arg_wit_tys,
+            func: make_path(path, &func_name),
+            arg_names,
+            arg_tys,
+            guest_args,
+            call_params,
+            has_ret: get_return_type(&sig.output).is_some(),
+            ret_owns: wit_func.result_owns,
+        }
     }
     /// The guest's resources, which the exports component holds handles to: τ, and the Rust
     /// path, for dropping one by its identity.

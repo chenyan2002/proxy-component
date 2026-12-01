@@ -24,6 +24,8 @@ mod bindings {
     wasmtime::component::bindgen!({
         path: ["assets/util.wit", "assets/recorder.wit"],
         world: "proxy:recorder/host",
+        // `wasi:cli/exit` doesn't return: replay traps the guest from here.
+        imports: { "proxy:recorder/replay.import-ret": trappable },
     });
 }
 
@@ -63,14 +65,13 @@ impl bindings::proxy::recorder::replay::Host for State {
     fn import_args(&mut self, method: String) -> Vec<String> {
         self.logger.import_args(&method)
     }
-    fn import_ret(&mut self) -> Option<String> {
+    fn import_ret(&mut self) -> wasmtime::Result<Option<String>> {
         match self.logger.import_ret() {
-            trace::ImportRet::Ret(ret) => ret,
-            // `wasi:cli/exit` doesn't return. Returning a value the guest doesn't expect traps
-            // it, which `run` then treats as the exit.
-            trace::ImportRet::Exit(_) => {
+            trace::ImportRet::Ret(ret) => Ok(ret),
+            // `wasi:cli/exit` doesn't return: trap, which `run` treats as the exit.
+            trace::ImportRet::Exit(code) => {
                 self.exit_called = true;
-                Some("Something that can crash".to_string())
+                Err(wasmtime::Error::msg(format!("the guest exited with {code}")))
             }
         }
     }

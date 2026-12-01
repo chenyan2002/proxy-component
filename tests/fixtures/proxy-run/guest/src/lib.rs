@@ -2,10 +2,13 @@
 //! ways, to test that record mode records exactly the drops, and replay replays them. `make
 //! test-fixture` runs it with `../host` and `../driver`, see `../compose.wac`:
 //! - `new session` drops a counter it made, and moves another to the host with `merge`;
-//! - `run` drops a counter it opened (not called: record mode doesn't support the borrowed host
-//!   resources of exports);
+//! - `run` drops a counter it opened. The driver doesn't call it, because record mode doesn't
+//!   support the borrowed host resources of exports; `../lend.trace` replays it by hand;
 //! - `begin` moves a host counter into the guest, which the session keeps, and uses it, so that
 //!   the trace labels it alike where the host gives it and where the guest uses it;
+//! - `end` takes a session the host moves back, and drops it: the guest's own drop, which isn't
+//!   in the trace, but logs and drops the session's counter;
+//! - `peek` reads a session the host lends;
 //! - dropping a session logs, then drops its counter: imports inside an export's drop.
 mod bindings {
     wit_bindgen::generate!({
@@ -15,7 +18,7 @@ mod bindings {
     });
 }
 
-use bindings::exports::test::guest::api::{Guest, GuestSession, Point, Shape};
+use bindings::exports::test::guest::api::{Guest, GuestSession, Point, SessionBorrow, Shape};
 use bindings::test::host::types::{self, Counter};
 use bindings::test::log0_1_0::sink;
 
@@ -41,6 +44,12 @@ impl Guest for Component {
             name: "begun".to_string(),
             counter: Some(c),
         })
+    }
+    fn end(s: bindings::exports::test::guest::api::Session) -> String {
+        s.get::<Session>().name.clone()
+    }
+    fn peek(s: SessionBorrow<'_>) -> String {
+        s.get::<Session>().name.clone()
     }
 }
 

@@ -7,7 +7,7 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
         let __buf = proxy::util::debug::get_random();
         let mut u = Unstructured::new(&__buf);
         for _ in 0..10 {
-            let idx = u.int_in_range(1..=10usize).unwrap();
+            let idx = u.int_in_range(1..=8usize).unwrap();
             'call: {
                 match idx {
                     1usize => {
@@ -114,6 +114,86 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                         std::mem::forget(res);
                     }
                     4usize => {
+                        if false
+                            || proxy::util::gamma::live(
+                                    &__ty(
+                                        proxy::util::gamma::Owner::Guest,
+                                        "test:guest/api@0.1.0.session",
+                                    ),
+                                )
+                                .is_empty()
+                        {
+                            proxy::util::debug::print(
+                                &format!(
+                                    "skip {}: a resource it takes isn't live",
+                                    "test:guest/api@0.1.0.end"
+                                ),
+                            );
+                            break 'call;
+                        }
+                        __clear_moved();
+                        let s: test::guest::api::Session = match u.arbitrary() {
+                            Ok(v) => v,
+                            Err(_) => break 'call,
+                        };
+                        let mut __params: Vec<String> = Vec::new();
+                        __params
+                            .push(wasm_wave::to_string(&ToValue::to_value(&s)).unwrap());
+                        proxy::util::debug::print(
+                            &format!(
+                                "export: {}({})", "test:guest/api@0.1.0.end", __params
+                                .join(", ")
+                            ),
+                        );
+                        let res = test::guest::api::end(s);
+                        proxy::util::debug::print(
+                            &format!(
+                                "ret: {}", wasm_wave::to_string(& Relate::synth(& res,
+                                Sender::Guest)).unwrap()
+                            ),
+                        );
+                    }
+                    5usize => {
+                        if false
+                            || proxy::util::gamma::live(
+                                    &__ty(
+                                        proxy::util::gamma::Owner::Guest,
+                                        "test:guest/api@0.1.0.session",
+                                    ),
+                                )
+                                .is_empty()
+                        {
+                            proxy::util::debug::print(
+                                &format!(
+                                    "skip {}: a resource it takes isn't live",
+                                    "test:guest/api@0.1.0.peek"
+                                ),
+                            );
+                            break 'call;
+                        }
+                        __clear_moved();
+                        let s: &test::guest::api::Session = match u.arbitrary() {
+                            Ok(v) => v,
+                            Err(_) => break 'call,
+                        };
+                        let mut __params: Vec<String> = Vec::new();
+                        __params
+                            .push(wasm_wave::to_string(&ToValue::to_value(&s)).unwrap());
+                        proxy::util::debug::print(
+                            &format!(
+                                "export: {}({})", "test:guest/api@0.1.0.peek", __params
+                                .join(", ")
+                            ),
+                        );
+                        let res = test::guest::api::peek(s);
+                        proxy::util::debug::print(
+                            &format!(
+                                "ret: {}", wasm_wave::to_string(& Relate::synth(& res,
+                                Sender::Guest)).unwrap()
+                            ),
+                        );
+                    }
+                    6usize => {
                         if false {
                             proxy::util::debug::print(
                                 &format!(
@@ -148,192 +228,49 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                         );
                         std::mem::forget(res);
                     }
-                    5usize => {
-                        if false {
-                            proxy::util::debug::print(
-                                &format!(
-                                    "skip {}: a resource it takes isn't live",
-                                    "test:host/types@0.1.0.make-point"
-                                ),
-                            );
-                            break 'call;
-                        }
-                        __clear_moved();
-                        let x: i32 = match u.arbitrary() {
-                            Ok(v) => v,
-                            Err(_) => break 'call,
-                        };
-                        let y: i32 = match u.arbitrary() {
-                            Ok(v) => v,
-                            Err(_) => break 'call,
-                        };
-                        let mut __params: Vec<String> = Vec::new();
-                        __params
-                            .push(wasm_wave::to_string(&ToValue::to_value(&x)).unwrap());
-                        __params
-                            .push(wasm_wave::to_string(&ToValue::to_value(&y)).unwrap());
-                        proxy::util::debug::print(
-                            &format!(
-                                "export: {}({})", "test:host/types@0.1.0.make-point",
-                                __params.join(", ")
-                            ),
-                        );
-                        let res = test::host::types::make_point(x, y);
-                        proxy::util::debug::print(
-                            &format!(
-                                "ret: {}", wasm_wave::to_string(& Relate::synth(& res,
-                                Sender::Guest)).unwrap()
-                            ),
-                        );
-                    }
-                    6usize => {
-                        if false {
-                            proxy::util::debug::print(
-                                &format!(
-                                    "skip {}: a resource it takes isn't live",
-                                    "test:host/types@0.1.0.check"
-                                ),
-                            );
-                            break 'call;
-                        }
-                        __clear_moved();
-                        let p: test::host::types::Perms = match u.arbitrary() {
-                            Ok(v) => v,
-                            Err(_) => break 'call,
-                        };
-                        let c: test::host::types::Color = match u.arbitrary() {
-                            Ok(v) => v,
-                            Err(_) => break 'call,
-                        };
-                        let mut __params: Vec<String> = Vec::new();
-                        __params
-                            .push(wasm_wave::to_string(&ToValue::to_value(&p)).unwrap());
-                        __params
-                            .push(wasm_wave::to_string(&ToValue::to_value(&c)).unwrap());
-                        proxy::util::debug::print(
-                            &format!(
-                                "export: {}({})", "test:host/types@0.1.0.check", __params
-                                .join(", ")
-                            ),
-                        );
-                        let res = test::host::types::check(p, c);
-                        proxy::util::debug::print(
-                            &format!(
-                                "ret: {}", wasm_wave::to_string(& Relate::synth(& res,
-                                Sender::Guest)).unwrap()
-                            ),
-                        );
-                    }
                     7usize => {
-                        if false {
+                        if false
+                            || proxy::util::gamma::live(
+                                    &__ty(
+                                        proxy::util::gamma::Owner::Guest,
+                                        "test:guest/api@0.1.0.session",
+                                    ),
+                                )
+                                .is_empty()
+                        {
                             proxy::util::debug::print(
                                 &format!(
                                     "skip {}: a resource it takes isn't live",
-                                    "test:host/types@0.1.0.open"
+                                    "test:guest/api/session@0.1.0.name"
                                 ),
                             );
                             break 'call;
                         }
                         __clear_moved();
-                        let name: String = match u.arbitrary() {
+                        let self_: &test::guest::api::Session = match u.arbitrary() {
                             Ok(v) => v,
                             Err(_) => break 'call,
                         };
                         let mut __params: Vec<String> = Vec::new();
                         __params
                             .push(
-                                wasm_wave::to_string(&ToValue::to_value(&name)).unwrap(),
+                                wasm_wave::to_string(&ToValue::to_value(&self_)).unwrap(),
                             );
                         proxy::util::debug::print(
                             &format!(
-                                "export: {}({})", "test:host/types@0.1.0.open", __params
-                                .join(", ")
+                                "export: {}({})", "test:guest/api/session@0.1.0.name",
+                                __params.join(", ")
                             ),
                         );
-                        let res = test::host::types::open(&name);
+                        let res = test::guest::api::Session::name(self_);
                         proxy::util::debug::print(
                             &format!(
                                 "ret: {}", wasm_wave::to_string(& Relate::synth(& res,
                                 Sender::Guest)).unwrap()
                             ),
                         );
-                        std::mem::forget(res);
                     }
                     8usize => {
-                        if false {
-                            proxy::util::debug::print(
-                                &format!(
-                                    "skip {}: a resource it takes isn't live",
-                                    "new test:host/types/counter@0.1.0"
-                                ),
-                            );
-                            break 'call;
-                        }
-                        __clear_moved();
-                        let start: u32 = match u.arbitrary() {
-                            Ok(v) => v,
-                            Err(_) => break 'call,
-                        };
-                        let mut __params: Vec<String> = Vec::new();
-                        __params
-                            .push(
-                                wasm_wave::to_string(&ToValue::to_value(&start)).unwrap(),
-                            );
-                        proxy::util::debug::print(
-                            &format!(
-                                "export: {}({})", "new test:host/types/counter@0.1.0",
-                                __params.join(", ")
-                            ),
-                        );
-                        let res = test::host::types::Counter::new(start);
-                        proxy::util::debug::print(
-                            &format!(
-                                "ret: {}", wasm_wave::to_string(& Relate::synth(& res,
-                                Sender::Guest)).unwrap()
-                            ),
-                        );
-                        std::mem::forget(res);
-                    }
-                    9usize => {
-                        if false {
-                            proxy::util::debug::print(
-                                &format!(
-                                    "skip {}: a resource it takes isn't live",
-                                    "test:host/types/counter@0.1.0.merge"
-                                ),
-                            );
-                            break 'call;
-                        }
-                        __clear_moved();
-                        let a: &test::host::types::Counter = match u.arbitrary() {
-                            Ok(v) => v,
-                            Err(_) => break 'call,
-                        };
-                        let b: test::host::types::Counter = match u.arbitrary() {
-                            Ok(v) => v,
-                            Err(_) => break 'call,
-                        };
-                        let mut __params: Vec<String> = Vec::new();
-                        __params
-                            .push(wasm_wave::to_string(&ToValue::to_value(&a)).unwrap());
-                        __params
-                            .push(wasm_wave::to_string(&ToValue::to_value(&b)).unwrap());
-                        proxy::util::debug::print(
-                            &format!(
-                                "export: {}({})", "test:host/types/counter@0.1.0.merge",
-                                __params.join(", ")
-                            ),
-                        );
-                        let res = test::host::types::Counter::merge(a, b);
-                        proxy::util::debug::print(
-                            &format!(
-                                "ret: {}", wasm_wave::to_string(& Relate::synth(& res,
-                                Sender::Guest)).unwrap()
-                            ),
-                        );
-                        std::mem::forget(res);
-                    }
-                    10usize => {
                         let mut __live: Vec<String> = Vec::new();
                         __live
                             .extend(

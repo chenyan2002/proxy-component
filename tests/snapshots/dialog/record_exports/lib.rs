@@ -9,12 +9,10 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
             "test:guest/api@0.1.0.run".to_string(),
             "test:guest/api@0.1.0.classify".to_string(),
             "test:guest/api@0.1.0.begin".to_string(),
+            "test:guest/api@0.1.0.end".to_string(),
+            "test:guest/api@0.1.0.peek".to_string(),
             "new test:guest/api/session@0.1.0".to_string(),
-            "test:host/types@0.1.0.make-point".to_string(),
-            "test:host/types@0.1.0.check".to_string(),
-            "test:host/types@0.1.0.open".to_string(),
-            "new test:host/types/counter@0.1.0".to_string(),
-            "test:host/types/counter@0.1.0.merge".to_string(),
+            "test:guest/api/session@0.1.0.name".to_string(),
             "Drop a resource".to_string(),
         ];
         loop {
@@ -166,6 +164,107 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                         std::mem::forget(res);
                     }
                     4usize => {
+                        if false
+                            || proxy::util::gamma::live(
+                                    &__ty(
+                                        proxy::util::gamma::Owner::Guest,
+                                        "test:guest/api@0.1.0.session",
+                                    ),
+                                )
+                                .is_empty()
+                        {
+                            proxy::util::dialog::print(
+                                0,
+                                &format!(
+                                    "skip {}: a resource it takes isn't live",
+                                    "test:guest/api@0.1.0.end"
+                                ),
+                            );
+                            break 'call;
+                        }
+                        __clear_moved();
+                        proxy::util::dialog::print(
+                            0,
+                            &format!("call export func {}", "test:guest/api@0.1.0.end"),
+                        );
+                        proxy::util::dialog::print(
+                            0,
+                            &format!(
+                                "provide argument for {}: {}", stringify!(s), "session"
+                            ),
+                        );
+                        let s: test::guest::api::Session = Dialog::read_value(0);
+                        let mut __params: Vec<String> = Vec::new();
+                        __params
+                            .push(wasm_wave::to_string(&ToValue::to_value(&s)).unwrap());
+                        proxy::util::dialog::print(
+                            0,
+                            &format!(
+                                "export: {}({})", "test:guest/api@0.1.0.end", __params
+                                .join(", ")
+                            ),
+                        );
+                        let res = test::guest::api::end(s);
+                        proxy::util::dialog::print(
+                            0,
+                            &format!(
+                                "ret: {}", wasm_wave::to_string(& Relate::synth(& res,
+                                Sender::Guest)).unwrap()
+                            ),
+                        );
+                    }
+                    5usize => {
+                        if false
+                            || proxy::util::gamma::live(
+                                    &__ty(
+                                        proxy::util::gamma::Owner::Guest,
+                                        "test:guest/api@0.1.0.session",
+                                    ),
+                                )
+                                .is_empty()
+                        {
+                            proxy::util::dialog::print(
+                                0,
+                                &format!(
+                                    "skip {}: a resource it takes isn't live",
+                                    "test:guest/api@0.1.0.peek"
+                                ),
+                            );
+                            break 'call;
+                        }
+                        __clear_moved();
+                        proxy::util::dialog::print(
+                            0,
+                            &format!("call export func {}", "test:guest/api@0.1.0.peek"),
+                        );
+                        proxy::util::dialog::print(
+                            0,
+                            &format!(
+                                "provide argument for {}: {}", stringify!(s),
+                                "borrow<session>"
+                            ),
+                        );
+                        let s: &test::guest::api::Session = Dialog::read_value(0);
+                        let mut __params: Vec<String> = Vec::new();
+                        __params
+                            .push(wasm_wave::to_string(&ToValue::to_value(&s)).unwrap());
+                        proxy::util::dialog::print(
+                            0,
+                            &format!(
+                                "export: {}({})", "test:guest/api@0.1.0.peek", __params
+                                .join(", ")
+                            ),
+                        );
+                        let res = test::guest::api::peek(s);
+                        proxy::util::dialog::print(
+                            0,
+                            &format!(
+                                "ret: {}", wasm_wave::to_string(& Relate::synth(& res,
+                                Sender::Guest)).unwrap()
+                            ),
+                        );
+                    }
+                    6usize => {
                         if false {
                             proxy::util::dialog::print(
                                 0,
@@ -212,115 +311,21 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                         );
                         std::mem::forget(res);
                     }
-                    5usize => {
-                        if false {
-                            proxy::util::dialog::print(
-                                0,
-                                &format!(
-                                    "skip {}: a resource it takes isn't live",
-                                    "test:host/types@0.1.0.make-point"
-                                ),
-                            );
-                            break 'call;
-                        }
-                        __clear_moved();
-                        proxy::util::dialog::print(
-                            0,
-                            &format!(
-                                "call export func {}", "test:host/types@0.1.0.make-point"
-                            ),
-                        );
-                        proxy::util::dialog::print(
-                            0,
-                            &format!("provide argument for {}: {}", stringify!(x), "s32"),
-                        );
-                        let x: i32 = Dialog::read_value(0);
-                        proxy::util::dialog::print(
-                            0,
-                            &format!("provide argument for {}: {}", stringify!(y), "s32"),
-                        );
-                        let y: i32 = Dialog::read_value(0);
-                        let mut __params: Vec<String> = Vec::new();
-                        __params
-                            .push(wasm_wave::to_string(&ToValue::to_value(&x)).unwrap());
-                        __params
-                            .push(wasm_wave::to_string(&ToValue::to_value(&y)).unwrap());
-                        proxy::util::dialog::print(
-                            0,
-                            &format!(
-                                "export: {}({})", "test:host/types@0.1.0.make-point",
-                                __params.join(", ")
-                            ),
-                        );
-                        let res = test::host::types::make_point(x, y);
-                        proxy::util::dialog::print(
-                            0,
-                            &format!(
-                                "ret: {}", wasm_wave::to_string(& Relate::synth(& res,
-                                Sender::Guest)).unwrap()
-                            ),
-                        );
-                    }
-                    6usize => {
-                        if false {
-                            proxy::util::dialog::print(
-                                0,
-                                &format!(
-                                    "skip {}: a resource it takes isn't live",
-                                    "test:host/types@0.1.0.check"
-                                ),
-                            );
-                            break 'call;
-                        }
-                        __clear_moved();
-                        proxy::util::dialog::print(
-                            0,
-                            &format!(
-                                "call export func {}", "test:host/types@0.1.0.check"
-                            ),
-                        );
-                        proxy::util::dialog::print(
-                            0,
-                            &format!(
-                                "provide argument for {}: {}", stringify!(p), "perms"
-                            ),
-                        );
-                        let p: test::host::types::Perms = Dialog::read_value(0);
-                        proxy::util::dialog::print(
-                            0,
-                            &format!(
-                                "provide argument for {}: {}", stringify!(c), "color"
-                            ),
-                        );
-                        let c: test::host::types::Color = Dialog::read_value(0);
-                        let mut __params: Vec<String> = Vec::new();
-                        __params
-                            .push(wasm_wave::to_string(&ToValue::to_value(&p)).unwrap());
-                        __params
-                            .push(wasm_wave::to_string(&ToValue::to_value(&c)).unwrap());
-                        proxy::util::dialog::print(
-                            0,
-                            &format!(
-                                "export: {}({})", "test:host/types@0.1.0.check", __params
-                                .join(", ")
-                            ),
-                        );
-                        let res = test::host::types::check(p, c);
-                        proxy::util::dialog::print(
-                            0,
-                            &format!(
-                                "ret: {}", wasm_wave::to_string(& Relate::synth(& res,
-                                Sender::Guest)).unwrap()
-                            ),
-                        );
-                    }
                     7usize => {
-                        if false {
+                        if false
+                            || proxy::util::gamma::live(
+                                    &__ty(
+                                        proxy::util::gamma::Owner::Guest,
+                                        "test:guest/api@0.1.0.session",
+                                    ),
+                                )
+                                .is_empty()
+                        {
                             proxy::util::dialog::print(
                                 0,
                                 &format!(
                                     "skip {}: a resource it takes isn't live",
-                                    "test:host/types@0.1.0.open"
+                                    "test:guest/api/session@0.1.0.name"
                                 ),
                             );
                             break 'call;
@@ -328,28 +333,31 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                         __clear_moved();
                         proxy::util::dialog::print(
                             0,
-                            &format!("call export func {}", "test:host/types@0.1.0.open"),
+                            &format!(
+                                "call export func {}", "test:guest/api/session@0.1.0.name"
+                            ),
                         );
                         proxy::util::dialog::print(
                             0,
                             &format!(
-                                "provide argument for {}: {}", stringify!(name), "string"
+                                "provide argument for {}: {}", stringify!(self_),
+                                "borrow<session>"
                             ),
                         );
-                        let name: String = Dialog::read_value(0);
+                        let self_: &test::guest::api::Session = Dialog::read_value(0);
                         let mut __params: Vec<String> = Vec::new();
                         __params
                             .push(
-                                wasm_wave::to_string(&ToValue::to_value(&name)).unwrap(),
+                                wasm_wave::to_string(&ToValue::to_value(&self_)).unwrap(),
                             );
                         proxy::util::dialog::print(
                             0,
                             &format!(
-                                "export: {}({})", "test:host/types@0.1.0.open", __params
-                                .join(", ")
+                                "export: {}({})", "test:guest/api/session@0.1.0.name",
+                                __params.join(", ")
                             ),
                         );
-                        let res = test::host::types::open(&name);
+                        let res = test::guest::api::Session::name(self_);
                         proxy::util::dialog::print(
                             0,
                             &format!(
@@ -357,111 +365,8 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                                 Sender::Guest)).unwrap()
                             ),
                         );
-                        std::mem::forget(res);
                     }
                     8usize => {
-                        if false {
-                            proxy::util::dialog::print(
-                                0,
-                                &format!(
-                                    "skip {}: a resource it takes isn't live",
-                                    "new test:host/types/counter@0.1.0"
-                                ),
-                            );
-                            break 'call;
-                        }
-                        __clear_moved();
-                        proxy::util::dialog::print(
-                            0,
-                            &format!(
-                                "call export func {}", "new test:host/types/counter@0.1.0"
-                            ),
-                        );
-                        proxy::util::dialog::print(
-                            0,
-                            &format!(
-                                "provide argument for {}: {}", stringify!(start), "u32"
-                            ),
-                        );
-                        let start: u32 = Dialog::read_value(0);
-                        let mut __params: Vec<String> = Vec::new();
-                        __params
-                            .push(
-                                wasm_wave::to_string(&ToValue::to_value(&start)).unwrap(),
-                            );
-                        proxy::util::dialog::print(
-                            0,
-                            &format!(
-                                "export: {}({})", "new test:host/types/counter@0.1.0",
-                                __params.join(", ")
-                            ),
-                        );
-                        let res = test::host::types::Counter::new(start);
-                        proxy::util::dialog::print(
-                            0,
-                            &format!(
-                                "ret: {}", wasm_wave::to_string(& Relate::synth(& res,
-                                Sender::Guest)).unwrap()
-                            ),
-                        );
-                        std::mem::forget(res);
-                    }
-                    9usize => {
-                        if false {
-                            proxy::util::dialog::print(
-                                0,
-                                &format!(
-                                    "skip {}: a resource it takes isn't live",
-                                    "test:host/types/counter@0.1.0.merge"
-                                ),
-                            );
-                            break 'call;
-                        }
-                        __clear_moved();
-                        proxy::util::dialog::print(
-                            0,
-                            &format!(
-                                "call export func {}", "test:host/types/counter@0.1.0.merge"
-                            ),
-                        );
-                        proxy::util::dialog::print(
-                            0,
-                            &format!(
-                                "provide argument for {}: {}", stringify!(a),
-                                "borrow<counter>"
-                            ),
-                        );
-                        let a: &test::host::types::Counter = Dialog::read_value(0);
-                        proxy::util::dialog::print(
-                            0,
-                            &format!(
-                                "provide argument for {}: {}", stringify!(b), "counter"
-                            ),
-                        );
-                        let b: test::host::types::Counter = Dialog::read_value(0);
-                        let mut __params: Vec<String> = Vec::new();
-                        __params
-                            .push(wasm_wave::to_string(&ToValue::to_value(&a)).unwrap());
-                        __params
-                            .push(wasm_wave::to_string(&ToValue::to_value(&b)).unwrap());
-                        proxy::util::dialog::print(
-                            0,
-                            &format!(
-                                "export: {}({})", "test:host/types/counter@0.1.0.merge",
-                                __params.join(", ")
-                            ),
-                        );
-                        let res = test::host::types::Counter::merge(a, b);
-                        proxy::util::dialog::print(
-                            0,
-                            &format!(
-                                "ret: {}", wasm_wave::to_string(& Relate::synth(& res,
-                                Sender::Guest)).unwrap()
-                            ),
-                        );
-                        std::mem::forget(res);
-                    }
-                    10usize => {
                         let mut __live: Vec<String> = Vec::new();
                         __live
                             .extend(

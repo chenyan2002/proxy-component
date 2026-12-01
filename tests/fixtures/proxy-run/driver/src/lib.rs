@@ -1,4 +1,5 @@
-//! Plays the host of the fixture guest: makes sessions, gives one a counter, and drops them.
+//! Plays the host of the fixture guest: makes sessions, gives one a counter, calls a method of one,
+//! lends one and moves one back, and drops the others.
 mod bindings {
     wit_bindgen::generate!({
         path: ["../../proxy/deps/host.wit", "../../proxy/deps/guest.wit", "wit"],
@@ -14,6 +15,10 @@ impl bindings::Guest for Driver {
     fn run() {
         let a = Session::new("a");
         let b = api::begin(Counter::new(5));
+        // Calls a method of `b`, lends `b`, then moves a new session back to the guest.
+        assert_eq!(b.name(), "begun");
+        assert_eq!(api::peek(&b), "begun");
+        assert_eq!(api::end(Session::new("c")), "c");
         drop(a);
         drop(b);
     }
