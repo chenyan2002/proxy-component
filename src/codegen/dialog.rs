@@ -50,7 +50,6 @@ impl State {
         if !self.guest_resources().is_empty() {
             display_names.push("Drop a resource".to_string());
             let live = self.live_guest_resources();
-            let report = self.report_drop(quote! { &format!("#{__label}") }, true);
             let drop = self.drop_guest_resource(quote! { &__label });
             arms.push(quote! {
                 #live
@@ -60,7 +59,7 @@ impl State {
                 }
                 let i = proxy::util::dialog::read_select(0, "Select a resource to drop", &__live) as usize;
                 let __label = __live[i].clone();
-                #report
+                proxy::recorder::record::record_drop(&format!("#{__label}"), true);
                 #drop
             });
         }

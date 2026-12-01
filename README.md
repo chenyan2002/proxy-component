@@ -77,6 +77,13 @@ Provide an interactive terminal for users to mock import and export calls.
 This mode requires raw access to terminal, which can only be implemented on the host side for now.
 So the composed binary can only be run with `proxy-component run`, instead of a regular `wasmtime`.
 
+`proxy-component run` writes the session to `trace.out`, in the same format as record's, so it can be replayed:
+
+```
+$ proxy-component instrument -m replay <component.wasm>
+$ wasmtime --invoke 'start()' composed.wasm < trace.out
+```
+
 ## Prerequisite
 
 * rustup target add wasm32-unknown-unknown

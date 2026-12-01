@@ -38,9 +38,10 @@ impl exports::test::host::types::Guest for Stub {
                     format!("no result for {}", "test:host/types@0.1.0.make-point"),
                 ))
         };
+        let __ret = wasm_wave::to_string(&__w).unwrap();
         proxy::recorder::record::record_ret(
             Some("test:host/types@0.1.0.make-point"),
-            (Some(wasm_wave::to_string(&__w).unwrap())).as_deref(),
+            Some(&__ret),
             false,
         );
         __w.to_rust()
@@ -73,9 +74,10 @@ impl exports::test::host::types::Guest for Stub {
                     format!("no result for {}", "test:host/types@0.1.0.check"),
                 ))
         };
+        let __ret = wasm_wave::to_string(&__w).unwrap();
         proxy::recorder::record::record_ret(
             Some("test:host/types@0.1.0.check"),
-            (Some(wasm_wave::to_string(&__w).unwrap())).as_deref(),
+            Some(&__ret),
             false,
         );
         __w.to_rust()
@@ -107,9 +109,10 @@ impl exports::test::host::types::Guest for Stub {
                     format!("no result for {}", "test:host/types@0.1.0.open"),
                 ))
         };
+        let __ret = wasm_wave::to_string(&__w).unwrap();
         proxy::recorder::record::record_ret(
             Some("test:host/types@0.1.0.open"),
-            (Some(wasm_wave::to_string(&__w).unwrap())).as_deref(),
+            Some(&__ret),
             false,
         );
         __w.to_rust()
@@ -131,9 +134,10 @@ impl exports::test::host::types::GuestCounter for MockedResource {
                 &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             ),
         );
+        let __ret = wasm_wave::to_string(&__w).unwrap();
         proxy::recorder::record::record_ret(
             Some("new test:host/types/counter@0.1.0"),
-            (Some(wasm_wave::to_string(&__w).unwrap())).as_deref(),
+            Some(&__ret),
             false,
         );
         {
@@ -175,9 +179,10 @@ impl exports::test::host::types::GuestCounter for MockedResource {
                     format!("no result for {}", "test:host/types/counter@0.1.0.get"),
                 ))
         };
+        let __ret = wasm_wave::to_string(&__w).unwrap();
         proxy::recorder::record::record_ret(
             Some("test:host/types/counter@0.1.0.get"),
-            (Some(wasm_wave::to_string(&__w).unwrap())).as_deref(),
+            Some(&__ret),
             false,
         );
         __w.to_rust()
@@ -200,7 +205,7 @@ impl exports::test::host::types::GuestCounter for MockedResource {
         );
         proxy::recorder::record::record_ret(
             Some("test:host/types/counter@0.1.0.add"),
-            (None::<String>).as_deref(),
+            None,
             false,
         );
     }
@@ -229,9 +234,10 @@ impl exports::test::host::types::GuestCounter for MockedResource {
                     format!("no result for {}", "test:host/types/counter@0.1.0.merge"),
                 ))
         };
+        let __ret = wasm_wave::to_string(&__w).unwrap();
         proxy::recorder::record::record_ret(
             Some("test:host/types/counter@0.1.0.merge"),
-            (Some(wasm_wave::to_string(&__w).unwrap())).as_deref(),
+            Some(&__ret),
             false,
         );
         __w.to_rust()
@@ -278,7 +284,7 @@ impl exports::test::log0_1_0::sink::Guest for Stub {
         );
         proxy::recorder::record::record_ret(
             Some("test:log/sink@0.1.0.write"),
-            (None::<String>).as_deref(),
+            None,
             false,
         );
     }
@@ -306,9 +312,10 @@ impl exports::test::log0_2_0::sink::Guest for Stub {
                     format!("no result for {}", "test:log/sink@0.2.0.write"),
                 ))
         };
+        let __ret = wasm_wave::to_string(&__w).unwrap();
         proxy::recorder::record::record_ret(
             Some("test:log/sink@0.2.0.write"),
-            (Some(wasm_wave::to_string(&__w).unwrap())).as_deref(),
+            Some(&__ret),
             false,
         );
         __w.to_rust()

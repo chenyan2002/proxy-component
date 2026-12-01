@@ -1,54 +1,14 @@
 //! Fuzz and dialog play the host with values they choose: in trace form first, then elaborated
-//! with `ToRust`, as replay does (see `docs/replay-labels.md`). Fuzz writes its session through
-//! `proxy:recorder/record`, so that it is a trace replay can check; dialog prints it.
+//! with `ToRust`, as replay does (see `docs/replay-labels.md`). Both write their session through
+//! `proxy:recorder/record`, so that it is a trace replay can check.
 use super::util::{ResourceFuncKind, extract_arg_info, get_return_type};
 use super::{ExportFunc, State};
-use crate::Mode;
 use crate::traits::resource;
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Signature, parse_quote};
 
 impl State {
-    /// Reports a call, whose arguments are the `&[String]` expression `args`: fuzz records it,
-    /// dialog prints it.
-    fn report_call(&self, is_export: bool, name: &str, args: TokenStream) -> TokenStream {
-        match self.mode {
-            Mode::Fuzz => quote! {
-                proxy::recorder::record::record_args(Some(#name), #args, #is_export);
-            },
-            Mode::Dialog => {
-                let kind = if is_export { "export" } else { "import" };
-                quote! {
-                    proxy::util::dialog::print(0, &format!("{}: {}({})", #kind, #name, (#args).join(", ")));
-                }
-            }
-            Mode::Record | Mode::Replay => unreachable!(),
-        }
-    }
-    /// Reports what a call returns, the `Option<String>` expression `ret`.
-    fn report_ret(&self, is_export: bool, name: &str, ret: TokenStream) -> TokenStream {
-        match self.mode {
-            Mode::Fuzz => quote! {
-                proxy::recorder::record::record_ret(Some(#name), (#ret).as_deref(), #is_export);
-            },
-            Mode::Dialog => quote! {
-                if let Some(ret) = #ret {
-                    proxy::util::dialog::print(0, &format!("ret: {ret}"));
-                }
-            },
-            Mode::Record | Mode::Replay => unreachable!(),
-        }
-    }
-    /// Reports a drop of the handle value `handle`, a `&str` expression, by the host
-    /// (`is_export`) or the guest.
-    pub fn report_drop(&self, handle: TokenStream, is_export: bool) -> TokenStream {
-        match self.mode {
-            Mode::Fuzz => quote! { proxy::recorder::record::record_drop(#handle, #is_export); },
-            Mode::Dialog => quote! { proxy::util::dialog::print(0, &format!("drop {}", #handle)); },
-            Mode::Record | Mode::Replay => unreachable!(),
-        }
-    }
     /// Synth of the arguments the guest sends to an import, into `__params`.
     fn synth_import_args(
         &self,
@@ -89,7 +49,6 @@ impl State {
         let wit_func = self.expect_wit_func(module_path, resource, &sig.ident);
         let display_name = &wit_func.display_name;
         let synth_args = self.synth_import_args(module_path, sig, resource);
-        let report_call = self.report_call(false, display_name, quote! { &__params });
         let ret = match get_return_type(&sig.output) {
             Some(ret_ty) => {
                 // A constructor's result is a fresh mock, which needs nothing chosen.
@@ -104,23 +63,21 @@ impl State {
                     }
                     None => (gen_ret(&ret_ty, display_name), quote! { __w.to_rust() }),
                 };
-                let report_ret = self.report_ret(
-                    false,
-                    display_name,
-                    quote! { Some(wasm_wave::to_string(&__w).unwrap()) },
-                );
                 quote! {
                     let __w: Value = #gen_w;
-                    #report_ret
+                    let __ret = wasm_wave::to_string(&__w).unwrap();
+                    proxy::recorder::record::record_ret(Some(#display_name), Some(&__ret), false);
                     #elab
                 }
             }
-            None => self.report_ret(false, display_name, quote! { None::<String> }),
+            None => quote! {
+                proxy::recorder::record::record_ret(Some(#display_name), None, false);
+            },
         };
         parse_quote! {
             #sig {
                 #synth_args
-                #report_call
+                proxy::recorder::record::record_args(Some(#display_name), &__params, false);
                 #ret
             }
         }
@@ -158,14 +115,8 @@ impl State {
             ret_owns,
             ..
         } = func;
-        let report_call = self.report_call(true, display_name, quote! { &__args });
         let idx = 0..arg_names.len();
         let ret = if *has_ret {
-            let report_ret = self.report_ret(
-                true,
-                display_name,
-                quote! { Some(wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap()) },
-            );
             // The host keeps the resources it gets: Γ names them until it drops them.
             let keep = if *ret_owns {
                 quote! { std::mem::forget(res); }
@@ -174,20 +125,20 @@ impl State {
             };
             quote! {
                 let res = #func(#(#call_params),*);
-                #report_ret
+                let __ret = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap();
+                proxy::recorder::record::record_ret(Some(#display_name), Some(&__ret), true);
                 #keep
             }
         } else {
-            let report_ret = self.report_ret(true, display_name, quote! { None::<String> });
             quote! {
                 #func(#(#call_params),*);
-                #report_ret
+                proxy::recorder::record::record_ret(Some(#display_name), None, true);
             }
         };
         quote! {
             #gen_args
             let __args: Vec<String> = __w.iter().map(|w| wasm_wave::to_string(w).unwrap()).collect();
-            #report_call
+            proxy::recorder::record::record_args(Some(#display_name), &__args, true);
             #(
                 let #arg_names: #arg_tys = __w[#idx].to_rust();
             )*
@@ -222,7 +173,6 @@ impl State {
             .collect();
         if !self.guest_resources().is_empty() {
             let live = self.live_guest_resources();
-            let report = self.report_drop(quote! { &format!("#{__label}") }, true);
             let drop = self.drop_guest_resource(quote! { &__label });
             arms.push(quote! {
                 #live
@@ -230,7 +180,7 @@ impl State {
                     break 'call;
                 }
                 let __label = u.choose(&__live).unwrap().clone();
-                #report
+                proxy::recorder::record::record_drop(&format!("#{__label}"), true);
                 #drop
             });
         }

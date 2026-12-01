@@ -107,13 +107,12 @@ impl State {
     /// The same override in fuzz and dialog, which report the drop.
     pub fn generate_synth_drop(&self, module_path: &[String], resource: &str) -> syn::ImplItemFn {
         let ty = self.resource_ty(module_path, resource);
-        let report = self.report_drop(quote! { &wasm_wave::to_string(&__v).unwrap() }, false);
         parse_quote! {
             unsafe fn resource_from_raw_(handle: *mut Option<Self>) -> Option<Self> {
                 if let Some(res) = *unsafe { Box::from_raw(handle) } {
                     if proxy::util::gamma::label_of(&#ty, res.id).is_some() {
                         let __v = __relate_resource(&#ty, res.id, false, Sender::Guest, None);
-                        #report
+                        proxy::recorder::record::record_drop(&wasm_wave::to_string(&__v).unwrap(), false);
                     }
                 }
                 None

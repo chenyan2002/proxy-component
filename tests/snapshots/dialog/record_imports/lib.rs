@@ -20,12 +20,10 @@ impl exports::test::host::types::Guest for Stub {
         let mut __params: Vec<String> = Vec::new();
         __params.push(wasm_wave::to_string(&Relate::synth(&x, Sender::Guest)).unwrap());
         __params.push(wasm_wave::to_string(&Relate::synth(&y, Sender::Guest)).unwrap());
-        proxy::util::dialog::print(
-            0,
-            &format!(
-                "{}: {}({})", "import", "test:host/types@0.1.0.make-point", (& __params)
-                .join(", ")
-            ),
+        proxy::recorder::record::record_args(
+            Some("test:host/types@0.1.0.make-point"),
+            &__params,
+            false,
         );
         let __w: Value = {
             proxy::util::dialog::print(0, &format!("return type: {}", "point"));
@@ -33,9 +31,12 @@ impl exports::test::host::types::Guest for Stub {
             <exports::test::host::types::Point as Dialog>::read_value(0, &mut __used)
                 .unwrap()
         };
-        if let Some(ret) = Some(wasm_wave::to_string(&__w).unwrap()) {
-            proxy::util::dialog::print(0, &format!("ret: {ret}"));
-        }
+        let __ret = wasm_wave::to_string(&__w).unwrap();
+        proxy::recorder::record::record_ret(
+            Some("test:host/types@0.1.0.make-point"),
+            Some(&__ret),
+            false,
+        );
         __w.to_rust()
     }
     fn check(
@@ -45,12 +46,10 @@ impl exports::test::host::types::Guest for Stub {
         let mut __params: Vec<String> = Vec::new();
         __params.push(wasm_wave::to_string(&Relate::synth(&p, Sender::Guest)).unwrap());
         __params.push(wasm_wave::to_string(&Relate::synth(&c, Sender::Guest)).unwrap());
-        proxy::util::dialog::print(
-            0,
-            &format!(
-                "{}: {}({})", "import", "test:host/types@0.1.0.check", (& __params)
-                .join(", ")
-            ),
+        proxy::recorder::record::record_args(
+            Some("test:host/types@0.1.0.check"),
+            &__params,
+            false,
         );
         let __w: Value = {
             proxy::util::dialog::print(
@@ -64,9 +63,12 @@ impl exports::test::host::types::Guest for Stub {
             > as Dialog>::read_value(0, &mut __used)
                 .unwrap()
         };
-        if let Some(ret) = Some(wasm_wave::to_string(&__w).unwrap()) {
-            proxy::util::dialog::print(0, &format!("ret: {ret}"));
-        }
+        let __ret = wasm_wave::to_string(&__w).unwrap();
+        proxy::recorder::record::record_ret(
+            Some("test:host/types@0.1.0.check"),
+            Some(&__ret),
+            false,
+        );
         __w.to_rust()
     }
     fn open(
@@ -75,12 +77,10 @@ impl exports::test::host::types::Guest for Stub {
         let mut __params: Vec<String> = Vec::new();
         __params
             .push(wasm_wave::to_string(&Relate::synth(&name, Sender::Guest)).unwrap());
-        proxy::util::dialog::print(
-            0,
-            &format!(
-                "{}: {}({})", "import", "test:host/types@0.1.0.open", (& __params)
-                .join(", ")
-            ),
+        proxy::recorder::record::record_args(
+            Some("test:host/types@0.1.0.open"),
+            &__params,
+            false,
         );
         let __w: Value = {
             proxy::util::dialog::print(
@@ -94,9 +94,12 @@ impl exports::test::host::types::Guest for Stub {
             > as Dialog>::read_value(0, &mut __used)
                 .unwrap()
         };
-        if let Some(ret) = Some(wasm_wave::to_string(&__w).unwrap()) {
-            proxy::util::dialog::print(0, &format!("ret: {ret}"));
-        }
+        let __ret = wasm_wave::to_string(&__w).unwrap();
+        proxy::recorder::record::record_ret(
+            Some("test:host/types@0.1.0.open"),
+            Some(&__ret),
+            false,
+        );
         __w.to_rust()
     }
 }
@@ -105,12 +108,10 @@ impl exports::test::host::types::GuestCounter for MockedResource {
         let mut __params: Vec<String> = Vec::new();
         __params
             .push(wasm_wave::to_string(&Relate::synth(&start, Sender::Guest)).unwrap());
-        proxy::util::dialog::print(
-            0,
-            &format!(
-                "{}: {}({})", "import", "new test:host/types/counter@0.1.0", (& __params)
-                .join(", ")
-            ),
+        proxy::recorder::record::record_args(
+            Some("new test:host/types/counter@0.1.0"),
+            &__params,
+            false,
         );
         let __w: Value = __handle_value(
             false,
@@ -118,9 +119,12 @@ impl exports::test::host::types::GuestCounter for MockedResource {
                 &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             ),
         );
-        if let Some(ret) = Some(wasm_wave::to_string(&__w).unwrap()) {
-            proxy::util::dialog::print(0, &format!("ret: {ret}"));
-        }
+        let __ret = wasm_wave::to_string(&__w).unwrap();
+        proxy::recorder::record::record_ret(
+            Some("new test:host/types/counter@0.1.0"),
+            Some(&__ret),
+            false,
+        );
         {
             let __m = MockedResource::new();
             proxy::util::gamma::bind(
@@ -142,21 +146,22 @@ impl exports::test::host::types::GuestCounter for MockedResource {
             None,
         );
         __params.push(wasm_wave::to_string(&__v).unwrap());
-        proxy::util::dialog::print(
-            0,
-            &format!(
-                "{}: {}({})", "import", "test:host/types/counter@0.1.0.get", (& __params)
-                .join(", ")
-            ),
+        proxy::recorder::record::record_args(
+            Some("test:host/types/counter@0.1.0.get"),
+            &__params,
+            false,
         );
         let __w: Value = {
             proxy::util::dialog::print(0, &format!("return type: {}", "u32"));
             let mut __used = Vec::new();
             <u32 as Dialog>::read_value(0, &mut __used).unwrap()
         };
-        if let Some(ret) = Some(wasm_wave::to_string(&__w).unwrap()) {
-            proxy::util::dialog::print(0, &format!("ret: {ret}"));
-        }
+        let __ret = wasm_wave::to_string(&__w).unwrap();
+        proxy::recorder::record::record_ret(
+            Some("test:host/types/counter@0.1.0.get"),
+            Some(&__ret),
+            false,
+        );
         __w.to_rust()
     }
     fn add(&self, n: u32) -> () {
@@ -170,16 +175,16 @@ impl exports::test::host::types::GuestCounter for MockedResource {
         );
         __params.push(wasm_wave::to_string(&__v).unwrap());
         __params.push(wasm_wave::to_string(&Relate::synth(&n, Sender::Guest)).unwrap());
-        proxy::util::dialog::print(
-            0,
-            &format!(
-                "{}: {}({})", "import", "test:host/types/counter@0.1.0.add", (& __params)
-                .join(", ")
-            ),
+        proxy::recorder::record::record_args(
+            Some("test:host/types/counter@0.1.0.add"),
+            &__params,
+            false,
         );
-        if let Some(ret) = None::<String> {
-            proxy::util::dialog::print(0, &format!("ret: {ret}"));
-        }
+        proxy::recorder::record::record_ret(
+            Some("test:host/types/counter@0.1.0.add"),
+            None,
+            false,
+        );
     }
     fn merge(
         a: exports::test::host::types::CounterBorrow<'_>,
@@ -188,12 +193,10 @@ impl exports::test::host::types::GuestCounter for MockedResource {
         let mut __params: Vec<String> = Vec::new();
         __params.push(wasm_wave::to_string(&Relate::synth(&a, Sender::Guest)).unwrap());
         __params.push(wasm_wave::to_string(&Relate::synth(&b, Sender::Guest)).unwrap());
-        proxy::util::dialog::print(
-            0,
-            &format!(
-                "{}: {}({})", "import", "test:host/types/counter@0.1.0.merge", (&
-                __params).join(", ")
-            ),
+        proxy::recorder::record::record_args(
+            Some("test:host/types/counter@0.1.0.merge"),
+            &__params,
+            false,
         );
         let __w: Value = {
             proxy::util::dialog::print(0, &format!("return type: {}", "counter"));
@@ -201,9 +204,12 @@ impl exports::test::host::types::GuestCounter for MockedResource {
             <exports::test::host::types::Counter as Dialog>::read_value(0, &mut __used)
                 .unwrap()
         };
-        if let Some(ret) = Some(wasm_wave::to_string(&__w).unwrap()) {
-            proxy::util::dialog::print(0, &format!("ret: {ret}"));
-        }
+        let __ret = wasm_wave::to_string(&__w).unwrap();
+        proxy::recorder::record::record_ret(
+            Some("test:host/types/counter@0.1.0.merge"),
+            Some(&__ret),
+            false,
+        );
         __w.to_rust()
     }
     unsafe fn resource_from_raw_(handle: *mut Option<Self>) -> Option<Self> {
@@ -227,9 +233,9 @@ impl exports::test::host::types::GuestCounter for MockedResource {
                     Sender::Guest,
                     None,
                 );
-                proxy::util::dialog::print(
-                    0,
-                    &format!("drop {}", & wasm_wave::to_string(& __v).unwrap()),
+                proxy::recorder::record::record_drop(
+                    &wasm_wave::to_string(&__v).unwrap(),
+                    false,
                 );
             }
         }
@@ -241,16 +247,16 @@ impl exports::test::log0_1_0::sink::Guest for Stub {
         let mut __params: Vec<String> = Vec::new();
         __params
             .push(wasm_wave::to_string(&Relate::synth(&msg, Sender::Guest)).unwrap());
-        proxy::util::dialog::print(
-            0,
-            &format!(
-                "{}: {}({})", "import", "test:log/sink@0.1.0.write", (& __params)
-                .join(", ")
-            ),
+        proxy::recorder::record::record_args(
+            Some("test:log/sink@0.1.0.write"),
+            &__params,
+            false,
         );
-        if let Some(ret) = None::<String> {
-            proxy::util::dialog::print(0, &format!("ret: {ret}"));
-        }
+        proxy::recorder::record::record_ret(
+            Some("test:log/sink@0.1.0.write"),
+            None,
+            false,
+        );
     }
 }
 impl exports::test::log0_2_0::sink::Guest for Stub {
@@ -258,21 +264,22 @@ impl exports::test::log0_2_0::sink::Guest for Stub {
         let mut __params: Vec<String> = Vec::new();
         __params
             .push(wasm_wave::to_string(&Relate::synth(&msg, Sender::Guest)).unwrap());
-        proxy::util::dialog::print(
-            0,
-            &format!(
-                "{}: {}({})", "import", "test:log/sink@0.2.0.write", (& __params)
-                .join(", ")
-            ),
+        proxy::recorder::record::record_args(
+            Some("test:log/sink@0.2.0.write"),
+            &__params,
+            false,
         );
         let __w: Value = {
             proxy::util::dialog::print(0, &format!("return type: {}", "bool"));
             let mut __used = Vec::new();
             <bool as Dialog>::read_value(0, &mut __used).unwrap()
         };
-        if let Some(ret) = Some(wasm_wave::to_string(&__w).unwrap()) {
-            proxy::util::dialog::print(0, &format!("ret: {ret}"));
-        }
+        let __ret = wasm_wave::to_string(&__w).unwrap();
+        proxy::recorder::record::record_ret(
+            Some("test:log/sink@0.2.0.write"),
+            Some(&__ret),
+            false,
+        );
         __w.to_rust()
     }
 }

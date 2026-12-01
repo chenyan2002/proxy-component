@@ -47,22 +47,23 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                             .iter()
                             .map(|w| wasm_wave::to_string(w).unwrap())
                             .collect();
-                        proxy::util::dialog::print(
-                            0,
-                            &format!(
-                                "{}: {}({})", "export", "test:guest/api@0.1.0.run", (&
-                                __args).join(", ")
-                            ),
+                        proxy::recorder::record::record_args(
+                            Some("test:guest/api@0.1.0.run"),
+                            &__args,
+                            true,
                         );
                         let p: test::guest::api::Point = __w[0usize].to_rust();
                         let c: &test::guest::api::Counter = __w[1usize].to_rust();
                         let res = test::guest::api::run(&p, c);
-                        if let Some(ret) = Some(
-                            wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
-                                .unwrap(),
-                        ) {
-                            proxy::util::dialog::print(0, &format!("ret: {ret}"));
-                        }
+                        let __ret = wasm_wave::to_string(
+                                &Relate::synth(&res, Sender::Guest),
+                            )
+                            .unwrap();
+                        proxy::recorder::record::record_ret(
+                            Some("test:guest/api@0.1.0.run"),
+                            Some(&__ret),
+                            true,
+                        );
                     }
                     2usize => {
                         proxy::util::dialog::print(
@@ -83,21 +84,22 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                             .iter()
                             .map(|w| wasm_wave::to_string(w).unwrap())
                             .collect();
-                        proxy::util::dialog::print(
-                            0,
-                            &format!(
-                                "{}: {}({})", "export", "test:guest/api@0.1.0.classify", (&
-                                __args).join(", ")
-                            ),
+                        proxy::recorder::record::record_args(
+                            Some("test:guest/api@0.1.0.classify"),
+                            &__args,
+                            true,
                         );
                         let s: test::guest::api::Shape = __w[0usize].to_rust();
                         let res = test::guest::api::classify(&s);
-                        if let Some(ret) = Some(
-                            wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
-                                .unwrap(),
-                        ) {
-                            proxy::util::dialog::print(0, &format!("ret: {ret}"));
-                        }
+                        let __ret = wasm_wave::to_string(
+                                &Relate::synth(&res, Sender::Guest),
+                            )
+                            .unwrap();
+                        proxy::recorder::record::record_ret(
+                            Some("test:guest/api@0.1.0.classify"),
+                            Some(&__ret),
+                            true,
+                        );
                     }
                     3usize => {
                         proxy::util::dialog::print(
@@ -116,21 +118,22 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                             .iter()
                             .map(|w| wasm_wave::to_string(w).unwrap())
                             .collect();
-                        proxy::util::dialog::print(
-                            0,
-                            &format!(
-                                "{}: {}({})", "export", "test:guest/api@0.1.0.begin", (&
-                                __args).join(", ")
-                            ),
+                        proxy::recorder::record::record_args(
+                            Some("test:guest/api@0.1.0.begin"),
+                            &__args,
+                            true,
                         );
                         let c: test::guest::api::Counter = __w[0usize].to_rust();
                         let res = test::guest::api::begin(c);
-                        if let Some(ret) = Some(
-                            wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
-                                .unwrap(),
-                        ) {
-                            proxy::util::dialog::print(0, &format!("ret: {ret}"));
-                        }
+                        let __ret = wasm_wave::to_string(
+                                &Relate::synth(&res, Sender::Guest),
+                            )
+                            .unwrap();
+                        proxy::recorder::record::record_ret(
+                            Some("test:guest/api@0.1.0.begin"),
+                            Some(&__ret),
+                            true,
+                        );
                         std::mem::forget(res);
                     }
                     4usize => {
@@ -150,21 +153,22 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                             .iter()
                             .map(|w| wasm_wave::to_string(w).unwrap())
                             .collect();
-                        proxy::util::dialog::print(
-                            0,
-                            &format!(
-                                "{}: {}({})", "export", "test:guest/api@0.1.0.end", (&
-                                __args).join(", ")
-                            ),
+                        proxy::recorder::record::record_args(
+                            Some("test:guest/api@0.1.0.end"),
+                            &__args,
+                            true,
                         );
                         let s: test::guest::api::Session = __w[0usize].to_rust();
                         let res = test::guest::api::end(s);
-                        if let Some(ret) = Some(
-                            wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
-                                .unwrap(),
-                        ) {
-                            proxy::util::dialog::print(0, &format!("ret: {ret}"));
-                        }
+                        let __ret = wasm_wave::to_string(
+                                &Relate::synth(&res, Sender::Guest),
+                            )
+                            .unwrap();
+                        proxy::recorder::record::record_ret(
+                            Some("test:guest/api@0.1.0.end"),
+                            Some(&__ret),
+                            true,
+                        );
                     }
                     5usize => {
                         proxy::util::dialog::print(
@@ -183,21 +187,22 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                             .iter()
                             .map(|w| wasm_wave::to_string(w).unwrap())
                             .collect();
-                        proxy::util::dialog::print(
-                            0,
-                            &format!(
-                                "{}: {}({})", "export", "test:guest/api@0.1.0.peek", (&
-                                __args).join(", ")
-                            ),
+                        proxy::recorder::record::record_args(
+                            Some("test:guest/api@0.1.0.peek"),
+                            &__args,
+                            true,
                         );
                         let s: &test::guest::api::Session = __w[0usize].to_rust();
                         let res = test::guest::api::peek(s);
-                        if let Some(ret) = Some(
-                            wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
-                                .unwrap(),
-                        ) {
-                            proxy::util::dialog::print(0, &format!("ret: {ret}"));
-                        }
+                        let __ret = wasm_wave::to_string(
+                                &Relate::synth(&res, Sender::Guest),
+                            )
+                            .unwrap();
+                        proxy::recorder::record::record_ret(
+                            Some("test:guest/api@0.1.0.peek"),
+                            Some(&__ret),
+                            true,
+                        );
                     }
                     6usize => {
                         proxy::util::dialog::print(
@@ -217,21 +222,22 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                             .iter()
                             .map(|w| wasm_wave::to_string(w).unwrap())
                             .collect();
-                        proxy::util::dialog::print(
-                            0,
-                            &format!(
-                                "{}: {}({})", "export", "new test:guest/api/session@0.1.0",
-                                (& __args).join(", ")
-                            ),
+                        proxy::recorder::record::record_args(
+                            Some("new test:guest/api/session@0.1.0"),
+                            &__args,
+                            true,
                         );
                         let name: String = __w[0usize].to_rust();
                         let res = test::guest::api::Session::new(&name);
-                        if let Some(ret) = Some(
-                            wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
-                                .unwrap(),
-                        ) {
-                            proxy::util::dialog::print(0, &format!("ret: {ret}"));
-                        }
+                        let __ret = wasm_wave::to_string(
+                                &Relate::synth(&res, Sender::Guest),
+                            )
+                            .unwrap();
+                        proxy::recorder::record::record_ret(
+                            Some("new test:guest/api/session@0.1.0"),
+                            Some(&__ret),
+                            true,
+                        );
                         std::mem::forget(res);
                     }
                     7usize => {
@@ -253,21 +259,22 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                             .iter()
                             .map(|w| wasm_wave::to_string(w).unwrap())
                             .collect();
-                        proxy::util::dialog::print(
-                            0,
-                            &format!(
-                                "{}: {}({})", "export", "test:guest/api/session@0.1.0.name",
-                                (& __args).join(", ")
-                            ),
+                        proxy::recorder::record::record_args(
+                            Some("test:guest/api/session@0.1.0.name"),
+                            &__args,
+                            true,
                         );
                         let self_: &test::guest::api::Session = __w[0usize].to_rust();
                         let res = test::guest::api::Session::name(self_);
-                        if let Some(ret) = Some(
-                            wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
-                                .unwrap(),
-                        ) {
-                            proxy::util::dialog::print(0, &format!("ret: {ret}"));
-                        }
+                        let __ret = wasm_wave::to_string(
+                                &Relate::synth(&res, Sender::Guest),
+                            )
+                            .unwrap();
+                        proxy::recorder::record::record_ret(
+                            Some("test:guest/api/session@0.1.0.name"),
+                            Some(&__ret),
+                            true,
+                        );
                     }
                     8usize => {
                         proxy::util::dialog::print(
@@ -287,21 +294,22 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                             .iter()
                             .map(|w| wasm_wave::to_string(w).unwrap())
                             .collect();
-                        proxy::util::dialog::print(
-                            0,
-                            &format!(
-                                "{}: {}({})", "export",
-                                "new test:guest/tally/counter@0.1.0", (& __args).join(", ")
-                            ),
+                        proxy::recorder::record::record_args(
+                            Some("new test:guest/tally/counter@0.1.0"),
+                            &__args,
+                            true,
                         );
                         let start: u32 = __w[0usize].to_rust();
                         let res = test::guest::tally::Counter::new(start);
-                        if let Some(ret) = Some(
-                            wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
-                                .unwrap(),
-                        ) {
-                            proxy::util::dialog::print(0, &format!("ret: {ret}"));
-                        }
+                        let __ret = wasm_wave::to_string(
+                                &Relate::synth(&res, Sender::Guest),
+                            )
+                            .unwrap();
+                        proxy::recorder::record::record_ret(
+                            Some("new test:guest/tally/counter@0.1.0"),
+                            Some(&__ret),
+                            true,
+                        );
                         std::mem::forget(res);
                     }
                     9usize => {
@@ -323,21 +331,22 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                             .iter()
                             .map(|w| wasm_wave::to_string(w).unwrap())
                             .collect();
-                        proxy::util::dialog::print(
-                            0,
-                            &format!(
-                                "{}: {}({})", "export",
-                                "test:guest/tally/counter@0.1.0.get", (& __args).join(", ")
-                            ),
+                        proxy::recorder::record::record_args(
+                            Some("test:guest/tally/counter@0.1.0.get"),
+                            &__args,
+                            true,
                         );
                         let self_: &test::guest::tally::Counter = __w[0usize].to_rust();
                         let res = test::guest::tally::Counter::get(self_);
-                        if let Some(ret) = Some(
-                            wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
-                                .unwrap(),
-                        ) {
-                            proxy::util::dialog::print(0, &format!("ret: {ret}"));
-                        }
+                        let __ret = wasm_wave::to_string(
+                                &Relate::synth(&res, Sender::Guest),
+                            )
+                            .unwrap();
+                        proxy::recorder::record::record_ret(
+                            Some("test:guest/tally/counter@0.1.0.get"),
+                            Some(&__ret),
+                            true,
+                        );
                     }
                     10usize => {
                         let mut __live: Vec<String> = Vec::new();
@@ -372,9 +381,9 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                             &__live,
                         ) as usize;
                         let __label = __live[i].clone();
-                        proxy::util::dialog::print(
-                            0,
-                            &format!("drop {}", & format!("#{__label}")),
+                        proxy::recorder::record::record_drop(
+                            &format!("#{__label}"),
+                            true,
                         );
                         {
                             let (__ty, __id) = proxy::util::gamma::take(&__label);

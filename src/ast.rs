@@ -57,7 +57,11 @@ impl<'a> Opt<'a> {
                 out.push_str("import proxy:util/debug;\n");
                 out.push_str("import proxy:recorder/%record@0.1.0;\n");
             }
-            Mode::Dialog => out.push_str("import proxy:util/dialog;\n"),
+            // Dialog writes its session as a trace too, through `proxy-component run`.
+            Mode::Dialog => {
+                out.push_str("import proxy:util/dialog;\n");
+                out.push_str("import proxy:recorder/%record@0.1.0;\n");
+            }
         }
         out.push_str("import proxy:util/gamma;\n");
     }
@@ -79,6 +83,7 @@ impl<'a> Opt<'a> {
             (Mode::Record | Mode::Replay, true) => false,
             // Fuzz writes its session as a trace.
             (Mode::Fuzz, _) => true,
+            // `proxy-component run` records dialog's session.
             (Mode::Dialog, _) => false,
         }
     }
@@ -218,9 +223,7 @@ impl<'a> Opt<'a> {
     fn push_external_link(&self, out: &mut Source, name: &str, link_type: &LinkType) -> bool {
         match link_type {
             LinkType::Debug => push_link(out, name, "debug", name),
-            LinkType::Recorder if !self.args.use_host_recorder => {
-                push_link(out, name, "recorder", name)
-            }
+            LinkType::Recorder if self.needs_recorder() => push_link(out, name, "recorder", name),
             LinkType::Recorder | LinkType::Host => return true,
             LinkType::Gamma if self.needs_gamma_component() => push_link(out, name, "gamma", name),
             LinkType::Gamma => push_link(out, name, "recorder", name),
