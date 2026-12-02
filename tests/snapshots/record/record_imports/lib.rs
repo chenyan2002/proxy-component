@@ -13,7 +13,7 @@ impl exports::proxy::conversion::conversion::Guest for Stub {
     ) -> exports::proxy::conversion::conversion::HostTestHostTypesCounter {
         x.to_proxy()
     }
-    fn get_handle_wrapped_test_host_types_counter(
+    fn get_id_wrapped_test_host_types_counter(
         x: exports::proxy::conversion::conversion::WrappedTestHostTypesCounterBorrow<'_>,
     ) -> u32 {
         x.to_proxy().handle()
@@ -48,9 +48,6 @@ impl exports::proxy::conversion::executor::Guest for Stub {
     async fn step_after(step: u32) -> u32 {
         step_after(step).await
     }
-    fn host_drops(dropping: bool) -> () {
-        let _ = dropping;
-    }
 }
 impl exports::wrapped_test::host::types::Guest for Stub {
     type Counter = test::host::types::Counter;
@@ -59,9 +56,9 @@ impl exports::wrapped_test::host::types::Guest for Stub {
         let mut params: Vec<String> = Vec::new();
         SENDER.set(Party::Guest);
         let x = x.to_proxy();
-        params.push(wasm_wave::to_string(&ToValue::to_value(&x)).unwrap());
+        params.push(wasm_wave::to_string(&Relate::synth(&x, Sender::Guest)).unwrap());
         let y = y.to_proxy();
-        params.push(wasm_wave::to_string(&ToValue::to_value(&y)).unwrap());
+        params.push(wasm_wave::to_string(&Relate::synth(&y, Sender::Guest)).unwrap());
         let __at: Option<u32> = None;
         proxy::recorder::record::record(
             &Line {
@@ -76,7 +73,7 @@ impl exports::wrapped_test::host::types::Guest for Stub {
             },
         );
         let (res, __at) = (test::host::types::make_point(x, y), None);
-        let wave_res = wasm_wave::to_string(&res.to_value()).unwrap();
+        let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap();
         proxy::recorder::record::record(
             &Line {
                 at: __at,
@@ -94,9 +91,9 @@ impl exports::wrapped_test::host::types::Guest for Stub {
         let mut params: Vec<String> = Vec::new();
         SENDER.set(Party::Guest);
         let p = p.to_proxy();
-        params.push(wasm_wave::to_string(&ToValue::to_value(&p)).unwrap());
+        params.push(wasm_wave::to_string(&Relate::synth(&p, Sender::Guest)).unwrap());
         let c = c.to_proxy();
-        params.push(wasm_wave::to_string(&ToValue::to_value(&c)).unwrap());
+        params.push(wasm_wave::to_string(&Relate::synth(&c, Sender::Guest)).unwrap());
         let __at: Option<u32> = None;
         proxy::recorder::record::record(
             &Line {
@@ -111,7 +108,7 @@ impl exports::wrapped_test::host::types::Guest for Stub {
             },
         );
         let (res, __at) = (test::host::types::check(p, c), None);
-        let wave_res = wasm_wave::to_string(&res.to_value()).unwrap();
+        let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap();
         proxy::recorder::record::record(
             &Line {
                 at: __at,
@@ -128,7 +125,7 @@ impl exports::wrapped_test::host::types::Guest for Stub {
         let mut params: Vec<String> = Vec::new();
         SENDER.set(Party::Guest);
         let name = name.to_proxy();
-        params.push(wasm_wave::to_string(&ToValue::to_value(&name)).unwrap());
+        params.push(wasm_wave::to_string(&Relate::synth(&name, Sender::Guest)).unwrap());
         let __at: Option<u32> = None;
         proxy::recorder::record::record(
             &Line {
@@ -143,7 +140,7 @@ impl exports::wrapped_test::host::types::Guest for Stub {
             },
         );
         let (res, __at) = (test::host::types::open(&name), None);
-        let wave_res = wasm_wave::to_string(&res.to_value()).unwrap();
+        let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap();
         proxy::recorder::record::record(
             &Line {
                 at: __at,
@@ -160,7 +157,8 @@ impl exports::wrapped_test::host::types::GuestCounter for test::host::types::Cou
         let mut params: Vec<String> = Vec::new();
         SENDER.set(Party::Guest);
         let start = start.to_proxy();
-        params.push(wasm_wave::to_string(&ToValue::to_value(&start)).unwrap());
+        params
+            .push(wasm_wave::to_string(&Relate::synth(&start, Sender::Guest)).unwrap());
         let __at: Option<u32> = None;
         proxy::recorder::record::record(
             &Line {
@@ -175,7 +173,7 @@ impl exports::wrapped_test::host::types::GuestCounter for test::host::types::Cou
             },
         );
         let (res, __at) = (Self::new(start), None);
-        let wave_res = wasm_wave::to_string(&res.to_value()).unwrap();
+        let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap();
         proxy::recorder::record::record(
             &Line {
                 at: __at,
@@ -188,7 +186,7 @@ impl exports::wrapped_test::host::types::GuestCounter for test::host::types::Cou
     fn get(&self) -> u32 {
         let __id = trace_task_id(Table::Imports);
         let params: Vec<String> = vec![
-            wasm_wave::to_string(& ToValue::to_value(& self)).unwrap()
+            wasm_wave::to_string(& Relate::synth(& self, Sender::Guest)).unwrap()
         ];
         SENDER.set(Party::Guest);
         let __at: Option<u32> = None;
@@ -205,7 +203,7 @@ impl exports::wrapped_test::host::types::GuestCounter for test::host::types::Cou
             },
         );
         let (res, __at) = (self.get(), None);
-        let wave_res = wasm_wave::to_string(&res.to_value()).unwrap();
+        let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap();
         proxy::recorder::record::record(
             &Line {
                 at: __at,
@@ -218,11 +216,11 @@ impl exports::wrapped_test::host::types::GuestCounter for test::host::types::Cou
     fn add(&self, n: u32) -> () {
         let __id = trace_task_id(Table::Imports);
         let mut params: Vec<String> = vec![
-            wasm_wave::to_string(& ToValue::to_value(& self)).unwrap()
+            wasm_wave::to_string(& Relate::synth(& self, Sender::Guest)).unwrap()
         ];
         SENDER.set(Party::Guest);
         let n = n.to_proxy();
-        params.push(wasm_wave::to_string(&ToValue::to_value(&n)).unwrap());
+        params.push(wasm_wave::to_string(&Relate::synth(&n, Sender::Guest)).unwrap());
         let __at: Option<u32> = None;
         proxy::recorder::record::record(
             &Line {
@@ -252,9 +250,9 @@ impl exports::wrapped_test::host::types::GuestCounter for test::host::types::Cou
         let mut params: Vec<String> = Vec::new();
         SENDER.set(Party::Guest);
         let a = a.to_proxy();
-        params.push(wasm_wave::to_string(&ToValue::to_value(&a)).unwrap());
+        params.push(wasm_wave::to_string(&Relate::synth(&a, Sender::Guest)).unwrap());
         let b = b.to_proxy();
-        params.push(wasm_wave::to_string(&ToValue::to_value(&b)).unwrap());
+        params.push(wasm_wave::to_string(&Relate::synth(&b, Sender::Guest)).unwrap());
         let __at: Option<u32> = None;
         proxy::recorder::record::record(
             &Line {
@@ -269,7 +267,7 @@ impl exports::wrapped_test::host::types::GuestCounter for test::host::types::Cou
             },
         );
         let (res, __at) = (Self::merge(&a, b), None);
-        let wave_res = wasm_wave::to_string(&res.to_value()).unwrap();
+        let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap();
         proxy::recorder::record::record(
             &Line {
                 at: __at,
@@ -281,7 +279,9 @@ impl exports::wrapped_test::host::types::GuestCounter for test::host::types::Cou
     }
     unsafe fn resource_from_raw_(handle: *mut Option<Self>) -> Option<Self> {
         if let Some(res) = *unsafe { Box::from_raw(handle) } {
-            let name = wasm_wave::to_string(&res.to_value()).unwrap();
+            let name = format!(
+                "#{}", Relate::synth(& res, Sender::Guest).unwrap_handle()
+            );
             proxy::recorder::record::record(
                 &trace_drop(Party::Guest, Table::Imports, name),
             );
@@ -296,7 +296,7 @@ impl exports::wrapped_test::log0_1_0::sink::Guest for Stub {
         let mut params: Vec<String> = Vec::new();
         SENDER.set(Party::Guest);
         let msg = msg.to_proxy();
-        params.push(wasm_wave::to_string(&ToValue::to_value(&msg)).unwrap());
+        params.push(wasm_wave::to_string(&Relate::synth(&msg, Sender::Guest)).unwrap());
         let __at: Option<u32> = None;
         proxy::recorder::record::record(
             &Line {
@@ -325,7 +325,7 @@ impl exports::wrapped_test::log0_2_0::sink::Guest for Stub {
         let mut params: Vec<String> = Vec::new();
         SENDER.set(Party::Guest);
         let msg = msg.to_proxy();
-        params.push(wasm_wave::to_string(&ToValue::to_value(&msg)).unwrap());
+        params.push(wasm_wave::to_string(&Relate::synth(&msg, Sender::Guest)).unwrap());
         let __at: Option<u32> = None;
         proxy::recorder::record::record(
             &Line {
@@ -340,7 +340,7 @@ impl exports::wrapped_test::log0_2_0::sink::Guest for Stub {
             },
         );
         let (res, __at) = (test::log0_2_0::sink::write(&msg), None);
-        let wave_res = wasm_wave::to_string(&res.to_value()).unwrap();
+        let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap();
         proxy::recorder::record::record(
             &Line {
                 at: __at,
@@ -363,15 +363,12 @@ impl<'a> ValueTyped for exports::wrapped_test::host::types::CounterBorrow<'a> {
 }
 impl ToValue for exports::wrapped_test::host::types::Counter {
     fn to_value(&self) -> Value {
-        let label = format!("{}-{}", "counter", self.handle());
-        Value::make_handle(label.into())
+        unreachable!("a resource's trace form comes from Γ's rules")
     }
 }
 impl<'a> ToValue for exports::wrapped_test::host::types::CounterBorrow<'a> {
     fn to_value(&self) -> Value {
-        type T = test::host::types::Counter;
-        let label = format!("borrow-{}-{}", "counter", self.get:: < T > ().handle());
-        Value::make_handle(label.into())
+        unreachable!("a resource's trace form comes from Γ's rules")
     }
 }
 impl ValueTyped for test::host::types::Point {
@@ -471,14 +468,12 @@ impl<'a> ValueTyped for &'a test::host::types::Counter {
 }
 impl ToValue for test::host::types::Counter {
     fn to_value(&self) -> Value {
-        let label = format!("{}-{}", "counter", self.handle());
-        Value::make_handle(label.into())
+        unreachable!("a resource's trace form comes from Γ's rules")
     }
 }
 impl<'a> ToValue for &'a test::host::types::Counter {
     fn to_value(&self) -> Value {
-        let label = format!("borrow-{}-{}", "counter", self.handle());
-        Value::make_handle(label.into())
+        unreachable!("a resource's trace form comes from Γ's rules")
     }
 }
 #[allow(unused_imports)]
@@ -1417,6 +1412,652 @@ impl<
             >,
         >(x) else { unreachable!() };
         Ok(x)
+    }
+}
+impl Relate for exports::wrapped_test::host::types::Counter {
+    const HAS: bool = true;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        __relate_resource(
+            &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+            self.get::<test::host::types::Counter>().handle(),
+            false,
+            s,
+            e,
+        )
+    }
+}
+impl<'a> Relate for exports::wrapped_test::host::types::CounterBorrow<'a> {
+    const HAS: bool = true;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        __relate_resource(
+            &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+            self.get::<test::host::types::Counter>().handle(),
+            true,
+            s,
+            e,
+        )
+    }
+}
+impl Relate for test::host::types::Point {
+    const HAS: bool = false || <i32 as Relate>::HAS || <i32 as Relate>::HAS
+        || <::core::option::Option<String> as Relate>::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let fields = e
+            .map(|e| {
+                e.unwrap_record()
+                    .map(|(k, v)| (k.into_owned(), v.into_owned()))
+                    .collect::<std::collections::BTreeMap<_, _>>()
+            });
+        let ty = Self::value_type();
+        let fields = vec![
+            ("x", self.x.relate(s, __field(& fields, "x"))), ("y", self.y.relate(s,
+            __field(& fields, "y"))), ("label", self.label.relate(s, __field(& fields,
+            "label")))
+        ];
+        Value::make_record(&ty, fields).unwrap()
+    }
+}
+impl Relate for test::host::types::Shape {
+    const HAS: bool = false || <u32 as Relate>::HAS
+        || <test::host::types::Point as Relate>::HAS || <String as Relate>::HAS;
+    #[allow(unused_variables)]
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let ty = Self::value_type();
+        let ev = e
+            .map(|e| {
+                let (case, p) = e.unwrap_variant();
+                (case.into_owned(), p.map(|p| p.into_owned()))
+            });
+        match self {
+            Self::Circle(x) => {
+                let p = __case(&ev, "circle", true);
+                Value::make_variant(&ty, "circle", Some(x.relate(s, p)))
+            }
+            Self::Rect(x) => {
+                let p = __case(&ev, "rect", true);
+                Value::make_variant(&ty, "rect", Some(x.relate(s, p)))
+            }
+            Self::HttpError(x) => {
+                let p = __case(&ev, "HTTP-error", true);
+                Value::make_variant(&ty, "HTTP-error", Some(x.relate(s, p)))
+            }
+            Self::Empty => {
+                __case(&ev, "empty", false);
+                Value::make_variant(&ty, "empty", None)
+            }
+        }
+            .unwrap()
+    }
+}
+impl Relate for test::host::types::Color {
+    const HAS: bool = false;
+    #[allow(unused_variables)]
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let ty = Self::value_type();
+        let ev = e
+            .map(|e| {
+                let (case, p) = e.unwrap_variant();
+                (case.into_owned(), p.map(|p| p.into_owned()))
+            });
+        match self {
+            Self::Red => {
+                __case(&ev, "red", false);
+                Value::make_variant(&ty, "red", None)
+            }
+            Self::Green => {
+                __case(&ev, "green", false);
+                Value::make_variant(&ty, "green", None)
+            }
+            Self::DnsBlue => {
+                __case(&ev, "DNS-blue", false);
+                Value::make_variant(&ty, "DNS-blue", None)
+            }
+        }
+            .unwrap()
+    }
+}
+impl Relate for test::host::types::Perms {}
+impl Relate for test::host::types::Counter {
+    const HAS: bool = true;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        __relate_resource(
+            &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+            self.handle(),
+            false,
+            s,
+            e,
+        )
+    }
+}
+impl<'a> Relate for &'a test::host::types::Counter {
+    const HAS: bool = true;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        __relate_resource(
+            &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+            self.handle(),
+            true,
+            s,
+            e,
+        )
+    }
+}
+/// The side that sends a value.
+#[allow(dead_code)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Sender {
+    Guest,
+    Host,
+}
+#[allow(dead_code)]
+fn __ty(
+    owner: proxy::util::gamma::Owner,
+    name: &str,
+) -> proxy::util::gamma::ResourceType {
+    proxy::util::gamma::ResourceType {
+        owner,
+        name: name.to_string(),
+    }
+}
+/// Traps with `message`, which the component holding Γ prints: the generated
+/// components' own panics have no message.
+#[allow(dead_code)]
+fn __fail(message: String) -> ! {
+    proxy::util::gamma::fail(&message);
+    unreachable!()
+}
+#[allow(dead_code)]
+fn __parse(ty: &Type, wave: &str) -> Value {
+    wasm_wave::from_str(ty, wave)
+        .unwrap_or_else(|err| __fail(format!("invalid value {wave}: {err}")))
+}
+#[allow(dead_code)]
+fn __handle_value(borrow: bool, label: &str) -> Value {
+    let label = if borrow { format!("borrow-{label}") } else { label.to_string() };
+    Value::make_handle(label.into())
+}
+/// The label of a handle value in the trace, which must be own or a borrow.
+#[allow(dead_code)]
+fn __label(e: &Value, borrow: bool) -> String {
+    let label = e.unwrap_handle();
+    let (is_borrow, label) = match label.strip_prefix("borrow-") {
+        Some(label) => (true, label.to_string()),
+        None => (false, label.to_string()),
+    };
+    if is_borrow != borrow {
+        let kind = |b| if b { "a borrow" } else { "an own handle" };
+        __fail(
+            format!(
+                "the trace has {} #{label}, where the guest has {}", kind(is_borrow),
+                kind(borrow)
+            ),
+        );
+    }
+    label
+}
+/// A value without resources: Check requires it to equal the trace's, by WAVE text.
+#[allow(dead_code)]
+fn __leaf(actual: Value, e: Option<&Value>) -> Value {
+    if let Some(e) = e {
+        let actual = wasm_wave::to_string(&actual).unwrap();
+        let expected = wasm_wave::to_string(e).unwrap();
+        if actual != expected {
+            __fail(format!("expected {expected}, the guest sent {actual}"));
+        }
+    }
+    actual
+}
+/// The resource rules (Bind, Lend, Move, Borrow) for an occurrence of the resource
+/// `id` of type `ty`, sent by `s`. With `e`, the trace's value, the label comes from
+/// it (Check); otherwise from Γ (Synth). Returns the occurrence's handle value.
+#[allow(dead_code)]
+fn __relate_resource(
+    ty: &proxy::util::gamma::ResourceType,
+    id: u32,
+    borrow: bool,
+    s: Sender,
+    e: Option<&Value>,
+) -> Value {
+    use proxy::util::gamma::Owner;
+    let owner_sends = matches!(
+        (ty.owner, s), (Owner::Host, Sender::Host) | (Owner::Guest, Sender::Guest)
+    );
+    let label = match e {
+        Some(e) => __label(e, borrow),
+        None if owner_sends => proxy::util::gamma::fresh(ty),
+        None => {
+            proxy::util::gamma::label_of(ty, id)
+                .unwrap_or_else(|| {
+                    __fail(format!("the guest sent a {} that has no label", ty.name))
+                })
+        }
+    };
+    let check = |found: u32| {
+        if found != id {
+            let sent = proxy::util::gamma::label_of(ty, id)
+                .map(|l| format!("#{l}"))
+                .unwrap_or_else(|| "a resource without a label".to_string());
+            __fail(format!("the trace has #{label}, the guest sent {sent}"));
+        }
+    };
+    match (owner_sends, borrow) {
+        (true, false) => proxy::util::gamma::bind(&label, ty, id, false),
+        (true, true) if s == Sender::Host => {
+            proxy::util::gamma::bind(&label, ty, id, true)
+        }
+        (true, true) => {
+            __fail(format!("the guest lends its own #{label}, which WIT can't express"))
+        }
+        (false, false) => check(proxy::util::gamma::consume(&label, ty)),
+        (false, true) => check(proxy::util::gamma::lookup(&label, ty)),
+    }
+    __handle_value(borrow, &label)
+}
+/// The trace's field `name`, when there is a trace.
+#[allow(dead_code)]
+fn __field<'a>(
+    fields: &'a Option<std::collections::BTreeMap<String, Value>>,
+    name: &str,
+) -> Option<&'a Value> {
+    fields
+        .as_ref()
+        .map(|fields| {
+            fields
+                .get(name)
+                .unwrap_or_else(|| __fail(format!("the trace has no field {name}")))
+        })
+}
+/// The trace's payload of `case`, when there is a trace, which must have that case.
+#[allow(dead_code)]
+fn __case<'a>(
+    ev: &'a Option<(String, Option<Value>)>,
+    case: &str,
+    payload: bool,
+) -> Option<&'a Value> {
+    let (c, p) = ev.as_ref()?;
+    if c != case {
+        __fail(format!("expected {c}, the guest sent {case}"));
+    }
+    match (p, payload) {
+        (Some(p), true) => Some(p),
+        (None, false) => None,
+        _ => __fail(format!("the payloads of {case} differ")),
+    }
+}
+/// The trace's element `i`, when there is a trace.
+#[allow(dead_code)]
+fn __item(items: &Option<Vec<Value>>, i: usize) -> Option<&Value> {
+    items.as_ref().map(|items| &items[i])
+}
+#[allow(dead_code)]
+fn __items(
+    e: Option<&Value>,
+    len: usize,
+    items: impl Fn(&Value) -> Vec<Value>,
+) -> Option<Vec<Value>> {
+    let items = items(e?);
+    if items.len() != len {
+        __fail(format!("expected {} items, the guest sent {len}", items.len()));
+    }
+    Some(items)
+}
+/// The guest's value in trace form: checked against `expected`, the trace's WAVE text
+/// of it, which gives it the trace's labels (Check), or, without, with labels from Γ
+/// (Synth).
+#[allow(dead_code)]
+fn guest_wave<T: Relate + ValueTyped>(value: &T, expected: Option<String>) -> String {
+    let expected = expected.map(|wave| __parse(&T::value_type(), &wave));
+    wasm_wave::to_string(&value.relate(Sender::Guest, expected.as_ref())).unwrap()
+}
+/// Relates a value S sends to the trace, applying Γ's rules to its occurrences.
+trait Relate: ToValue {
+    /// Whether a value of the type can contain a resource. Without one, the value is a
+    /// leaf.
+    const HAS: bool = false;
+    fn relate(&self, _s: Sender, e: Option<&Value>) -> Value {
+        __leaf(self.to_value(), e)
+    }
+    /// Check: the guest sent `self`, and the trace has `expected`.
+    #[allow(dead_code)]
+    fn check(&self, expected: &Value) {
+        self.relate(Sender::Guest, Some(expected));
+    }
+    /// Synth: `s` sent `self`; returns its trace form.
+    #[allow(dead_code)]
+    fn synth(&self, s: Sender) -> Value {
+        self.relate(s, None)
+    }
+}
+macro_rules! impl_relate_leaf {
+    ($($t:ty),*) => {
+        $(impl Relate for $t {})*
+    };
+}
+impl_relate_leaf!(bool, u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, char, String);
+impl<'a> Relate for &'a str {}
+impl<T: Relate + ValueTyped> Relate for Vec<T> {
+    const HAS: bool = T::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let items = __items(
+            e,
+            self.len(),
+            |e| e.unwrap_list().map(|v| v.into_owned()).collect(),
+        );
+        let vals: Vec<Value> = self
+            .iter()
+            .enumerate()
+            .map(|(i, x)| x.relate(s, __item(&items, i)))
+            .collect();
+        Value::make_list(&Self::value_type(), vals).unwrap()
+    }
+}
+impl<T: Relate + ValueTyped> Relate for Option<T> {
+    const HAS: bool = T::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let inner = e.map(|e| e.unwrap_option().map(|v| v.into_owned()));
+        let val = match (self, &inner) {
+            (Some(x), None) => Some(x.relate(s, None)),
+            (Some(x), Some(Some(v))) => Some(x.relate(s, Some(v))),
+            (None, None | Some(None)) => None,
+            (Some(_), Some(None)) => {
+                __fail("expected none, the guest sent some".to_string())
+            }
+            (None, Some(Some(_))) => {
+                __fail("expected some, the guest sent none".to_string())
+            }
+        };
+        Value::make_option(&Self::value_type(), val).unwrap()
+    }
+}
+/// The trace's result, when there is a trace, which must have the same case.
+#[allow(dead_code)]
+fn __result(e: Option<&Value>, ok: bool) -> Option<Value> {
+    let r = e?.unwrap_result();
+    match (r, ok) {
+        (Ok(v), true) | (Err(v), false) => v.map(|v| v.into_owned()),
+        (Ok(_), false) => __fail("expected ok, the guest sent err".to_string()),
+        (Err(_), true) => __fail("expected err, the guest sent ok".to_string()),
+    }
+}
+impl<T: Relate + ValueTyped, U: Relate + ValueTyped> Relate for Result<T, U> {
+    const HAS: bool = T::HAS || U::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let val = match self {
+            Ok(x) => Ok(Some(x.relate(s, __result(e, true).as_ref()))),
+            Err(x) => Err(Some(x.relate(s, __result(e, false).as_ref()))),
+        };
+        Value::make_result(&Self::value_type(), val).unwrap()
+    }
+}
+impl<U: Relate + ValueTyped> Relate for Result<(), U> {
+    const HAS: bool = U::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let val = match self {
+            Ok(()) => {
+                __result(e, true);
+                Ok(None)
+            }
+            Err(x) => Err(Some(x.relate(s, __result(e, false).as_ref()))),
+        };
+        Value::make_result(&Self::value_type(), val).unwrap()
+    }
+}
+impl<T: Relate + ValueTyped> Relate for Result<T, ()> {
+    const HAS: bool = T::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let val = match self {
+            Ok(x) => Ok(Some(x.relate(s, __result(e, true).as_ref()))),
+            Err(()) => {
+                __result(e, false);
+                Err(None)
+            }
+        };
+        Value::make_result(&Self::value_type(), val).unwrap()
+    }
+}
+impl Relate for Result<(), ()> {}
+impl<T0: Relate + ValueTyped> Relate for (T0,) {
+    const HAS: bool = false || T0::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let items = __items(
+            e,
+            1usize,
+            |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
+        );
+        let vals = vec![self.0.relate(s, __item(& items, 0usize))];
+        Value::make_tuple(&Self::value_type(), vals).unwrap()
+    }
+}
+impl<T0: Relate + ValueTyped, T1: Relate + ValueTyped> Relate for (T0, T1) {
+    const HAS: bool = false || T0::HAS || T1::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let items = __items(
+            e,
+            2usize,
+            |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
+        );
+        let vals = vec![
+            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
+            1usize))
+        ];
+        Value::make_tuple(&Self::value_type(), vals).unwrap()
+    }
+}
+impl<T0: Relate + ValueTyped, T1: Relate + ValueTyped, T2: Relate + ValueTyped> Relate
+for (T0, T1, T2) {
+    const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let items = __items(
+            e,
+            3usize,
+            |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
+        );
+        let vals = vec![
+            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
+            1usize)), self.2.relate(s, __item(& items, 2usize))
+        ];
+        Value::make_tuple(&Self::value_type(), vals).unwrap()
+    }
+}
+impl<
+    T0: Relate + ValueTyped,
+    T1: Relate + ValueTyped,
+    T2: Relate + ValueTyped,
+    T3: Relate + ValueTyped,
+> Relate for (T0, T1, T2, T3) {
+    const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS || T3::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let items = __items(
+            e,
+            4usize,
+            |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
+        );
+        let vals = vec![
+            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
+            1usize)), self.2.relate(s, __item(& items, 2usize)), self.3.relate(s,
+            __item(& items, 3usize))
+        ];
+        Value::make_tuple(&Self::value_type(), vals).unwrap()
+    }
+}
+impl<
+    T0: Relate + ValueTyped,
+    T1: Relate + ValueTyped,
+    T2: Relate + ValueTyped,
+    T3: Relate + ValueTyped,
+    T4: Relate + ValueTyped,
+> Relate for (T0, T1, T2, T3, T4) {
+    const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS || T3::HAS || T4::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let items = __items(
+            e,
+            5usize,
+            |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
+        );
+        let vals = vec![
+            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
+            1usize)), self.2.relate(s, __item(& items, 2usize)), self.3.relate(s,
+            __item(& items, 3usize)), self.4.relate(s, __item(& items, 4usize))
+        ];
+        Value::make_tuple(&Self::value_type(), vals).unwrap()
+    }
+}
+impl<
+    T0: Relate + ValueTyped,
+    T1: Relate + ValueTyped,
+    T2: Relate + ValueTyped,
+    T3: Relate + ValueTyped,
+    T4: Relate + ValueTyped,
+    T5: Relate + ValueTyped,
+> Relate for (T0, T1, T2, T3, T4, T5) {
+    const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS || T3::HAS || T4::HAS
+        || T5::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let items = __items(
+            e,
+            6usize,
+            |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
+        );
+        let vals = vec![
+            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
+            1usize)), self.2.relate(s, __item(& items, 2usize)), self.3.relate(s,
+            __item(& items, 3usize)), self.4.relate(s, __item(& items, 4usize)), self.5
+            .relate(s, __item(& items, 5usize))
+        ];
+        Value::make_tuple(&Self::value_type(), vals).unwrap()
+    }
+}
+impl<
+    T0: Relate + ValueTyped,
+    T1: Relate + ValueTyped,
+    T2: Relate + ValueTyped,
+    T3: Relate + ValueTyped,
+    T4: Relate + ValueTyped,
+    T5: Relate + ValueTyped,
+    T6: Relate + ValueTyped,
+> Relate for (T0, T1, T2, T3, T4, T5, T6) {
+    const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS || T3::HAS || T4::HAS
+        || T5::HAS || T6::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let items = __items(
+            e,
+            7usize,
+            |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
+        );
+        let vals = vec![
+            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
+            1usize)), self.2.relate(s, __item(& items, 2usize)), self.3.relate(s,
+            __item(& items, 3usize)), self.4.relate(s, __item(& items, 4usize)), self.5
+            .relate(s, __item(& items, 5usize)), self.6.relate(s, __item(& items,
+            6usize))
+        ];
+        Value::make_tuple(&Self::value_type(), vals).unwrap()
+    }
+}
+impl<
+    T0: Relate + ValueTyped,
+    T1: Relate + ValueTyped,
+    T2: Relate + ValueTyped,
+    T3: Relate + ValueTyped,
+    T4: Relate + ValueTyped,
+    T5: Relate + ValueTyped,
+    T6: Relate + ValueTyped,
+    T7: Relate + ValueTyped,
+> Relate for (T0, T1, T2, T3, T4, T5, T6, T7) {
+    const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS || T3::HAS || T4::HAS
+        || T5::HAS || T6::HAS || T7::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let items = __items(
+            e,
+            8usize,
+            |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
+        );
+        let vals = vec![
+            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
+            1usize)), self.2.relate(s, __item(& items, 2usize)), self.3.relate(s,
+            __item(& items, 3usize)), self.4.relate(s, __item(& items, 4usize)), self.5
+            .relate(s, __item(& items, 5usize)), self.6.relate(s, __item(& items,
+            6usize)), self.7.relate(s, __item(& items, 7usize))
+        ];
+        Value::make_tuple(&Self::value_type(), vals).unwrap()
+    }
+}
+impl Relate for wit_bindgen::rt::async_support::ErrorContext {
+    const HAS: bool = true;
+    fn relate(&self, _s: Sender, e: Option<&Value>) -> Value {
+        __leaf(Value::make_handle("error-context".into()), e)
+    }
+}
+/// The trace's line that the guest's line about `key` must match, in replay.
+#[allow(dead_code)]
+fn trace_expected(key: LineKey) -> Option<Line> {
+    {
+        let _ = key;
+        None
+    }
+}
+/// The trace's WAVE text of argument `idx` of the call `expected`, if it is a call.
+#[allow(dead_code)]
+fn trace_expected_arg(expected: &Option<Line>, idx: usize) -> Option<String> {
+    match expected {
+        Some(Line { event: Event::Call(call), .. }) => call.args.get(idx).cloned(),
+        _ => None,
+    }
+}
+/// The trace's WAVE text of the value of `expected`: a `return`'s, or a future's.
+#[allow(dead_code)]
+fn trace_expected_value(expected: &Option<Line>) -> Option<String> {
+    match expected {
+        Some(Line { event: Event::Return(ret), .. }) => ret.value.clone(),
+        Some(Line { event: Event::Value(value), .. }) => Some(value.value.clone()),
+        _ => None,
     }
 }
 use bindings::proxy::recorder::types::*;

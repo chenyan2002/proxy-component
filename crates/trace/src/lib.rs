@@ -11,14 +11,11 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-mod renaming;
-pub use renaming::Labels;
-use renaming::Renaming;
-
 mod bindings {
     wit_bindgen::generate!({
-        path: "../../assets/recorder.wit",
-        world: "trace",
+        // `util.wit` for `proxy:util/gamma`, which the recorder's `guest` world exports.
+        path: ["../../assets/util.wit", "../../assets/recorder.wit"],
+        world: "proxy:recorder/trace",
         additional_derives: [serde::Serialize, serde::Deserialize, PartialEq, Eq, Hash],
     });
 }
@@ -203,13 +200,12 @@ impl fmt::Display for Line {
     }
 }
 
-/// A trace being replayed: which of its lines replay has performed or checked, and how its
-/// labels pair with replay's (see `renaming`). The lines `Replay` returns have replay's labels,
-/// where it has paired them, and those it takes, the trace's.
+/// A trace being replayed: which of its lines replay has performed or checked. Its labels are
+/// Γ's (see `docs/replay-labels.md`): replay binds the trace's own labels, so the lines it
+/// checks have them too, and are compared as they are.
 pub struct Replay {
     lines: Vec<Line>,
     done: Vec<bool>,
-    renaming: Renaming,
     /// Whether the trace is cut short (see `is_cut`).
     cut: bool,
 }
@@ -217,7 +213,6 @@ pub struct Replay {
 impl Replay {
     pub fn new(trace: Trace) -> Self {
         let done = vec![false; trace.0.len()];
-        let renaming = Renaming::new(&trace.0);
         let answered = |id: TaskId| {
             trace.0.iter().any(|line| {
                 matches!(&line.event, Event::Return(ret) if ret.id == id)
@@ -231,7 +226,6 @@ impl Replay {
         Replay {
             lines: trace.0,
             done,
-            renaming,
             cut,
         }
     }
@@ -255,34 +249,28 @@ impl Replay {
     pub fn next_host_line(&mut self) -> Option<Line> {
         self.take(|line| line.is_start_line())
     }
-    /// The next host line about `key`, in replay's labels, e.g. the `Return` of a STARTED call,
-    /// which the import's mock waits for, or a copy of a stream, which a job performs.
+    /// The next host line about `key`, e.g. the `Return` of a STARTED call, which the import's
+    /// mock waits for, or a copy of a stream, which a job performs.
     pub fn take_host_line(&mut self, key: &LineKey) -> Option<Line> {
-        let key = match key {
-            LineKey::Handle(label) => LineKey::Handle(self.renaming.to_trace(label)?),
-            key => key.clone(),
-        };
-        self.take(|line| line.by == Party::Host && line.is_about(&key))
+        self.take(|line| line.by == Party::Host && line.is_about(key))
     }
     fn take(&mut self, matches: impl Fn(&Line) -> bool) -> Option<Line> {
         let idx = self.pending().find(|(_, line)| matches(line))?.0;
-        Some(self.hand(idx))
-    }
-    /// Hands line `idx` to replay, in its labels.
-    fn hand(&mut self, idx: usize) -> Line {
         self.done[idx] = true;
-        self.renaming.to_replay(&self.lines[idx])
+        Some(self.lines[idx].clone())
     }
-    /// Pairs the trace's label of a stream or future replay makes, from the value of the host
-    /// line that hands it on, with its own, of the end it keeps, e.g. the writer of a stream a
-    /// mock returns: the trace's label first appears in a host line, which `check` doesn't pair.
-    ///
-    /// Panics if either is paired with another, or no line hands it on.
-    pub fn pair(&mut self, trace: &Label, replay: &Label) {
-        assert!(
-            self.renaming.pair_next(trace, replay),
-            "replay's {replay} can't be the one the trace's {trace} hands on"
-        );
+    /// The line `check` will match a guest line about `key` with: the next pending line of the
+    /// task, or the next pending guest line of the handle. The generated code checks the values
+    /// the guest sends against it, which gives them the trace's labels (Check, see
+    /// `docs/replay-labels.md`). `None` if the trace has none.
+    pub fn expect_guest_line(&self, key: &LineKey) -> Option<Line> {
+        self.find_guest_line(key).map(|(_, line)| line.clone())
+    }
+    fn find_guest_line(&self, key: &LineKey) -> Option<(usize, &Line)> {
+        self.pending().find(|(_, line)| match key {
+            LineKey::Task(_) => line.is_about(key),
+            LineKey::Handle(_) => line.by == Party::Guest && line.is_about(key),
+        })
     }
     /// Checks that replay reached every line, once it is done: all but the host's drops of its
     /// own resources, which replay has nothing to do for.
@@ -296,49 +284,38 @@ impl Replay {
             panic!("the trace has `{line}`, which replay didn't reach");
         }
     }
-    /// Checks a guest line against the trace, up to the pairing of labels, and returns the host
-    /// lines that answer it at once, e.g. the `Return` of an import call. A guest line is matched
-    /// by its task, for the lines of a call, and by its handle, for those of a stream, a future
-    /// or a resource.
+    /// Checks a guest line against the trace, and returns the host lines that answer it at once,
+    /// e.g. the `Return` of an import call. A guest line is matched by its task, for the lines
+    /// of a call, and by its handle, for those of a stream, a future or a resource. Its values
+    /// have the trace's labels already, as the generated code checked them (see
+    /// `expect_guest_line`), so the lines must be equal.
     ///
     /// Panics on a mismatch, with the expected and the actual line.
     pub fn check(&mut self, actual: &Line) -> Vec<Line> {
         assert_eq!(actual.by, Party::Guest, "`{actual}` isn't a guest line");
-        let (task, handle) = (actual.event.task(), actual.event.handle());
-        // The trace's label of the handle, if replay's is paired, and otherwise a binding of
-        // replay's number, e.g. a mock's, which carries the trace's. A pair whose trace label
-        // ended, in a line replay has done, is of another handle, which had the number before.
-        let paired = handle.and_then(|label| {
-            let trace = self.renaming.to_trace(label)?;
-            let live = self.renaming.end_of(&trace).is_none_or(|end| !self.done[end]);
-            live.then_some(trace)
-        });
-        let found = self.pending().find(|(_, line)| match (task, handle) {
-            (Some(task), _) => line.event.task() == Some(task),
-            (None, Some(replay)) => {
-                line.by == Party::Guest
-                    && line.event.handle().is_some_and(|trace| match &paired {
-                        Some(paired) => trace == paired,
-                        None => Renaming::binds(trace, replay),
-                    })
-            }
-            (None, None) => line.by == Party::Guest,
-        });
+        let key = match (actual.event.task(), actual.event.handle()) {
+            (Some(task), _) => Some(LineKey::Task(task)),
+            (None, Some(label)) => Some(LineKey::Handle(label.clone())),
+            (None, None) => None,
+        };
+        let found = match &key {
+            Some(key) => self.find_guest_line(key),
+            None => self.pending().find(|(_, line)| line.by == Party::Guest),
+        };
         let Some((idx, expected)) = found else {
             let late = |label: &Label| {
                 ["#stream-", "#future-"].iter().any(|kind| label.name.starts_with(kind))
             };
-            if self.cut && handle.is_some_and(late) {
+            if self.cut && actual.event.handle().is_some_and(late) {
                 return Vec::new();
             }
             panic!("the guest did `{actual}`, which the trace doesn't have");
         };
-        let expected = expected.clone();
-        if expected.by != Party::Guest || !self.renaming.matches(idx, &expected, actual) {
+        if expected != actual {
             panic!("the trace has `{expected}`, but the guest did `{actual}`");
         }
         self.done[idx] = true;
-        let Some(task) = task else {
+        let Some(task) = actual.event.task() else {
             return Vec::new();
         };
         // The task's next lines, while they answer the call.
@@ -352,7 +329,8 @@ impl Replay {
                 break;
             }
             let started = matches!(line.event, Event::Started(_));
-            answers.push(self.hand(idx));
+            self.done[idx] = true;
+            answers.push(line.clone());
             if !started {
                 break;
             }
@@ -389,12 +367,6 @@ mod tests {
             value: value.map(str::to_string),
         })
     }
-    /// The trace a recorder writes of `lines`, with their labels' bindings named apart.
-    fn recorded(lines: &[Line]) -> Trace {
-        let mut labels = Labels::default();
-        Trace(lines.iter().map(|line| labels.label(line.clone())).collect())
-    }
-
     /// An export call `t1`, during which the guest calls an import `c1`, then the host drops a
     /// resource of the guest.
     fn p2_trace() -> Trace {
@@ -538,102 +510,60 @@ mod tests {
     }
 
     #[test]
-    fn replay_renames_labels() {
+    fn expect_guest_line() {
+        let trace = p2_trace();
+        let mut replay = Replay::new(trace.clone());
+        let (t1, c1) = (task(Table::Exports, 1), task(Table::Imports, 1));
+        replay.next_host_line();
+        // The line the guest's call must match, which `check` then takes.
+        assert_eq!(replay.expect_guest_line(&LineKey::Task(c1)), Some(trace.0[1].clone()));
+        assert_eq!(replay.check(&trace.0[1]), vec![trace.0[2].clone()]);
+        assert_eq!(replay.expect_guest_line(&LineKey::Task(c1)), None);
+        assert_eq!(replay.expect_guest_line(&LineKey::Task(t1)), Some(trace.0[3].clone()));
+        // Only the guest's lines of a handle: the host's drop of `#session-1` is `start`'s.
+        let session = Label {
+            table: Table::Exports,
+            name: "#session-1".to_string(),
+        };
+        assert_eq!(replay.expect_guest_line(&LineKey::Handle(session)), None);
+    }
+
+    #[test]
+    fn labels_reused_after_their_binding() {
+        // A label names another session once the first one's binding ends (see
+        // `docs/replay-labels.md`): each line matches the next pending line about it.
         let session = |name: &str| Label {
             table: Table::Exports,
             name: name.to_string(),
         };
         let (t1, t2) = (task(Table::Exports, 1), task(Table::Exports, 2));
-        let trace = recorded(&[
-            line(Party::Host, call(t1, "new", &[])),
-            line(Party::Guest, ret(t1, Some("#session-3"))),
-            line(Party::Host, Event::Drop(session("#session-3"))),
-            line(Party::Host, call(t2, "new", &[])),
-            line(Party::Guest, ret(t2, Some("#session-3"))),
-        ]);
-        assert_eq!(trace.0[4].to_string(), "guest: t2.return #session-3-2");
-        let mut replay = Replay::new(trace);
-        replay.next_host_line();
-        // Replay's table numbers the session differently.
-        replay.check(&line(Party::Guest, ret(t1, Some("#session-1"))));
-        let drop = line(Party::Host, Event::Drop(session("#session-1")));
-        assert_eq!(replay.next_host_line(), Some(drop));
-        // Once dropped, both labels may name another session.
-        replay.next_host_line();
-        replay.check(&line(Party::Guest, ret(t2, Some("#session-2"))));
-        replay.finish();
-    }
-
-    #[test]
-    fn replay_ends_labels_handed_on() {
-        let (t1, t2, t3) = (
-            task(Table::Exports, 1),
-            task(Table::Exports, 2),
-            task(Table::Exports, 3),
-        );
-        let trace = recorded(&[
-            line(Party::Host, call(t1, "new", &[])),
-            line(Party::Guest, ret(t1, Some("#session-3"))),
-            // The host hands the session back, which frees its number.
-            line(Party::Host, call(t2, "close", &["#session-3"])),
-            line(Party::Guest, ret(t2, None)),
-            line(Party::Host, call(t3, "new", &[])),
-            line(Party::Guest, ret(t3, Some("#session-3"))),
-        ]);
-        let mut replay = Replay::new(trace);
-        replay.next_host_line();
-        replay.check(&line(Party::Guest, ret(t1, Some("#session-1"))));
-        let close = replay.next_host_line().unwrap();
-        assert_eq!(close.event, call(t2, "close", &["#session-1"]));
-        replay.check(&line(Party::Guest, ret(t2, None)));
-        replay.next_host_line();
-        // The recording reused the number, and replay didn't, or the other way round.
-        replay.check(&line(Party::Guest, ret(t3, Some("#session-2"))));
-        replay.finish();
-    }
-
-    #[test]
-    fn replay_finds_reused_labels() {
-        // The guest hands the counter on to the host, which returns another with its number, as
-        // record mode's trace has it.
-        let (c1, c2) = (task(Table::Imports, 1), task(Table::Imports, 2));
-        let counter = Label {
-            table: Table::Imports,
-            name: "#counter-2".to_string(),
-        };
-        let lines = [
-            line(Party::Guest, call(c1, "new", &[])),
-            line(Party::Host, ret(c1, Some("#counter-2"))),
-            line(Party::Guest, call(c2, "merge", &["#counter-2"])),
-            line(Party::Host, ret(c2, Some("#counter-2"))),
-            line(Party::Guest, Event::Drop(counter.clone())),
-        ];
-        let trace = recorded(&lines);
-        assert_eq!(trace.0[4].to_string(), "guest: drop #counter-2-3");
-        // Replay's own labels, which it reuses too.
-        let mut replay = Replay::new(trace);
-        assert_eq!(replay.check(&lines[0]), vec![lines[1].clone()]);
-        assert_eq!(replay.check(&lines[2]), vec![lines[3].clone()]);
-        replay.check(&lines[4]);
-        replay.finish();
-    }
-
-    #[test]
-    #[should_panic(expected = "the trace has `guest: t2.return #session-3`")]
-    fn replay_checks_labels() {
-        let (t1, t2) = (task(Table::Exports, 1), task(Table::Exports, 2));
         let trace = Trace(vec![
             line(Party::Host, call(t1, "new", &[])),
-            line(Party::Guest, ret(t1, Some("#session-3"))),
-            line(Party::Host, call(t2, "get", &[])),
-            line(Party::Guest, ret(t2, Some("#session-3"))),
+            line(Party::Guest, ret(t1, Some("#s"))),
+            line(Party::Host, Event::Drop(session("#s"))),
+            line(Party::Host, call(t2, "new", &[])),
+            line(Party::Guest, ret(t2, Some("#s"))),
+        ]);
+        let mut replay = Replay::new(trace.clone());
+        replay.next_host_line();
+        replay.check(&trace.0[1]);
+        assert_eq!(replay.next_host_line(), Some(trace.0[2].clone()));
+        replay.next_host_line();
+        replay.check(&trace.0[4]);
+        replay.finish();
+    }
+
+    #[test]
+    #[should_panic(expected = "the trace has `guest: t1.return #s`, but the guest did `guest: t1.return #t`")]
+    fn replay_checks_labels() {
+        let t1 = task(Table::Exports, 1);
+        let trace = Trace(vec![
+            line(Party::Host, call(t1, "new", &[])),
+            line(Party::Guest, ret(t1, Some("#s"))),
         ]);
         let mut replay = Replay::new(trace);
         replay.next_host_line();
-        replay.check(&line(Party::Guest, ret(t1, Some("#session-1"))));
-        replay.next_host_line();
-        // The trace's `#session-3` is replay's `#session-1`, not another session.
-        replay.check(&line(Party::Guest, ret(t2, Some("#session-2"))));
+        replay.check(&line(Party::Guest, ret(t1, Some("#t"))));
     }
 
     #[test]

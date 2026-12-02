@@ -1,8 +1,9 @@
 [workspace]
 members = [
   "components/debug",
+  "components/gamma",
   "components/recorder"
-, "crates/dialog", "crates/libc-alloc", "crates/trace"]
+, "crates/dialog", "crates/gamma", "crates/libc-alloc", "crates/trace"]
 [workspace.dependencies]
 wit-bindgen = { version = "0.63.0", default-features = false, features = ["bitflags", "std", "macros"] }
 serde = { version = "1.0.226", features = ["derive"] }

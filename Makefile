@@ -14,20 +14,27 @@ RUN_WASM = tests/run-wasm.sh
 all: build-components build-cli
 build-cli:
 	cargo build --all-features --release
-# The CLI embeds both regular and 1-byte-page builds of these components.
+# The CLI embeds both regular and 1-byte-page builds of these components, and a Fastly
+# (always 1-byte-page) build of the recorder for `instrument --fastly`. The gamma component
+# holds Γ where no bundled recorder does (see docs/replay-labels.md).
 build-components:
-	cargo build -p debug -p recorder --target wasm32-wasip2 --release
-	cargo build -p debug -p recorder --target wasm32-wasip2 --release --features debug/one-byte-page,recorder/one-byte-page --target-dir target/one-byte-page
+	cargo build -p debug -p recorder -p gamma-component --target wasm32-wasip2 --release
+	cargo build -p debug -p recorder -p gamma-component --target wasm32-wasip2 --release --features debug/one-byte-page,recorder/one-byte-page,gamma-component/one-byte-page --target-dir target/one-byte-page
 	cp target/wasm32-wasip2/release/debug.wasm assets/debug.wasm
 	cp target/wasm32-wasip2/release/recorder.wasm assets/recorder.wasm
+	cp target/wasm32-wasip2/release/gamma_component.wasm assets/gamma.wasm
 	cp target/one-byte-page/wasm32-wasip2/release/debug.wasm assets/debug.one_byte_page.wasm
 	cp target/one-byte-page/wasm32-wasip2/release/recorder.wasm assets/recorder.one_byte_page.wasm
+	cp target/one-byte-page/wasm32-wasip2/release/gamma_component.wasm assets/gamma.one_byte_page.wasm
+	cargo build -p recorder --target wasm32-wasip2 --release --features recorder/fastly,recorder/one-byte-page --target-dir target/fastly
+	cp target/fastly/wasm32-wasip2/release/recorder.wasm assets/recorder.fastly.one_byte_page.wasm
 
 test: test-cargo test-fuzz test-record test-fixture test-record-p3 test-record-http-p3 test-fuzz-replay test-dialog
 
 # Snapshot tests of the generated sources
 test-cargo:
 	cargo test
+	cargo test -p gamma -p trace
 
 # The WASI p3 main component of tests/fixtures/p3, which uses error-context
 P3_GUEST = tests/fixtures/p3/guest
@@ -69,12 +76,48 @@ test-fixture:
 	$(INSTRUMENT) -m record $(FIXTURE_WASM)/proxy_guest.wasm
 	wac compose $(FIXTURE)/compose.wac -d test:mockhost=$(FIXTURE_WASM)/proxy_host.wasm -d test:driver=$(FIXTURE_WASM)/proxy_driver.wasm -d test:main=composed.wasm -o $(FIXTURE_OUT)/record.wasm
 	$(WASMTIME) --invoke 'run()' $(FIXTURE_OUT)/record.wasm > $(FIXTURE_OUT)/trace.out
-	# the host's drops of the guest's sessions
-	grep -c '"by":"Host","at":null,"event":{"Drop"' $(FIXTURE_OUT)/trace.out | grep -qx 2
+	# the host's drops of the guest's resources: two sessions and a tally counter
+	grep -c '"by":"Host","at":null,"event":{"Drop"' $(FIXTURE_OUT)/trace.out | grep -qx 3
 	$(INSTRUMENT) -m replay $(FIXTURE_WASM)/proxy_guest.wasm
 	$(WASMTIME) --invoke 'start()' composed.wasm < $(FIXTURE_OUT)/trace.out
+	# The host calls a method of a session, lends one to `peek`, and moves one back to `end`.
+	grep -q '"test:guest/api/session@0.1.0.name","args":\["#borrow-session-' $(FIXTURE_OUT)/trace.out
+	grep -q '"test:guest/api@0.1.0.peek","args":\["#borrow-session-' $(FIXTURE_OUT)/trace.out
+	grep -q '"test:guest/api@0.1.0.end","args":\["#session-' $(FIXTURE_OUT)/trace.out
+	# Labels are names, not handle numbers: rename them all, reusing `a`, `b` and `d` after their
+	# bindings end, and `c`, a host counter's, for the guest's counter, and the trace still
+	# replays (see docs/replay-labels.md).
+	sed -E -e 's/#(borrow-)?counter-1"/#\1a"/g; s/#(borrow-)?counter-2"/#\1b"/g; s/#(borrow-)?counter-3"/#\1b"/g' \
+	    -e 's/#(borrow-)?counter-5"/#\1a"/g; s/#(borrow-)?counter-7"/#\1c"/g; s/#(borrow-)?counter-8"/#\1d"/g' \
+	    -e 's/#(borrow-)?counter-9"/#\1d"/g; s/#(borrow-)?session-4"/#\1s"/g; s/#(borrow-)?session-6"/#\1t"/g' \
+	    -e 's/#(borrow-)?session-10"/#\1u"/g; s/#(borrow-)?counter-11"/#\1c"/g' \
+	    $(FIXTURE_OUT)/trace.out > $(FIXTURE_OUT)/renamed.out
+	! grep -q '#counter-\|#session-\|#borrow-counter-\|#borrow-session-' $(FIXTURE_OUT)/renamed.out
+	$(WASMTIME) --invoke 'start()' composed.wasm < $(FIXTURE_OUT)/renamed.out
+	# The guest's `counter` and the host's have the same short name, and are live at once:
+	# labels and types tell them apart.
+	grep -q '"func":"new test:guest/tally/counter@0.1.0"' $(FIXTURE_OUT)/trace.out
+	grep -q '"func":"test:guest/tally/counter@0.1.0.get","args":\["#borrow-counter-11"' $(FIXTURE_OUT)/trace.out
+	sed -e 's/tally\/counter@0.1.0.get","args":\["#borrow-counter-11"/tally\/counter@0.1.0.get","args":["#borrow-counter-5"/' \
+	    $(FIXTURE_OUT)/trace.out > $(FIXTURE_OUT)/swapped.out
+	! $(WASMTIME) --invoke 'start()' composed.wasm < $(FIXTURE_OUT)/swapped.out 2> $(FIXTURE_OUT)/swapped.err
+	grep -q '#counter-5 is bound at test:host/types@0.1.0.counter (the host.s), used at test:guest/tally@0.1.0.counter (the guest.s)' $(FIXTURE_OUT)/swapped.err
+	# A session moved back to the guest is no longer the host's to drop.
+	sed -e 's/{"Drop":{"table":"Exports","name":"#session-4"}}/{"Drop":{"table":"Exports","name":"#session-10"}}/' \
+	    $(FIXTURE_OUT)/trace.out > $(FIXTURE_OUT)/moved.out
+	! $(WASMTIME) --invoke 'start()' composed.wasm < $(FIXTURE_OUT)/moved.out 2> $(FIXTURE_OUT)/moved.err
+	grep -q '#session-10 is not bound' $(FIXTURE_OUT)/moved.err
+	# The host lends a counter to `run`, which record can't produce: a trace by hand. `#c` is lent
+	# in two calls, and `#t` reused.
+	$(WASMTIME) --invoke 'start()' composed.wasm < $(FIXTURE)/lend.trace
+	# A label bound twice while live is rejected: the host returns `#c` while it lends `#c`.
+	sed -e '14s/ok(#t)/ok(#c)/' $(FIXTURE)/lend.trace > $(FIXTURE_OUT)/bound-twice.out
+	! $(WASMTIME) --invoke 'start()' composed.wasm < $(FIXTURE_OUT)/bound-twice.out 2> $(FIXTURE_OUT)/bound-twice.err
+	grep -q '#c is already bound' $(FIXTURE_OUT)/bound-twice.err
 	$(INSTRUMENT) -m replay --use-host-recorder $(FIXTURE_WASM)/proxy_guest.wasm
 	target/release/proxy-component run composed.wasm --invoke 'start()' --trace $(FIXTURE_OUT)/trace.out
+	# Fuzz passes live sessions back to `end` and `peek`, and its session replays.
+	$(MAKE) run-fuzz WASM=$(FIXTURE_WASM)/proxy_guest.wasm
 
 # Records the main component of tests/fixtures/p3-record/guest, whose async imports, streams
 # and futures wasmtime implements itself, and replays each trace: `run` with each pair of delays,
@@ -141,13 +184,14 @@ test-fuzz-replay:
 	$(MAKE) run-fuzz-replay WASM=tests/wasi_http_p3.wasm OUT=target/fixture-http-p3
 	cargo build --manifest-path $(RACE)/Cargo.toml -p race-guest --target wasm32-wasip2 --release --target-dir $(RACE_OUT)
 	$(MAKE) run-fuzz-replay WASM=$(RACE_WASM) OUT=$(RACE_OUT)
+ROUNDS = 10
 run-fuzz-replay:
 	mkdir -p $(OUT)
 	$(INSTRUMENT) -m fuzz $(WASM)
 	cp composed.wasm $(OUT)/fuzz.wasm
 	$(INSTRUMENT) -m replay $(WASM)
 	cp composed.wasm $(OUT)/replay.wasm
-	for i in 1 2 3 4 5 6 7 8 9 10; do \
+	for i in `seq $(ROUNDS)`; do \
 		$(RUN_WASM) $(OUT)/fuzz-trace.out $(WASMTIME_FLAGS) --invoke 'start()' $(OUT)/fuzz.wasm > /dev/null; fuzz=$$?; \
 		if [ $$fuzz -eq 1 ]; then \
 			cat $(OUT)/fuzz-trace.out; echo "fuzzing failed, with the output above, in $(OUT)/fuzz-trace.out"; exit 1; \
@@ -166,10 +210,10 @@ test-dialog:
 	cargo build --manifest-path $(P3_GUEST)/Cargo.toml --target wasm32-wasip2 --release --target-dir $(P3_GUEST_OUT)
 	$(MAKE) run-dialog WASM=$(P3_GUEST_WASM)
 
-# A trap of the main component is what fuzzing finds, not a failure.
+# Fuzzes once, and replays the session's trace: a trap of the main component is what fuzzing
+# finds, not a failure, and the replay ends alike (see `run-fuzz-replay`).
 run-fuzz:
-	$(INSTRUMENT) -m fuzz $(WASM)
-	$(RUN_WASM) /tmp/composed.out $(WASMTIME_FLAGS) --invoke 'start()' composed.wasm; [ $$? -ne 1 ]
+	$(MAKE) run-fuzz-replay WASM=$(WASM) OUT=target/fuzz ROUNDS=1
 
 run-record:
 	$(INSTRUMENT) -m record $(WASM)

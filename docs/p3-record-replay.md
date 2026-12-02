@@ -96,45 +96,38 @@ list is abbreviated.
 
 ## Labels
 
-A label names one lifetime of a handle in a generated component's table. For example, handle 7
-can first refer to stream A and later be reused for stream B. The trace must distinguish these
-lifetimes even though the handle number is the same. We call each lifetime a **binding**.
+Labels are Γ's, as in p2 (see [Labels as linear bindings](replay-labels.md)): a label is
+bound when a resource first crosses between the guest and the host, and consumed when it moves
+back to its owner or is dropped. A label isn't a handle number of any table, so it doesn't
+depend on the subtasks, streams and futures that share the generated components' tables. Every
+mode labels alike, so replay compares lines as they are, without renaming.
 
-Host resources use host handle numbers in record mode and mock numbers in other modes. Streams
-and futures use the proxy's retained end: the end received, or the writer of a pair it creates.
-Neither numbering scheme is the guest's numbering.
+Streams and futures are labeled like resources, at a type of their own, `stream` or `future`,
+whose owner is the side that made it, which keeps the writable end. Only readable ends cross
+components (`stream<T>` in WIT is always one), so the only occurrence is an own handle value,
+bound where the value that hands it out is related. The proxy keeps an end of each stream or
+future that crosses: in record, the end received, which its pump copies to a pair of its own;
+in the other modes, the host's end of a pair it makes, or the end the guest gives it. A job
+owns that end, applies the rules to the values copied through it, and consumes the label when
+it is done, once both ends are gone.
 
-**Lifetime invariant.** Ownership is linear, but mentions are not: a binding may have many
-borrows or stream transfers. It ends on a drop, a future's value, or an owned transfer out of
-the table in a host call/return. Borrowing does not end it. Reusing a handle creates a new
-binding, not a rename of the old one.
-
-The recorder names successive bindings `#stream-7`, `#stream-7-2`, and so on. Distinguishing the
-lifetimes is necessary for this naming scheme; the suffix spelling is a convention, not an
-additional resource property. Fresh trace IDs would be another possible representation. The
-current convention retains the raw handle number and assigns names from the observed prefix,
-so truncating a trace does not change earlier names.
+Relating a value and taking its stream's end are two places in the generated code, e.g. record
+relates an import's arguments after converting them, and its result before. The first leaves
+the label, by the end's handle in its own table, for the second, which takes it before the
+handle can be reused (`end_label`). An error-context is a leaf: its trace form is
+`#error-context`, as nothing refers to one later.
 
 **Observation order.** Transferring a value and recording the transfer are distinct actions.
 A pump may record a completed transfer only when its task resumes, after the guest has already
 acted on a resource in that value. The trace can therefore contain a drop of `#body-2` before
-the transfer line that first explains where `#body-2` came from. The resource existed before
-the drop; only the line describing its arrival is late.
+the transfer line that first explains where `#body-2` came from. Γ binds `#body-2` when the
+pump relates the value, before handing it on, so the drop finds it bound; only the line that
+describes its arrival is late. Replay follows each handle's and task's lines, not the file
+order, so the late line doesn't matter to it.
 
 This is not the recorder sorting same-step events into a different order: it appends observations
 as they reach it. Guest drops have no `at`, so this ordering does not even require two lines with
-the same clock value. The recorder associates such an early drop with the subsequently recorded
-arrival, retaining one label for that lifetime rather than treating the arrival as handle reuse.
-
-**Renaming invariant.** Correspondence between recorded and replay bindings is a table-scoped
-partial bijection: two distinct live bindings cannot map to the same replay binding. Every
-owned or borrowed occurrence must respect the established correspondence and retain its borrow
-annotation. Replay may reuse a raw handle after the recorded binding it represented has ended.
-Streams/futures created by replay are paired explicitly when needed.
-
-The implementation is [`crates/trace/src/renaming.rs`](../crates/trace/src/renaming.rs).
-This is correspondence of table bindings, not recovery of underlying object identity: an end
-handed back by the guest receives a new handle without revealing that it was the proxy's own.
+the same clock value.
 
 ## Recording
 
@@ -239,8 +232,10 @@ at their call boundary. Deferred executor work waits for its recorded step, self
 below it and reporting divergence if it has passed it. External step-taking continuations use
 the handoff to keep their placement adjacent to the run they awaited.
 
-Guest lines are checked against the corresponding task/handle sequence up to label renaming.
-Mismatches report expected and actual events; `finish` checks for unconsumed lines, except host
+Guest lines are checked against the corresponding task/handle sequence: the generated code
+relates the guest's values to the trace's line (Check, see [Labels](#labels)), which gives them
+the trace's labels, then the recorder requires the lines to be equal. Mismatches report expected
+and actual events; `finish` checks for unconsumed lines, except host
 drops of its own resources, which require no replay action. These checks detect differences
 visible to the trace, not every possible internal guest difference. A stall may surface as a
 runtime deadlock. Cut traces use a weaker policy, described below.
@@ -256,7 +251,7 @@ schedules. The design aims at the first two, subject to the gaps below, not the 
 Record and replay cannot have literally identical runtime states: host subtasks, proxy objects,
 and recorder activity differ. Let `R` relate states with corresponding guest computation,
 pending guest-visible operations, consumed per-operation trace prefixes, and logical steps,
-with resource bindings related by the label bijection.
+with resource bindings related by Γ, which binds the same labels in both.
 
 The proof obligations are:
 
@@ -275,7 +270,7 @@ answers; an executor run performs matching recorded effects; label correspondenc
 ends consistently. The boundary and handoff invariants prevent these effects moving across the
 specified continuations. Corresponding runtime choices then let guest execution reach related
 states at the next boundary. Thus each observed prefix, and complete termination when reached,
-agrees up to renaming. Eventual progress additionally requires terminating polls, fair scheduling,
+agrees, with Γ's bindings related. Eventual progress additionally requires terminating polls, fair scheduling,
 and completion or cancellation of outstanding work.
 
 This is a conditional proof argument, **not a proof that the implementation satisfies all four

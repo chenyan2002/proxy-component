@@ -364,11 +364,14 @@ impl Trait for ProxyTrait<'_> {
 /// copy, and each side's drop. The stream is labeled by the end the proxy received, which the pump
 /// keeps for its lifetime. `SENDER` says who sent it.
 ///
-/// A call's arguments are printed converted, and its result as received, so the reader handed
-/// on in the arguments is printed by the received end's label too, which `label_by_writer`
-/// registers, and so are the items of a stream or future the caller sends.
+/// Γ labels the stream as it crosses (see `docs/replay-labels.md`), once: either here or where
+/// the value that has it is related, whichever comes first, which leaves the label for the other
+/// (see `end_label`). A call's arguments are related converted, and its result as received, so
+/// the end that's related is the reader handed on, for the caller's, and the end received, for
+/// the callee's; and so are the items of a stream or future. The pump consumes the label once
+/// both ends are gone.
 fn pump_defs(has_streams: bool, has_futures: bool) -> Vec<Item> {
-    let mut items = crate::traits::host_end_defs(has_streams, has_futures);
+    let mut items = Vec::new();
     if !has_streams && !has_futures {
         return items;
     }
@@ -390,24 +393,45 @@ fn pump_defs(has_streams: bool, has_futures: bool) -> Vec<Item> {
         fn sent_by_caller(sender: Party) -> bool {
             matches!(TRACE_TABLE, Table::Imports) == matches!(sender, Party::Guest)
         }
+        /// Γ's sender of a value `sender` sends.
+        fn trace_sender(sender: Party) -> Sender {
+            match sender {
+                Party::Host => Sender::Host,
+                Party::Guest => Sender::Guest,
+            }
+        }
+        /// The label of a stream or future `kind` the proxy receives from `sender`, whose
+        /// end that's related is `related` (see `pump_defs` in the generator): the `Label` its
+        /// pump's lines have, and its own label and τ, which the pump consumes.
+        fn pump_label(kind: &str, related: u32, sender: Party) -> (Label, String, proxy::util::gamma::ResourceType) {
+            let ty = __end_ty(kind, trace_sender(sender));
+            let label = end_label(related, || {
+                let label = proxy::util::gamma::fresh(&ty);
+                proxy::util::gamma::bind(&label, &ty, related, false);
+                label
+            });
+            (Label { table: TRACE_TABLE, name: format!("#{label}") }, label, ty)
+        }
+        /// The trace form of a value `sender` sends, e.g. an item of a stream.
+        fn pump_wave<T: Relate>(value: &T, sender: Party) -> String {
+            wasm_wave::to_string(&value.relate(trace_sender(sender), None)).unwrap()
+        }
     };
     items.extend(file.items);
     if has_streams {
         let file: File = parse_quote! {
             impl<T> ToProxy for wit_bindgen::StreamReader<T>
             where
-                T: ToProxy + ToValue + wit_stream::StreamPayload + 'static,
-                T::Output: ToValue + wit_stream::StreamPayload + 'static,
+                T: ToProxy + Relate + wit_stream::StreamPayload + 'static,
+                T::Output: Relate + wit_stream::StreamPayload + 'static,
             {
                 type Output = wit_bindgen::StreamReader<T::Output>;
                 fn to_proxy(self) -> Self::Output {
                     let (writer, reader) = wit_stream::new::<T::Output>();
                     let sender = SENDER.get();
-                    if sent_by_caller(sender) {
-                        label_by_writer(reader.handle(), self.handle());
-                    }
-                    let label = Label { table: TRACE_TABLE, name: handle_label(&self) };
-                    spawn(pump_stream(self, writer, label, sender));
+                    let related = if sent_by_caller(sender) { reader.handle() } else { self.handle() };
+                    let (label, end, ty) = pump_label("stream", related, sender);
+                    spawn(__end_job(end, ty, pump_stream(self, writer, label, sender)));
                     reader
                 }
             }
@@ -426,11 +450,10 @@ fn pump_defs(has_streams: bool, has_futures: bool) -> Vec<Item> {
                 label: Label,
                 sender: Party,
             ) where
-                T: ToProxy<Output = U> + ToValue + wit_stream::StreamPayload,
-                U: ToValue + wit_stream::StreamPayload,
+                T: ToProxy<Output = U> + Relate + wit_stream::StreamPayload,
+                U: Relate + wit_stream::StreamPayload,
             {
                 let receiver = trace_receiver(sender);
-                let wave = |item: &dyn ToValue| wasm_wave::to_string(&item.to_value()).unwrap();
                 let dropped = |by: Party| {
                     proxy::recorder::record::record(&pump_line(by, trace_at(), Event::Drop(label.clone())));
                 };
@@ -445,13 +468,11 @@ fn pump_defs(has_streams: bool, has_futures: bool) -> Vec<Item> {
                     }
                     let read_at = trace_at();
                     let (result, items) = from.read(Vec::with_capacity(4096)).await;
-                    let received: Vec<String> = items.iter().map(|item| wave(item)).collect();
+                    let received: Option<Vec<String>> = (!sent_by_caller(sender))
+                        .then(|| items.iter().map(|item| pump_wave(item, sender)).collect());
                     let mut items: Vec<U> = items.into_iter().map(ToProxy::to_proxy).collect();
-                    let waves = if sent_by_caller(sender) {
-                        items.iter().map(|item| wave(item)).collect()
-                    } else {
-                        received
-                    };
+                    let waves = received
+                        .unwrap_or_else(|| items.iter().map(|item| pump_wave(item, sender)).collect());
                     // The host's read of the guest's items, in its step.
                     if matches!(sender, Party::Guest) && !items.is_empty() {
                         let chunk = Chunk { stream: label.clone(), items: format!("[{}]", waves.join(", ")) };
@@ -493,8 +514,8 @@ fn pump_defs(has_streams: bool, has_futures: bool) -> Vec<Item> {
         let file: File = parse_quote! {
             impl<T> ToProxy for wit_bindgen::FutureReader<T>
             where
-                T: ToProxy + ToValue + wit_future::FuturePayload + 'static,
-                T::Output: ToValue + wit_future::FuturePayload + 'static,
+                T: ToProxy + Relate + wit_future::FuturePayload + 'static,
+                T::Output: Relate + wit_future::FuturePayload + 'static,
             {
                 type Output = wit_bindgen::FutureReader<T::Output>;
                 fn to_proxy(self) -> Self::Output {
@@ -502,11 +523,9 @@ fn pump_defs(has_streams: bool, has_futures: bool) -> Vec<Item> {
                     let (writer, reader) =
                         wit_future::new::<T::Output>(|| unreachable!("the value is always written"));
                     let sender = SENDER.get();
-                    if sent_by_caller(sender) {
-                        label_by_writer(reader.handle(), self.handle());
-                    }
-                    let label = Label { table: TRACE_TABLE, name: handle_label(&self) };
-                    spawn(pump_future(self, writer, label, sender));
+                    let related = if sent_by_caller(sender) { reader.handle() } else { self.handle() };
+                    let (label, end, ty) = pump_label("future", related, sender);
+                    spawn(__end_job(end, ty, pump_future(self, writer, label, sender)));
                     reader
                 }
             }
@@ -521,17 +540,13 @@ fn pump_defs(has_streams: bool, has_futures: bool) -> Vec<Item> {
                 label: Label,
                 sender: Party,
             ) where
-                T: ToProxy<Output = U> + ToValue + wit_future::FuturePayload,
-                U: ToValue + wit_future::FuturePayload,
+                T: ToProxy<Output = U> + Relate + wit_future::FuturePayload,
+                U: Relate + wit_future::FuturePayload,
             {
                 let value = from.await;
-                let received = wasm_wave::to_string(&value.to_value()).unwrap();
+                let received = (!sent_by_caller(sender)).then(|| pump_wave(&value, sender));
                 let value = value.to_proxy();
-                let wave = if sent_by_caller(sender) {
-                    wasm_wave::to_string(&value.to_value()).unwrap()
-                } else {
-                    received
-                };
+                let wave = received.unwrap_or_else(|| pump_wave(&value, sender));
                 let value_line = Event::Value(FutureValue { future: label.clone(), value: wave });
                 proxy::recorder::record::record(&pump_line(sender, trace_at(), value_line));
                 drop(to.write(value).await);

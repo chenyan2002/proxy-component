@@ -1,5 +1,3 @@
-use proc_macro2::TokenStream;
-use quote::quote;
 use syn::{FnArg, Ident, Signature, Type, parse_quote, visit_mut::VisitMut};
 pub struct FullTypePath<'a> {
     pub module_path: &'a [String],
@@ -110,27 +108,6 @@ impl<'a> VisitMut for FullTypePath<'a> {
             };
         }
         syn::visit_mut::visit_type_path_mut(self, ty);
-    }
-}
-
-/// Initial `Vec<String>` of WAVE params: `self` for methods, empty otherwise.
-pub fn init_params(kind: Option<&ResourceFuncKind>) -> TokenStream {
-    if matches!(kind, Some(ResourceFuncKind::Method)) {
-        // Use ToValue::to_value to avoid the auto-deref from self.to_value()
-        quote! { vec![wasm_wave::to_string(&ToValue::to_value(&self)).unwrap()] }
-    } else {
-        quote! { Vec::new() }
-    }
-}
-/// Binds `__params` to the WAVE strings of `self` (for methods) and each arg.
-pub fn params_to_wave(kind: Option<&ResourceFuncKind>, args: &[ArgInfo]) -> TokenStream {
-    let init = init_params(kind);
-    let arg_names = args.iter().map(|arg| &arg.ident);
-    quote! {
-        let mut __params: Vec<String> = #init;
-        #(
-            __params.push(wasm_wave::to_string(&ToValue::to_value(&#arg_names)).unwrap());
-        )*
     }
 }
 

@@ -23,10 +23,12 @@ pub struct RunArgs {
 
 mod bindings {
     wasmtime::component::bindgen!({
-        path: "assets/recorder.wit",
-        world: "host",
+        path: ["assets/util.wit", "assets/recorder.wit"],
+        world: "proxy:recorder/host",
         // To convert the lines to `crates/trace`'s types, which serialize alike (`trace::convert`).
         additional_derives: [serde::Serialize, serde::Deserialize],
+        // `wasi:cli/exit` doesn't return: replay traps the guest from here.
+        imports: { "proxy:recorder/replay.check": trappable },
     });
 }
 
@@ -35,10 +37,8 @@ use bindings::proxy::recorder::types::Line;
 pub struct State {
     wasi_ctx: WasiCtx,
     resource_table: ResourceTable,
-    // The lines recorded, which `run` writes to `trace.out` at the end, with their labels'
-    // bindings named apart as they come.
+    // The lines recorded, which `run` writes to `trace.out` at the end.
     recorded: Vec<trace::Line>,
-    labels: trace::Labels,
     replay: Option<Replay>,
     exit_called: bool,
 }
@@ -48,7 +48,7 @@ impl bindings::proxy::recorder::record::Host for State {
         panic!("{message}");
     }
     fn record(&mut self, line: Line) {
-        let line = self.labels.label(trace::convert(line));
+        let line: trace::Line = trace::convert(line);
         println!("{line}");
         self.recorded.push(line);
     }
@@ -65,14 +65,13 @@ impl bindings::proxy::recorder::replay::Host for State {
         println!("{line}");
         Some(trace::convert(line))
     }
-    fn pair(
+    fn expect_guest_line(
         &mut self,
-        trace: bindings::proxy::recorder::types::Label,
-        replay: bindings::proxy::recorder::types::Label,
-    ) {
-        let (trace, replay): (trace::Label, trace::Label) =
-            (trace::convert(trace), trace::convert(replay));
-        self.replay.as_mut().unwrap().pair(&trace, &replay);
+        key: bindings::proxy::recorder::types::LineKey,
+    ) -> Option<Line> {
+        let key: trace::LineKey = trace::convert(key);
+        let line = self.replay.as_ref().unwrap().expect_guest_line(&key)?;
+        Some(trace::convert(line))
     }
     fn fail(&mut self, message: String) {
         panic!("{message}");
@@ -83,29 +82,19 @@ impl bindings::proxy::recorder::replay::Host for State {
     fn trace_cut(&mut self) -> bool {
         self.replay.as_ref().unwrap().is_cut()
     }
-    fn check(&mut self, line: Line) -> Vec<Line> {
+    fn check(&mut self, line: Line) -> wasmtime::Result<Vec<Line>> {
         let line: trace::Line = trace::convert(line);
         println!("{line}");
-        let mut answers = self.replay.as_mut().unwrap().check(&line);
+        let answers = self.replay.as_mut().unwrap().check(&line);
         for answer in &answers {
             println!("{answer}");
         }
-        // A replayed `wasi:cli/exit` traps the guest on purpose: the import has no result, so
-        // the mock traps on one.
-        if line.exit_status().is_some() {
+        // `wasi:cli/exit` doesn't return: trap, which `run` treats as the exit.
+        if let Some(status) = line.exit_status() {
             self.exit_called = true;
-            let id = line.event.task().unwrap();
-            let crash = trace::Event::Return(trace::ReturnValue {
-                id,
-                value: Some("Something that can crash".to_string()),
-            });
-            answers = vec![trace::Line {
-                by: trace::Party::Host,
-                at: None,
-                event: crash,
-            }];
+            return Err(wasmtime::Error::msg(format!("the guest exited with {status}")));
         }
-        trace::convert(answers)
+        Ok(trace::convert(answers))
     }
 }
 
@@ -137,7 +126,6 @@ pub fn run(args: RunArgs) -> anyhow::Result<()> {
         wasi_ctx: wasi,
         resource_table: ResourceTable::new(),
         recorded: Vec::new(),
-        labels: trace::Labels::default(),
         replay: None,
         exit_called: false,
     };
@@ -181,7 +169,7 @@ pub fn run(args: RunArgs) -> anyhow::Result<()> {
         let params = untyped_call.to_wasm_params(&param_types)?;
         let func = instance.get_func(&mut store, export).unwrap();
         let mut results = vec![Val::Bool(false); func_type.results().len()];
-        // A replayed `wasi:cli/exit` traps the guest on purpose.
+        // A replayed `wasi:cli/exit` traps the guest on purpose (see `check`).
         in_tokio(func.call_async(&mut store, &params, &mut results)).or_else(|e| {
             if store.data().exit_called {
                 Ok(())

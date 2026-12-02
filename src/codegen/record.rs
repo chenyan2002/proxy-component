@@ -1,6 +1,4 @@
-use super::util::{
-    ResourceFuncKind, extract_arg_info, get_return_type, init_params, is_wrapped_module,
-};
+use super::util::{ResourceFuncKind, extract_arg_info, get_return_type, is_wrapped_module};
 use super::{State, get_proxy_path};
 use quote::quote;
 use syn::{Signature, parse_quote};
@@ -49,7 +47,19 @@ impl State {
                 quote! { res.to_proxy() },
             ),
         };
-        let init_vec = init_params(kind.as_ref());
+        // The imports component sees the guest's calls, and the exports component the host's.
+        let is_export = !is_wrapped_module(&module_path[1]);
+        let (args_sender, ret_sender) = if is_export {
+            (quote! { Sender::Host }, quote! { Sender::Guest })
+        } else {
+            (quote! { Sender::Guest }, quote! { Sender::Host })
+        };
+        // Synth: Γ's rules give the labels in the values each side sends.
+        let init_vec = if matches!(kind, Some(ResourceFuncKind::Method)) {
+            quote! { vec![wasm_wave::to_string(&Relate::synth(&self, #args_sender)).unwrap()] }
+        } else {
+            quote! { Vec::new() }
+        };
         let is_mut = if args.is_empty() {
             quote! {}
         } else {
@@ -97,7 +107,7 @@ impl State {
         } else {
             quote! {
                let (res, __at) = #call;
-               let wave_res = wasm_wave::to_string(&res.to_value()).unwrap();
+               let wave_res = wasm_wave::to_string(&Relate::synth(&res, #ret_sender)).unwrap();
                proxy::recorder::record::record(&Line { at: __at, ..trace_return(Party::#callee, __id, Some(wave_res)) });
                SENDER.set(Party::#callee);
                #res
@@ -110,7 +120,7 @@ impl State {
                 SENDER.set(Party::#caller);
                 #(
                     let #arg_names = #arg_names.to_proxy();
-                    params.push(wasm_wave::to_string(&ToValue::to_value(&#arg_names)).unwrap());
+                    params.push(wasm_wave::to_string(&Relate::synth(&#arg_names, #args_sender)).unwrap());
                 )*
                 let __at: Option<u32> = #record_call;
                 proxy::recorder::record::record(&Line {
@@ -124,18 +134,19 @@ impl State {
     /// Overrides wit-bindgen's `resource_from_raw_`, which the `[dtor]` of an exported resource
     /// calls, to record the drop of the resource in `module_path` before the actual drop: by the
     /// guest, of a host resource the imports component wraps, or by the host, of a resource of
-    /// the guest, which the exports component wraps.
-    pub fn generate_record_drop(&self, module_path: &[String]) -> syn::ImplItemFn {
-        let (by, table) = if is_wrapped_module(&module_path[1]) {
-            (quote! { Guest }, quote! { Imports })
+    /// the guest, which the exports component wraps. The drop is a Move to the owner by the side
+    /// holding it, which gives its label.
+    pub fn generate_record_drop(&self, module_path: &[String], _resource: &str) -> syn::ImplItemFn {
+        let (by, table, sender) = if is_wrapped_module(&module_path[1]) {
+            (quote! { Guest }, quote! { Imports }, quote! { Sender::Guest })
         } else {
-            (quote! { Host }, quote! { Exports })
+            (quote! { Host }, quote! { Exports }, quote! { Sender::Host })
         };
         parse_quote! {
             unsafe fn resource_from_raw_(handle: *mut Option<Self>) -> Option<Self> {
                 // `None` if `into_inner` moved the resource out, e.g. to pass it on: not a drop.
                 if let Some(res) = *unsafe { Box::from_raw(handle) } {
-                    let name = wasm_wave::to_string(&res.to_value()).unwrap();
+                    let name = format!("#{}", Relate::synth(&res, #sender).unwrap_handle());
                     proxy::recorder::record::record(&trace_drop(Party::#by, Table::#table, name));
                     drop(res);
                 }

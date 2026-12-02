@@ -57,11 +57,18 @@ is still valid with the new binary.
 
 ```
 $ proxy-component instrument -m fuzz <component.wasm>
-$ wasmtime --invoke 'start()' composed.wasm
+$ wasmtime --invoke 'start()' composed.wasm > fuzz.out
 ```
 
-Fuzzing the import return and export input based on the WIT type. This mode requires a [Debug component](components/debug/) to get random numbers. An import's result is drawn from a hash of its arguments and a seed for the run, so the same call gets the same result within a run, and another in the next run. The run prints its trace to stdout, in the same format as record mode, so `wasmtime --invoke 'start()' composed.wasm > trace.out` stores it, for replay mode to replay. To read the trace instead, `wasmtime --env PROXY_TRACE=text --invoke 'start()' composed.wasm` prints it as text. The `composed.wasm` can be run in
+Fuzzing the import return and export input based on the WIT type. This mode requires a [Debug component](components/debug/) to get random numbers. An import's result is drawn from a hash of its arguments and a seed for the run, so the same call gets the same result within a run, and another in the next run. To read the trace instead, `wasmtime --env PROXY_TRACE=text --invoke 'start()' composed.wasm` prints it as text. The `composed.wasm` can be run in
 a standalone `wasmtime` without any special host functions.
+
+A fuzz session is written as a trace, in the same format as record's, so it can be replayed:
+
+```
+$ proxy-component instrument -m replay <component.wasm>
+$ wasmtime --invoke 'start()' composed.wasm < fuzz.out
+```
 
 ### Dialog
 
@@ -75,6 +82,9 @@ Provide an interactive terminal for users to mock import and export calls.
 
 This mode requires raw access to terminal, which can only be implemented on the host side for now.
 So the composed binary can only be run with `proxy-component run`, instead of a regular `wasmtime`.
+
+The session is printed, but not yet written as a trace: unlike fuzz, dialog doesn't place the
+host's answers in executor steps, which replaying a WASI p3 session needs.
 
 ## Prerequisite
 

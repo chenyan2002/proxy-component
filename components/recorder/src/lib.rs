@@ -5,19 +5,18 @@ extern crate libc_alloc;
 
 mod bindings {
     wit_bindgen::generate!({
-        path: "../../assets/recorder.wit",
-        world: "guest",
+        path: ["../../assets/util.wit", "../../assets/recorder.wit"],
+        world: "proxy:recorder/guest",
         // The trace's types, which `crates/trace` generates from the same WIT.
         with: { "proxy:recorder/types@0.1.0": trace },
     });
 }
 
 use std::cell::RefCell;
-use trace::{Label, Labels, Line, LineKey, Replay, Trace};
+use trace::{Line, LineKey, Replay, Trace};
 
+#[cfg(not(feature = "fastly"))]
 thread_local! {
-    // The bindings of the labels recorded so far, which each line's are named apart by.
-    static LABELS: RefCell<Labels> = RefCell::new(Labels::default());
     // Whether to print the lines as text, with `PROXY_TRACE=text`, e.g. to read a fuzz run,
     // rather than in their stored form, which replay reads.
     static AS_TEXT: bool = std::env::var("PROXY_TRACE").is_ok_and(|format| format == "text");
@@ -25,18 +24,58 @@ thread_local! {
 
 struct Component;
 impl bindings::exports::proxy::recorder::record::Guest for Component {
-    // Prints the line, so that stdout is the trace, also of a run that traps.
+    // Writes the line as it comes, so that the trace has it, also of a run that traps. Its
+    // labels are Γ's, which no two live handles share, so it needs no renaming.
     fn record(line: Line) {
-        let line = LABELS.with_borrow_mut(|labels| labels.label(line));
-        if AS_TEXT.with(|as_text| *as_text) {
-            println!("{line}");
-        } else {
-            println!("{}", line.to_json());
-        }
+        emit(&line);
     }
     fn fail(message: String) {
         panic!("{message}");
     }
+}
+
+// Γ, for both record and replay. No recorder function applies its rules: the generated
+// components do (see docs/replay-labels.md).
+gamma::export_gamma!(Component, bindings::exports::proxy::util::gamma);
+
+#[cfg(not(feature = "fastly"))]
+fn emit(line: &Line) {
+    if AS_TEXT.with(|as_text| *as_text) {
+        println!("{line}");
+    } else {
+        println!("{}", line.to_json());
+    }
+}
+
+/// Writes each line to the service's `proxy-trace` log endpoint (any provider), as
+/// `{"id":<sandbox id>,"seq":<n>,"event":<line>}`. Each line is written as it happens, so a
+/// request that crashes keeps its trace up to the crash. Unlike `fastly log-tail`, log endpoints
+/// don't tag lines with the sandbox, and mix many requests' lines in batches, possibly out of
+/// order: `id` (`FASTLY_TRACE_ID`) and `seq` put each request's trace back together. Falls back
+/// to stdout if the endpoint can't be opened.
+#[cfg(feature = "fastly")]
+fn emit(line: &Line) {
+    use fastly_sys::service_0_1::fastly::compute::log::Endpoint;
+    struct Sink {
+        endpoint: Option<Endpoint>,
+        id: String,
+        seq: u64,
+    }
+    thread_local! {
+        static SINK: RefCell<Sink> = RefCell::new(Sink {
+            endpoint: Endpoint::open("proxy-trace").ok(),
+            id: std::env::var("FASTLY_TRACE_ID").unwrap_or_default(),
+            seq: 0,
+        });
+    }
+    SINK.with_borrow_mut(|sink| {
+        let line = serde_json::json!({ "id": sink.id, "seq": sink.seq, "event": line }).to_string();
+        sink.seq += 1;
+        match &sink.endpoint {
+            Some(endpoint) => endpoint.write(line.as_bytes()),
+            None => println!("{line}"),
+        }
+    });
 }
 
 thread_local! {
@@ -67,8 +106,8 @@ impl bindings::exports::proxy::recorder::replay::Guest for Component {
         println!("{line}");
         Some(line)
     }
-    fn pair(trace: Label, replay: Label) {
-        with_replay(|replay_| replay_.pair(&trace, &replay));
+    fn expect_guest_line(key: LineKey) -> Option<Line> {
+        with_replay(|replay| replay.expect_guest_line(&key))
     }
     fn fail(message: String) {
         panic!("{message}");

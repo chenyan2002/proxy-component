@@ -11,7 +11,8 @@ interface types {
   // A call, numbered in order by the component that sees it.
   record task-id { table: table, id: u32 }
 
-  // A handle, by its name as WAVE writes it, e.g. `#stream-7`.
+  // A handle, by its label, e.g. `#stream-7`, which Γ binds (see `docs/replay-labels.md`), and
+  // the generated component that keeps its proxy's end.
   record label { table: table, name: string }
 
   record call { id: task-id, is-async: bool, %func: string, args: list<string> }
@@ -62,17 +63,20 @@ interface replay {
   // The next host line about `key`, e.g. the `return` of a STARTED call, which its mock waits
   // for.
   take-host-line: func(key: line-key) -> option<line>;
-  // Pairs the trace's label of a stream or future replay makes with replay's, of the end it
-  // keeps; the trace's first appears in a host line, which `check` doesn't pair.
-  pair: func(trace: label, replay: label);
+  // The line `check` will match a guest line about `key` with, whose values the generated code
+  // checks the guest's against, taking their labels (Check, see `docs/replay-labels.md`): the
+  // next pending line of the task, or the next pending guest line of the handle. `none` if the
+  // trace has none.
+  expect-guest-line: func(key: line-key) -> option<line>;
   // Checks that replay reached every line, once it is done; traps on the first it didn't.
   finish: func();
   // Reports a panic of a generated component, e.g. a divergence a job found, which it can't
   // print itself, and traps.
   fail: func(message: string);
-  // Checks a guest line against the trace, and returns the host lines that answer it at once,
-  // e.g. the `return` of an import call. Traps on a mismatch, with the expected and the actual
-  // line, except for a guest's line about a stream or future that a cut trace lacks.
+  // Checks a guest line against the trace, which must have it as it is, and returns the host
+  // lines that answer it at once, e.g. the `return` of an import call. Traps on a mismatch,
+  // with the expected and the actual line, except for a guest's line about a stream or future
+  // that a cut trace lacks.
   check: func(line: line) -> list<line>;
   // Whether the trace is cut short: an export call has no answer, e.g. the run trapped during
   // it. Its last lines that the host records once it sees a copy complete may be missing, e.g.
@@ -86,6 +90,8 @@ interface start-replay {
   start: async func();
 }
 
+// What a host recorder implements, with --use-host-recorder. Γ is not part of it: the gamma
+// component provides it then.
 world host {
   import %record;
   import replay;
@@ -99,4 +105,5 @@ world trace {
 world guest {
   export %record;
   export replay;
+  export proxy:util/gamma;
 }

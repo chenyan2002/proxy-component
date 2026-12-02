@@ -26,16 +26,15 @@ pub struct WitFunc {
     pub resource: Option<String>,
     /// The WIT types of the parameters, without a method's `self`, e.g. `list<u8>`
     pub params: Vec<String>,
-    /// Whether each parameter, without a method's `self`, owns a resource, which the call moves
-    pub params_own: Vec<bool>,
+    /// Whether each parameter, without a method's `self`, is a borrow handle itself, e.g.
+    /// `borrow<counter>`
+    pub params_borrow: Vec<bool>,
     /// The WIT type of the result
     pub result: Option<String>,
     /// Whether the function is `async`
     pub is_async: bool,
     /// Whether each parameter, without a method's `self`, has a stream or future
     pub params_async: Vec<bool>,
-    /// Whether the result has a stream or future
-    pub result_async: bool,
 }
 impl WitFunc {
     /// The arguments with the streams and futures the guest gives the host, which the
@@ -103,13 +102,14 @@ pub fn interface_modules(resolve: &Resolve, world: WorldId) -> BTreeMap<Vec<Stri
         .collect()
 }
 
-/// The interfaces the `imports` world of the package of `world` exports: those of the virtualized
-/// host, which the main component imports, for the exports component to tell the host's own
-/// functions from the main component's exports.
+/// The interfaces the main component imports: those the generated `imports` world exports, in
+/// the package of `world`.
 pub fn host_interfaces(resolve: &Resolve, world: WorldId) -> BTreeSet<InterfaceId> {
-    let pkg = resolve.worlds[world].package.unwrap();
+    let Some(pkg) = resolve.worlds[world].package else {
+        return Default::default();
+    };
     let Some(imports) = resolve.packages[pkg].worlds.get("imports") else {
-        return BTreeSet::new();
+        return Default::default();
     };
     resolve.worlds[*imports]
         .exports
@@ -198,9 +198,10 @@ impl State {
         printer.print_type_name(&self.resolve, ty).unwrap();
         printer.output.to_string()
     }
-    /// Whether a value of `ty` owns a resource, e.g. `option<counter>`, but not `borrow<counter>`.
-    fn owns_resource(&self, ty: &Type) -> bool {
-        matches!(ty, Type::Id(id) if self.type_info.get(*id).has_own_handle)
+    /// Whether `ty` is a borrow handle, e.g. `borrow<counter>`.
+    fn is_borrow(&self, ty: &Type) -> bool {
+        matches!(ty, Type::Id(id)
+            if matches!(self.resolve.types[dealias(&self.resolve, *id)].kind, TypeDefKind::Handle(Handle::Borrow(_))))
     }
     /// The WIT type of a Rust type defined in `module_path`.
     pub fn wit_type_id(&self, module_path: &[String], name: &str) -> Option<TypeId> {
@@ -253,15 +254,6 @@ impl State {
         });
         syn::parse_str(func).unwrap()
     }
-    /// The WIT name of the resource a `proxy:conversion` function returns.
-    pub fn conversion_resource(&self, func: &Ident) -> String {
-        let (id, _) = self
-            .conversions
-            .iter()
-            .find(|(_, name)| *func == name)
-            .unwrap_or_else(|| panic!("{func} is not a conversion function"));
-        self.resolve.types[*id].name.clone().unwrap()
-    }
     /// The WIT function of a Rust function of `module_path`, which belongs to the Rust
     /// `resource`, if any. `None` for Rust functions without one.
     pub fn wit_func(
@@ -306,19 +298,13 @@ impl State {
                 .iter()
                 .map(|param| self.type_name(&param.ty))
                 .collect(),
-            params_own: params
-                .iter()
-                .map(|param| self.owns_resource(&param.ty))
-                .collect(),
+            params_borrow: params.iter().map(|param| self.is_borrow(&param.ty)).collect(),
             result: wit_func.result.as_ref().map(|ty| self.type_name(ty)),
             is_async: wit_func.kind.is_async(),
             params_async: params
                 .iter()
                 .map(|param| has_async_value(&self.resolve, &param.ty))
                 .collect(),
-            result_async: wit_func
-                .result
-                .is_some_and(|ty| has_async_value(&self.resolve, &ty)),
         })
     }
     /// Like `wit_func`, for functions the bindings generate from WIT.

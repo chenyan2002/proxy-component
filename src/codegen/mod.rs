@@ -15,7 +15,6 @@ use wit_parser::{InterfaceId, Resolve, TypeId, WorldId};
 
 mod dialog;
 mod fuzz;
-mod mock;
 mod parse;
 mod record;
 mod replay;
@@ -30,9 +29,7 @@ pub struct State {
     pub interfaces: BTreeMap<Vec<String>, InterfaceId>,
     /// The `proxy:conversion` function returning each resource
     pub conversions: BTreeMap<TypeId, String>,
-    /// What each WIT type has, e.g. own handles
-    pub type_info: wit_bindgen_core::Types,
-    /// The interfaces of the virtualized host, which the imports component exports
+    /// The interfaces the main component imports, i.e. the host's
     pub host_interfaces: BTreeSet<InterfaceId>,
     pub traits: BTreeMap<Vec<String>, Vec<ItemTrait>>,
     pub types: BTreeMap<Vec<String>, Vec<(TypeId, TypeInfo)>>,
@@ -63,14 +60,13 @@ struct ExportFunc {
     arg_names: Vec<Ident>,
     /// WIT argument types, e.g. `list<u8>`
     arg_wit_tys: Vec<String>,
-    /// Owned argument types, e.g. `String` for `&str`
+    /// Owned argument types, e.g. `String` for `&str`. A borrowed resource keeps its reference,
+    /// so that the host side lends it rather than giving it.
     arg_tys: Vec<Type>,
     /// Arguments at the call site, borrowed where the function expects a reference
     call_params: Vec<syn::Expr>,
     has_ret: bool,
     is_async: bool,
-    /// Whether the result has a stream or future
-    ret_async: bool,
 }
 
 /// Interface for converting resources between the generated components.
@@ -97,7 +93,7 @@ pub fn generate(
     let traits = crate::traits::TraitGenerator::new(&state).generate();
     state.output.extend(traits);
     if matches!(mode, Mode::Record | Mode::Replay | Mode::Fuzz) {
-        state.output.extend(trace_defs());
+        state.output.extend(trace_defs(mode));
         state.output.extend(cancel_defs(mode));
     }
     let has_executor = state.has_executor();
@@ -110,13 +106,12 @@ pub fn generate(
     if matches!(mode, Mode::Record) {
         state.output.extend(record_defs(has_executor));
     }
-    if matches!(mode, Mode::Replay | Mode::Fuzz) {
-        let defs = state.replay_defs();
-        state.output.extend(defs);
-    }
-    if matches!(mode, Mode::Fuzz | Mode::Dialog) {
-        let defs = state.mock_defs();
-        state.output.extend(defs);
+    match mode {
+        Mode::Replay | Mode::Fuzz | Mode::Dialog => {
+            let defs = state.replay_defs();
+            state.output.extend(defs);
+        }
+        Mode::Record => (),
     }
     let mut file = state.into_output_file();
     // The imports component's jobs run in the executor, and the exports component's on the task
@@ -162,11 +157,6 @@ impl State {
             host_interfaces: wit::host_interfaces(&resolve, world),
             has_streams: false,
             has_futures: false,
-            type_info: {
-                let mut types = wit_bindgen_core::Types::default();
-                types.analyze(&resolve);
-                types
-            },
             resolve,
             traits: BTreeMap::new(),
             types: BTreeMap::new(),
@@ -269,14 +259,14 @@ impl State {
                 _ => (),
             }
         }
-        match (&self.mode, &resource) {
-            (Mode::Record, Some(_)) => {
-                methods.push(syn::ImplItem::Fn(self.generate_record_drop(module_path)))
-            }
-            (Mode::Replay | Mode::Fuzz, Some(_)) => {
-                methods.push(syn::ImplItem::Fn(self.generate_mock_drop()))
-            }
-            _ => (),
+        if let Some(resource) = &resource {
+            let drop = match &self.mode {
+                Mode::Record => self.generate_record_drop(module_path, resource),
+                Mode::Replay | Mode::Fuzz | Mode::Dialog => {
+                    self.generate_mock_drop(module_path, resource)
+                }
+            };
+            methods.push(syn::ImplItem::Fn(drop));
         }
         parse_quote! {
             impl #trait_path for #stub {
@@ -287,28 +277,20 @@ impl State {
 
     fn generate_conversion_func(&self, sig: &Signature) -> syn::ImplItemFn {
         let func_name = &sig.ident.to_string();
-        let body = if func_name.starts_with("get_wrapped_") || func_name.starts_with("get_host_") {
-            quote! { x.to_proxy() }
-        } else if func_name.starts_with("get_handle_mock_") {
-            quote! { x.get::<MockedResource>().handle }
-        } else if func_name.starts_with("get_handle_") {
-            quote! { x.to_proxy().handle() }
-        } else if func_name.starts_with("get_mock_") {
-            let resource = get_return_type(&sig.output).unwrap();
-            let name = self.conversion_resource(&sig.ident);
-            // In fuzz and dialog modes, the mock gets the next label (see `next_mock_label`); in
-            // replay mode, the trace's.
-            match self.mode {
-                Mode::Fuzz | Mode::Dialog => quote! {
-                    let _ = handle;
-                    #resource::new(MockedResource { handle: next_mock_label(), name: #name.to_string() })
-                },
-                _ => quote! {
-                    #resource::new(MockedResource { handle, name: #name.to_string() })
-                },
+        let body = match &self.mode {
+            Mode::Record if func_name.starts_with("get_id_") => {
+                // The host handle the imports component holds, which a wrapper wraps.
+                quote! { x.to_proxy().handle() }
             }
-        } else {
-            unreachable!()
+            Mode::Record => quote! { x.to_proxy() },
+            Mode::Replay | Mode::Fuzz | Mode::Dialog if func_name.starts_with("get_mock_") => {
+                let resource = get_return_type(&sig.output).unwrap();
+                quote! { #resource::new(MockedResource::new()) }
+            }
+            Mode::Replay | Mode::Fuzz | Mode::Dialog => {
+                assert!(func_name.starts_with("get_id_"));
+                quote! { x.get::<MockedResource>().id }
+            }
         };
         parse_quote! {
             #sig {
@@ -317,7 +299,9 @@ impl State {
         }
     }
     /// Functions exported by the main component, which the `start` function of the virtualized
-    /// modes calls. Resource methods, and Rust functions that aren't WIT functions, are skipped.
+    /// modes calls: its interfaces' functions, constructors, static functions and methods.
+    /// Interfaces the exports component imports from the host side, for the types the main
+    /// component's exports use, and Rust functions that aren't WIT functions, are skipped.
     fn export_funcs(&self) -> Vec<ExportFunc> {
         let mut res = Vec::new();
         for (path, resources) in self
@@ -325,47 +309,19 @@ impl State {
             .iter()
             .filter(|(path, _)| path[0] != "exports" && path[0] != "proxy")
         {
+            let Some(iface) = self.interfaces.get(path) else {
+                continue;
+            };
+            if self.host_interfaces.contains(iface) {
+                continue;
+            }
             for (resource, sigs) in resources {
                 for sig in sigs {
                     let Some(wit_func) = self.wit_func(path, resource.as_deref(), &sig.ident)
                     else {
                         continue;
                     };
-                    if matches!(wit_func.kind, Some(ResourceFuncKind::Method)) {
-                        continue;
-                    }
-                    // The host's own functions, which the main component imports, aren't called,
-                    // as the real host doesn't call them through the proxy. A trace could have
-                    // such a call, but not one with streams or futures, e.g. `body.consume` of a
-                    // body the host made: both ends would be in the generated components, whose
-                    // copies replay can't place in their steps.
-                    if self.host_interfaces.contains(&self.interfaces[path]) {
-                        continue;
-                    }
-                    let args = extract_arg_info(sig);
-                    let arg_tys = args
-                        .iter()
-                        .map(|arg| {
-                            let mut ty = arg.ty.clone();
-                            FullTypePath { module_path: path }.visit_type_mut(&mut ty);
-                            get_owned_type(&ty).unwrap_or(ty)
-                        })
-                        .collect();
-                    let func_name = match resource {
-                        Some(resource) => format!("{}::{}", resource, sig.ident),
-                        None => sig.ident.to_string(),
-                    };
-                    res.push(ExportFunc {
-                        display_name: wit_func.display_name,
-                        arg_wit_tys: wit_func.params,
-                        func: make_path(path, &func_name),
-                        arg_names: args.iter().map(|arg| arg.ident.clone()).collect(),
-                        arg_tys,
-                        call_params: args.iter().map(|arg| arg.call_param()).collect(),
-                        has_ret: get_return_type(&sig.output).is_some(),
-                        is_async: wit_func.is_async,
-                        ret_async: wit_func.result_async,
-                    });
+                    res.push(self.export_func(path, resource.as_deref(), sig, wit_func));
                 }
             }
         }
@@ -411,10 +367,11 @@ impl State {
             }
         }
     }
-    /// What an import's mock does with the arguments the guest moved to the host, in fuzz and
-    /// replay modes: `consume`, the mode's, of each stream and future, and a drop of the other
-    /// resources. These are the host's drops, not the guest's, so `MOVING` is set; and they happen
-    /// before the call can wait, while no other task runs.
+    /// What an import's mock does with the streams and futures the guest gives the host, in
+    /// the modes that play the host: `consume`, the mode's, of each, whose job takes it. They
+    /// happen once the call is related, before it can wait, while no other task runs. The
+    /// other values the guest moves to the host are dropped with the arguments: Γ's Move ends
+    /// their bindings, so their drops aren't the guest's.
     fn take_moved_args(
         &self,
         wit_func: &wit::WitFunc,
@@ -422,29 +379,15 @@ impl State {
         consume: impl Fn(&Ident) -> TokenStream,
     ) -> TokenStream {
         let consumed = wit_func.consumed_args(args).into_iter().map(consume);
-        let owned: Vec<_> = args
-            .iter()
-            .zip(&wit_func.params_own)
-            .zip(&wit_func.params_async)
-            .filter(|((arg, owns), is_async)| **owns && !**is_async && !arg.is_borrowed)
-            .map(|((arg, _), _)| &arg.ident)
-            .collect();
-        let drop_owned = if owned.is_empty() {
-            quote! {}
-        } else {
-            quote! { drop((#(#owned,)*)); }
-        };
         quote! {
-            MOVING.with(|moving| moving.set(true));
             #(#consumed;)*
-            #drop_owned
-            MOVING.with(|moving| moving.set(false));
         }
     }
     /// An export call of `start`, in fuzz and replay modes: `args` binds the arguments, `before`
     /// runs before the call, with `__id` the call's, and `after` gets the result, `res`. The
-    /// guest's `return` is reported (see `trace_guest`), and the arguments the call borrowed are
-    /// dropped at the end of their block, which, like those of the result, are the host's drops.
+    /// guest's `return` is reported (see `trace_guest`), with its value related: checked against
+    /// the trace's in replay, synthesized in fuzz. Then the bindings the host lent for the call
+    /// end, before the mocks it lent are dropped, which are then the host's drops.
     fn start_call(
         &self,
         func: &ExportFunc,
@@ -466,7 +409,9 @@ impl State {
             quote! { #func(#(#call_params),*) }
         };
         let value = if *has_ret {
-            quote! { Some(wasm_wave::to_string(&res.to_value()).unwrap()) }
+            quote! {
+                Some(guest_wave(&res, trace_expected_value(&trace_expected(LineKey::Task(__id)))))
+            }
         } else {
             quote! { None }
         };
@@ -476,12 +421,11 @@ impl State {
                 #before
                 let res = #call;
                 trace_guest(&trace_return(Party::Guest, __id, #value));
-                proxy::conversion::executor::host_drops(true);
                 res
             };
             #after
+            proxy::util::gamma::end_scope();
             SCOPED_ALLOC.with(|alloc| alloc.borrow_mut().clear());
-            proxy::conversion::executor::host_drops(false);
         }
     }
     /// The functions of `proxy:conversion/executor`, which the imports component exports, for the
@@ -520,10 +464,6 @@ impl State {
             ("current_step", _) => quote! { current_step() },
             ("wait_until_step", _) => quote! { wait_until_step(step).await },
             ("step_after", _) => quote! { step_after(step).await },
-            ("host_drops", Mode::Replay | Mode::Fuzz) => {
-                quote! { MOVING.with(|moving| moving.set(dropping)) }
-            }
-            ("host_drops", _) => quote! { let _ = dropping; },
             (name, _) => unreachable!("unexpected executor function {name}"),
         };
         parse_quote! {
@@ -531,6 +471,84 @@ impl State {
                 #body
             }
         }
+    }
+    fn export_func(
+        &self,
+        path: &[String],
+        resource: Option<&str>,
+        sig: &Signature,
+        wit_func: wit::WitFunc,
+    ) -> ExportFunc {
+        let args = extract_arg_info(sig);
+        let borrows_resource = &wit_func.params_borrow;
+        let mut arg_names: Vec<Ident> = args.iter().map(|arg| arg.ident.clone()).collect();
+        let mut arg_wit_tys = wit_func.params.clone();
+        let mut arg_tys: Vec<Type> = args
+            .iter()
+            .zip(borrows_resource)
+            .map(|(arg, borrows)| {
+                let mut ty = arg.ty.clone();
+                FullTypePath { module_path: path }.visit_type_mut(&mut ty);
+                if *borrows {
+                    ty
+                } else {
+                    get_owned_type(&ty).unwrap_or(ty)
+                }
+            })
+            .collect();
+        let mut call_params: Vec<syn::Expr> = args
+            .iter()
+            .zip(borrows_resource)
+            .map(|(arg, borrows)| {
+                let ident = &arg.ident;
+                if *borrows {
+                    parse_quote! { #ident }
+                } else {
+                    arg.call_param()
+                }
+            })
+            .collect();
+        // A method's `self` comes first, as a borrow of the guest resource, as in the trace.
+        if matches!(wit_func.kind, Some(ResourceFuncKind::Method)) {
+            let resource = resource.unwrap();
+            let id = self.wit_type_id(path, resource).unwrap();
+            let path = make_path(path, resource);
+            arg_names.insert(0, parse_quote! { self_ });
+            arg_wit_tys.insert(0, format!("borrow<{}>", self.resolve.types[id].name.as_ref().unwrap()));
+            arg_tys.insert(0, parse_quote! { &#path });
+            call_params.insert(0, parse_quote! { self_ });
+        }
+        let func_name = match resource {
+            Some(resource) => format!("{}::{}", resource, sig.ident),
+            None => sig.ident.to_string(),
+        };
+        ExportFunc {
+            display_name: wit_func.display_name,
+            arg_wit_tys,
+            func: make_path(path, &func_name),
+            arg_names,
+            arg_tys,
+            call_params,
+            has_ret: get_return_type(&sig.output).is_some(),
+            is_async: wit_func.is_async,
+        }
+    }
+    /// The guest's resources, which the exports component holds handles to: τ, and the Rust
+    /// path, for dropping one by its identity.
+    fn guest_resources(&self) -> Vec<(proc_macro2::TokenStream, String, syn::Path)> {
+        self.types
+            .iter()
+            .filter(|(module_path, _)| module_path[0] != "exports")
+            .flat_map(|(module_path, types)| types.iter().map(move |ty| (module_path, ty)))
+            .filter_map(|(module_path, (id, info))| match info {
+                TypeInfo::Resource(item) if !self.conversions.contains_key(id) => {
+                    let wit = self.wit_type(module_path, *id);
+                    let path = make_path(module_path, &item.ident.to_string());
+                    Some((crate::traits::resource::ty(&wit), wit.qualified_name, path))
+                }
+                _ => None,
+            })
+            .collect()
     }
     fn into_output_file(self) -> File {
         File {
@@ -551,11 +569,10 @@ enum HasExecutor {
     Imports,
 }
 
-/// Items for the jobs of replay and fuzz modes, which differ by where the jobs run: the table the
-/// component labels its handles in; `trace_at`, the step in which a job makes a host line, and
-/// `trace_reach`, which waits for it in replay; and `host_dropping`, which runs `f`, dropping
-/// mocks for the host, e.g. those in a value a job read from the guest: the host's drops, which
-/// take no step, as the guest doesn't see them.
+/// Items for the jobs of replay and fuzz modes, which differ by where the jobs run: the table
+/// whose component keeps the proxy's ends of the streams and futures its lines are about; and
+/// `trace_at`, the step in which a job makes a host line, and `trace_reach`, which waits for it
+/// in replay.
 fn job_defs(mode: &Mode, has_executor: Option<HasExecutor>) -> Vec<Item> {
     let file: File = match has_executor {
         // The imports component's jobs run in the executor: a line's step is the executor's run.
@@ -569,13 +586,6 @@ fn job_defs(mode: &Mode, has_executor: Option<HasExecutor>) -> Vec<Item> {
                 if let Some(at) = at {
                     reach_step(at).await;
                 }
-            }
-            #[allow(dead_code)]
-            fn host_dropping<R>(f: impl FnOnce() -> R) -> R {
-                MOVING.with(|moving| moving.set(true));
-                let res = f();
-                MOVING.with(|moving| moving.set(false));
-                res
             }
         },
         // The exports component's jobs run on the task of `start`: a line's step is the last
@@ -591,13 +601,6 @@ fn job_defs(mode: &Mode, has_executor: Option<HasExecutor>) -> Vec<Item> {
                     proxy::conversion::executor::wait_until_step(at).await;
                 }
             }
-            #[allow(dead_code)]
-            fn host_dropping<R>(f: impl FnOnce() -> R) -> R {
-                proxy::conversion::executor::host_drops(true);
-                let res = f();
-                proxy::conversion::executor::host_drops(false);
-                res
-            }
         },
         None => return Vec::new(),
     };
@@ -607,6 +610,7 @@ fn job_defs(mode: &Mode, has_executor: Option<HasExecutor>) -> Vec<Item> {
             /// The value of the `return` that answers an async call: at once, if the trace has
             /// the call RETURNED, or, if STARTED, in the step of its `return`, which the mock
             /// waits for.
+            #[allow(dead_code)]
             async fn trace_answer(id: TaskId, answers: Vec<Line>) -> Option<String> {
                 if !answers.iter().any(|line| matches!(line.event, Event::Started(_))) {
                     return trace_return_value(answers);
@@ -795,9 +799,40 @@ fn cancel_defs(mode: &Mode) -> Vec<Item> {
 /// Helpers of record, replay and fuzz modes, which make the lines of `proxy:recorder/types`. Each
 /// component numbers the calls it sees with its own counter: the exports component the host's
 /// calls of exports, and the imports component the guest's calls of imports (see
-/// `crates/trace`).
-fn trace_defs() -> Vec<Item> {
+/// `crates/trace`). `trace_expected` is the trace's line a guest line must match, whose values
+/// give the guest's their labels, in replay (Check); record and fuzz have none, and take labels
+/// from Γ (Synth, see `docs/replay-labels.md`).
+fn trace_defs(mode: &Mode) -> Vec<Item> {
+    let expected = match mode {
+        Mode::Replay => quote! { proxy::recorder::replay::expect_guest_line(&key) },
+        _ => quote! {{
+            let _ = key;
+            None
+        }},
+    };
     let file: File = parse_quote! {
+        /// The trace's line that the guest's line about `key` must match, in replay.
+        #[allow(dead_code)]
+        fn trace_expected(key: LineKey) -> Option<Line> {
+            #expected
+        }
+        /// The trace's WAVE text of argument `idx` of the call `expected`, if it is a call.
+        #[allow(dead_code)]
+        fn trace_expected_arg(expected: &Option<Line>, idx: usize) -> Option<String> {
+            match expected {
+                Some(Line { event: Event::Call(call), .. }) => call.args.get(idx).cloned(),
+                _ => None,
+            }
+        }
+        /// The trace's WAVE text of the value of `expected`: a `return`'s, or a future's.
+        #[allow(dead_code)]
+        fn trace_expected_value(expected: &Option<Line>) -> Option<String> {
+            match expected {
+                Some(Line { event: Event::Return(ret), .. }) => ret.value.clone(),
+                Some(Line { event: Event::Value(value), .. }) => Some(value.value.clone()),
+                _ => None,
+            }
+        }
         use bindings::proxy::recorder::types::*;
         thread_local! {
             // The number of the last call this component saw.
