@@ -249,7 +249,7 @@ impl std::error::Error for Error {}
 pub struct Gamma {
     // A `BTreeMap`, so that `live` lists labels in a deterministic order.
     bindings: BTreeMap<String, Binding>,
-    /// The number of the last fresh label. Never reused.
+    /// The highest number of a fresh label, or of a bound label of that form. Never reused.
     last: u32,
 }
 
@@ -259,11 +259,17 @@ impl Gamma {
     }
 
     /// Bind (`scoped = false`) or Lend (`scoped = true`): `Γ, L : τ = id` or `Γ, L : &τ = id`.
+    /// A label of the fresh form, e.g. `counter-3`, advances the counter past its number, so
+    /// that a run binding the labels of a recording, and going on past it, counts on as the
+    /// recorded run did.
     pub fn bind(&mut self, label: &str, ty: &ResourceType, id: u32, scoped: bool) -> Result<(), Error> {
         if self.bindings.contains_key(label) {
             return Err(Error::AlreadyBound {
                 label: label.to_string(),
             });
+        }
+        if let Some(n) = fresh_number(label, ty) {
+            self.last = self.last.max(n);
         }
         self.bindings.insert(
             label.to_string(),
@@ -478,6 +484,15 @@ impl Gamma {
     }
 }
 
+/// The number of a label of the fresh form for τ, e.g. 3 for `counter-3`.
+fn fresh_number(label: &str, ty: &ResourceType) -> Option<u32> {
+    let n = label.strip_prefix(ty.short_name())?.strip_prefix('-')?;
+    if n.starts_with('0') {
+        return None;
+    }
+    n.parse().ok()
+}
+
 /// The label of the trace's handle value, which must be own or a borrow as the sender's is.
 fn checked_label(handle: &str, borrow: bool, sender: Sender) -> Result<&str, Error> {
     let (is_borrow, label) = split_handle(handle);
@@ -645,6 +660,20 @@ mod tests {
         // As a trace would bind it.
         g.bind("counter-1", &counter(), 1, false).unwrap();
         assert_eq!(g.fresh(&counter()), "counter-2");
+    }
+
+    #[test]
+    fn binding_a_fresh_form_label_advances_the_counter() {
+        let mut g = Gamma::new();
+        // A recording's labels, bound as a replay binds them, even once they are gone.
+        g.bind("session-3", &session(), 1, false).unwrap();
+        g.consume("session-3", &session()).unwrap();
+        assert_eq!(g.fresh(&counter()), "counter-4");
+        // Not other labels, nor numbers of another form, nor smaller ones.
+        for label in ["c", "counter", "counter-x", "counter-07", "session-9", "counter-2"] {
+            g.bind(label, &counter(), 2, false).unwrap();
+        }
+        assert_eq!(g.fresh(&counter()), "counter-5");
     }
 
     #[test]
