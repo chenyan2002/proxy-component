@@ -137,17 +137,17 @@ impl State {
     /// the guest, which the exports component wraps. The drop is a Move to the owner by the side
     /// holding it, which gives its label.
     pub fn generate_record_drop(&self, module_path: &[String], _resource: &str) -> syn::ImplItemFn {
-        let (by, table, sender) = if is_wrapped_module(&module_path[1]) {
-            (quote! { Guest }, quote! { Imports }, quote! { Sender::Guest })
+        let (by, sender) = if is_wrapped_module(&module_path[1]) {
+            (quote! { Guest }, quote! { Sender::Guest })
         } else {
-            (quote! { Host }, quote! { Exports }, quote! { Sender::Host })
+            (quote! { Host }, quote! { Sender::Host })
         };
         parse_quote! {
             unsafe fn resource_from_raw_(handle: *mut Option<Self>) -> Option<Self> {
                 // `None` if `into_inner` moved the resource out, e.g. to pass it on: not a drop.
                 if let Some(res) = *unsafe { Box::from_raw(handle) } {
                     let name = format!("#{}", Relate::synth(&res, #sender).unwrap_handle());
-                    proxy::recorder::record::record(&trace_drop(Party::#by, Table::#table, name));
+                    proxy::recorder::record::record(&trace_drop(Party::#by, name));
                     drop(res);
                 }
                 None

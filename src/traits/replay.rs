@@ -317,12 +317,12 @@ fn end_defs() -> Vec<Item> {
     file.items
 }
 
-/// The trace's `Label` of a label, in replay and fuzz, which write lines.
+/// A label as lines have it, e.g. `#stream-3`, in replay and fuzz, which write lines.
 fn trace_label() -> Item {
     parse_quote! {
         #[allow(dead_code)]
         fn trace_label(label: &str) -> Label {
-            Label { table: TRACE_TABLE, name: format!("#{label}") }
+            format!("#{label}")
         }
     }
 }
@@ -373,11 +373,11 @@ fn replay_stream() -> Vec<Item> {
                             // write; or the trace is cut short, e.g. by a trap.
                             let (ready, _) = writer.write(Vec::new()).await;
                             if let wit_bindgen::StreamResult::Dropped = ready {
-                                proxy::recorder::replay::check(&guest_line(Event::Drop(label)));
+                                proxy::recorder::replay::check(&guest_line(Event::Close(label)));
                             } else {
                                 assert!(
                                     proxy::recorder::replay::trace_cut(),
-                                    "the guest read {label:?} after the trace's last write",
+                                    "the guest read {label} after the trace's last write",
                                 );
                                 std::mem::forget(writer);
                             }
@@ -388,14 +388,14 @@ fn replay_stream() -> Vec<Item> {
                                 let (ready, _) = writer.write(Vec::new()).await;
                                 assert!(
                                     !matches!(ready, wit_bindgen::StreamResult::Dropped),
-                                    "the guest dropped {label:?} before it read {}", chunk.items,
+                                    "the guest dropped {label} before it read {}", chunk.items,
                                 );
                                 trace_reach(line.at).await;
                                 let items: Vec<T> = Replay::replay(&wave_value::<Vec<T>>(&chunk.items));
                                 let rest = writer.write_all(items).await;
-                                assert!(rest.is_empty(), "the guest dropped {label:?} before it read {}", chunk.items);
+                                assert!(rest.is_empty(), "the guest dropped {label} before it read {}", chunk.items);
                             }
-                            Event::Drop(_) => {
+                            Event::Close(_) => {
                                 trace_reach(line.at).await;
                                 return drop(writer);
                             }
@@ -423,13 +423,13 @@ fn replay_stream() -> Vec<Item> {
                                 if !items.is_empty() {
                                     assert!(
                                         proxy::recorder::replay::trace_cut(),
-                                        "the guest wrote to {label:?} after the trace's last read",
+                                        "the guest wrote to {label} after the trace's last read",
                                     );
                                     // Synth, as the trace has no labels for them.
                                     items.relate(Sender::Guest, None);
                                 }
                                 if let wit_bindgen::StreamResult::Dropped = result {
-                                    proxy::recorder::replay::check(&guest_line(Event::Drop(label)));
+                                    proxy::recorder::replay::check(&guest_line(Event::Close(label)));
                                     return;
                                 }
                             }
@@ -441,7 +441,7 @@ fn replay_stream() -> Vec<Item> {
                                 let (ready, _) = self.read(Vec::new()).await;
                                 assert!(
                                     !matches!(ready, wit_bindgen::StreamResult::Dropped),
-                                    "the guest dropped {label:?} before it wrote {}", chunk.items,
+                                    "the guest dropped {label} before it wrote {}", chunk.items,
                                 );
                                 trace_reach(line.at).await;
                                 let expected = wave_value::<Vec<T>>(&chunk.items);
@@ -449,7 +449,7 @@ fn replay_stream() -> Vec<Item> {
                                 let (_, items) = self.read(Vec::with_capacity(count)).await;
                                 items.relate(Sender::Guest, Some(&expected));
                             }
-                            Event::Drop(_) => {
+                            Event::Close(_) => {
                                 trace_reach(line.at).await;
                                 return drop(self);
                             }
@@ -564,7 +564,7 @@ fn fuzz_stream() -> Vec<Item> {
                         while !items.is_empty() {
                             let (ready, _) = writer.write(Vec::new()).await;
                             if let wit_bindgen::StreamResult::Dropped = ready {
-                                proxy::recorder::record::record(&guest_line(Event::Drop(label)));
+                                proxy::recorder::record::record(&guest_line(Event::Close(label)));
                                 return;
                             }
                             let (at, count) = (trace_at(), items.len());
@@ -578,14 +578,14 @@ fn fuzz_stream() -> Vec<Item> {
                                 offset += written;
                             }
                             if let wit_bindgen::StreamResult::Dropped = result {
-                                proxy::recorder::record::record(&guest_line(Event::Drop(label)));
+                                proxy::recorder::record::record(&guest_line(Event::Close(label)));
                                 return;
                             }
                             items = rest;
                         }
                     }
                     drop(writer);
-                    proxy::recorder::record::record(&host_line(Event::Drop(label)));
+                    proxy::recorder::record::record(&host_line(Event::Close(label)));
                 }));
                 reader
             }
@@ -611,7 +611,7 @@ fn fuzz_stream() -> Vec<Item> {
                         // goes on.
                         let (ready, _) = self.read(Vec::new()).await;
                         if let wit_bindgen::StreamResult::Dropped = ready {
-                            proxy::recorder::record::record(&guest_line(Event::Drop(label)));
+                            proxy::recorder::record::record(&guest_line(Event::Close(label)));
                             return;
                         }
                         let at = trace_at();
@@ -623,13 +623,13 @@ fn fuzz_stream() -> Vec<Item> {
                             proxy::recorder::record::record(&host_line_at(at, Event::Read(chunk)));
                         }
                         if let wit_bindgen::StreamResult::Dropped = result {
-                            proxy::recorder::record::record(&guest_line(Event::Drop(label)));
+                            proxy::recorder::record::record(&guest_line(Event::Close(label)));
                             return;
                         }
                         count += 1;
                     }
                     drop(self);
-                    proxy::recorder::record::record(&host_line(Event::Drop(label)));
+                    proxy::recorder::record::record(&host_line(Event::Close(label)));
                 }));
             }
         }
@@ -677,7 +677,7 @@ fn fuzz_future() -> Vec<Item> {
                         proxy::recorder::record::record(&line);
                     } else {
                         drop(self);
-                        proxy::recorder::record::record(&host_line(Event::Drop(label)));
+                        proxy::recorder::record::record(&host_line(Event::Close(label)));
                     }
                 }));
             }

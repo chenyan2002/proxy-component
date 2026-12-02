@@ -21,8 +21,8 @@ impl State {
     ) -> Option<(TokenStream, TokenStream)> {
         let wit_func = self.expect_wit_func(module_path, resource, &sig.ident);
         let ret_ty = get_return_type(&sig.output)?;
-        Some(match wit_func.constructor_resource() {
-            Some(_) => {
+        Some(match wit_func.is_constructor() {
+            true => {
                 let wit = resource::wit_type(self, module_path, resource.unwrap());
                 let ty = resource::ty(&wit);
                 (
@@ -30,7 +30,7 @@ impl State {
                     resource::elab_constructor(&wit, quote! { &__label(&__w, false) }),
                 )
             }
-            None => (gen_ret(&ret_ty), quote! { Replay::replay(&__w) }),
+            false => (gen_ret(&ret_ty), quote! { Replay::replay(&__w) }),
         })
     }
     pub fn generate_fuzz_import_func(
@@ -176,7 +176,7 @@ impl State {
                 }
                 let __label = u.choose(&__live).unwrap().clone();
                 let __at = proxy::conversion::executor::step();
-                let __line = trace_drop(Party::Host, TRACE_TABLE, format!("#{__label}"));
+                let __line = trace_drop(Party::Host, format!("#{__label}"));
                 proxy::recorder::record::record(&Line { at: Some(__at), ..__line });
                 #drop
             });

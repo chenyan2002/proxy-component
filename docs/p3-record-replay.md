@@ -67,9 +67,11 @@ are in [`assets/recorder.wit`](../assets/recorder.wit), implemented by
 | `call`, `started`, `return`, `cancel`, `cancelled` | A call's lifetime, identified by `task-id = (table, id)` |
 | `write`, `read` | Items transferred from host to guest, or guest to host, identified by stream label |
 | `value` | A future's value; `by` identifies its writer |
-| `drop` | A handle's end, attributed to the party that dropped it |
+| `drop` | A resource's drop, attributed to the party that dropped it, identified by its label |
+| `close` | A stream's or future's end dropped, attributed to the party that dropped it |
 
-The `table` is the generated component's: `imports` or `exports`, not the guest's handle table.
+Labels are Γ's, unique in the run (see [Labels](#labels)). Tasks are numbered by the generated
+component that sees the call, its `table`: `imports` or `exports`, not the guest's handle table.
 The numeric `id` is local to that component: `c1, c2, …` for imports and `t1, t2, …` for exports.
 Replay follows each task's or handle's sequence and the step constraints; unrelated lines need
 not be consumed in file order. The trace has no identity for the guest task that caused an import
@@ -84,11 +86,11 @@ host: c1.return get
 guest: c2.call async wasi:clocks/monotonic-clock.wait-for(250000000)
 host: c2.started
 host @4: c2.return ()
-guest: c3.call wasi:http/types/response.new(#fields-2, some(#stream-5), #future-6)
-host: c3.return (#response-3, #future-7)
-guest: t1.return ok(#response-3)
-host @6: #stream-5 --> [97, 115, 107, …]
-guest: drop #stream-5
+guest: c3.call wasi:http/types/response.new(#fields-2, some(#stream-3), #future-4)
+host: c3.return (#response-5, #future-6)
+guest: t1.return ok(#response-5)
+host @6: #stream-3 --> [97, 115, 107, …]
+guest: close #stream-3
 ```
 
 Here `<--` denotes host-produced contents and `-->` host-consumed contents. The example's body
@@ -235,8 +237,7 @@ the handoff to keep their placement adjacent to the run they awaited.
 Guest lines are checked against the corresponding task/handle sequence: the generated code
 relates the guest's values to the trace's line (Check, see [Labels](#labels)), which gives them
 the trace's labels, then the recorder requires the lines to be equal. Mismatches report expected
-and actual events; `finish` checks for unconsumed lines, except host
-drops of its own resources, which require no replay action. These checks detect differences
+and actual events; `finish` checks for unconsumed lines. These checks detect differences
 visible to the trace, not every possible internal guest difference. A stall may surface as a
 runtime deadlock. Cut traces use a weaker policy, described below.
 

@@ -5,15 +5,16 @@ package proxy:recorder@0.1.0;
 interface types {
   enum party { host, guest }
 
-  // The generated component that numbers a handle or a task.
+  // The generated component that numbers a call: the exports component the host's calls of
+  // exports, and the imports component the guest's calls of imports.
   enum table { imports, exports }
 
   // A call, numbered in order by the component that sees it.
   record task-id { table: table, id: u32 }
 
-  // A handle, by its label, e.g. `#stream-7`, which Γ binds (see `docs/replay-labels.md`), and
-  // the generated component that keeps its proxy's end.
-  record label { table: table, name: string }
+  // A resource, stream or future, by its label, e.g. `#stream-7`, which Γ binds for the whole
+  // run (see `docs/replay-labels.md`).
+  type label = string;
 
   record call { id: task-id, is-async: bool, %func: string, args: list<string> }
   record return-value { id: task-id, value: option<string> }
@@ -36,8 +37,10 @@ interface types {
     // the host writes, before the guest can read it; the guest may drop its end instead, which
     // isn't recorded. If the guest wrote it, the line is recorded when the host reads it.
     value(future-value),
-    // `by` is who dropped it.
+    // A resource's drop; `by` is who dropped it.
     drop(label),
+    // The drop of an end of a stream or future; `by` is who dropped theirs.
+    close(label),
   }
 
   // `at` is the step of a host line the guest observes outside its calls.

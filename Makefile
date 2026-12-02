@@ -103,7 +103,7 @@ test-fixture:
 	! $(WASMTIME) --invoke 'start()' composed.wasm < $(FIXTURE_OUT)/swapped.out 2> $(FIXTURE_OUT)/swapped.err
 	grep -q '#counter-5 is bound at test:host/types@0.1.0.counter (the host.s), used at test:guest/tally@0.1.0.counter (the guest.s)' $(FIXTURE_OUT)/swapped.err
 	# A session moved back to the guest is no longer the host's to drop.
-	sed -e 's/{"Drop":{"table":"Exports","name":"#session-4"}}/{"Drop":{"table":"Exports","name":"#session-10"}}/' \
+	sed -e 's/{"Drop":"#session-4"}/{"Drop":"#session-10"}/' \
 	    $(FIXTURE_OUT)/trace.out > $(FIXTURE_OUT)/moved.out
 	! $(WASMTIME) --invoke 'start()' composed.wasm < $(FIXTURE_OUT)/moved.out 2> $(FIXTURE_OUT)/moved.err
 	grep -q '#session-10 is not bound' $(FIXTURE_OUT)/moved.err

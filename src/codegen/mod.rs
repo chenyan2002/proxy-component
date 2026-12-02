@@ -569,16 +569,12 @@ enum HasExecutor {
     Imports,
 }
 
-/// Items for the jobs of replay and fuzz modes, which differ by where the jobs run: the table
-/// whose component keeps the proxy's ends of the streams and futures its lines are about; and
-/// `trace_at`, the step in which a job makes a host line, and `trace_reach`, which waits for it
-/// in replay.
+/// Items for the jobs of replay and fuzz modes, which differ by where the jobs run: `trace_at`,
+/// the step in which a job makes a host line, and `trace_reach`, which waits for it in replay.
 fn job_defs(mode: &Mode, has_executor: Option<HasExecutor>) -> Vec<Item> {
     let file: File = match has_executor {
         // The imports component's jobs run in the executor: a line's step is the executor's run.
         Some(HasExecutor::Exports) => parse_quote! {
-            #[allow(dead_code)]
-            const TRACE_TABLE: Table = Table::Imports;
             #[allow(dead_code)]
             fn trace_at() -> u32 { current_step() }
             #[allow(dead_code)]
@@ -591,8 +587,6 @@ fn job_defs(mode: &Mode, has_executor: Option<HasExecutor>) -> Vec<Item> {
         // The exports component's jobs run on the task of `start`: a line's step is the last
         // step, which replay's waits for.
         Some(HasExecutor::Imports) => parse_quote! {
-            #[allow(dead_code)]
-            const TRACE_TABLE: Table = Table::Exports;
             #[allow(dead_code)]
             fn trace_at() -> u32 { proxy::conversion::executor::current_step() }
             #[allow(dead_code)]
@@ -688,8 +682,10 @@ fn record_defs(has_executor: Option<HasExecutor>) -> Vec<Item> {
         // The imports component, whose executor awaits the host's async calls, and runs the
         // pumps, which record in the step of its run.
         Some(HasExecutor::Exports) => parse_quote! {
+            /// Whether this is the imports component, which the guest calls, rather than the
+            /// exports component, which the host calls.
             #[allow(dead_code)]
-            const TRACE_TABLE: Table = Table::Imports;
+            const IS_IMPORTS: bool = true;
             #[allow(dead_code)]
             fn trace_at() -> u32 { current_step() }
             /// The host's result of an async call: at once, if it is ready on the first poll, so
@@ -716,7 +712,7 @@ fn record_defs(has_executor: Option<HasExecutor>) -> Vec<Item> {
         // the task of the call, and record in the last step, as fuzz mode's jobs there do.
         Some(HasExecutor::Imports) => parse_quote! {
             #[allow(dead_code)]
-            const TRACE_TABLE: Table = Table::Exports;
+            const IS_IMPORTS: bool = false;
             #[allow(dead_code)]
             fn trace_at() -> u32 { proxy::conversion::executor::current_step() }
             thread_local! {
@@ -857,8 +853,7 @@ fn trace_defs(mode: &Mode) -> Vec<Item> {
             Line { by, at: None, event: Event::Return(ret) }
         }
         #[allow(dead_code)]
-        fn trace_drop(by: Party, table: Table, name: String) -> Line {
-            let label = Label { table, name };
+        fn trace_drop(by: Party, label: Label) -> Line {
             Line { by, at: None, event: Event::Drop(label) }
         }
         /// The value of the `return` among the host's answers to a call.

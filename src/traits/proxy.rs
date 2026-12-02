@@ -391,7 +391,7 @@ fn pump_defs(has_streams: bool, has_futures: bool) -> Vec<Item> {
         /// Whether the caller of the call sends the value, rather than the callee: the guest's
         /// imports component, and the host's exports component, which call.
         fn sent_by_caller(sender: Party) -> bool {
-            matches!(TRACE_TABLE, Table::Imports) == matches!(sender, Party::Guest)
+            IS_IMPORTS == matches!(sender, Party::Guest)
         }
         /// Γ's sender of a value `sender` sends.
         fn trace_sender(sender: Party) -> Sender {
@@ -401,8 +401,8 @@ fn pump_defs(has_streams: bool, has_futures: bool) -> Vec<Item> {
             }
         }
         /// The label of a stream or future `kind` the proxy receives from `sender`, whose
-        /// end that's related is `related` (see `pump_defs` in the generator): the `Label` its
-        /// pump's lines have, and its own label and τ, which the pump consumes.
+        /// end that's related is `related` (see `pump_defs` in the generator): as its pump's
+        /// lines have it, e.g. `#stream-3`, and as Γ has it, with its τ, which the pump consumes.
         fn pump_label(kind: &str, related: u32, sender: Party) -> (Label, String, proxy::util::gamma::ResourceType) {
             let ty = __end_ty(kind, trace_sender(sender));
             let label = end_label(related, || {
@@ -410,7 +410,7 @@ fn pump_defs(has_streams: bool, has_futures: bool) -> Vec<Item> {
                 proxy::util::gamma::bind(&label, &ty, related, false);
                 label
             });
-            (Label { table: TRACE_TABLE, name: format!("#{label}") }, label, ty)
+            (format!("#{label}"), label, ty)
         }
         /// The trace form of a value `sender` sends, e.g. an item of a stream.
         fn pump_wave<T: Relate>(value: &T, sender: Party) -> String {
@@ -455,7 +455,7 @@ fn pump_defs(has_streams: bool, has_futures: bool) -> Vec<Item> {
             {
                 let receiver = trace_receiver(sender);
                 let dropped = |by: Party| {
-                    proxy::recorder::record::record(&pump_line(by, trace_at(), Event::Drop(label.clone())));
+                    proxy::recorder::record::record(&pump_line(by, trace_at(), Event::Close(label.clone())));
                 };
                 loop {
                     let (ready, _) = to.write(Vec::new()).await;

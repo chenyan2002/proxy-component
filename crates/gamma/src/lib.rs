@@ -18,7 +18,8 @@ pub enum Owner {
     Guest,
 }
 
-/// τ: a resource type of the guest's world. Both fields matter: a guest that imports and
+/// τ: a resource type of the guest's world, or `stream` or `future`, whose owner made it and
+/// keeps its writable end (see `docs/replay-labels.md`). Both fields matter: a guest that imports and
 /// exports the same interface has two types with each name.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct ResourceType {

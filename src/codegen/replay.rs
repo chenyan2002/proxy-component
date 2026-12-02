@@ -80,12 +80,12 @@ impl State {
             quote! { trace_return_value(__answers) }
         };
         let ret = if let Some(ret_ty) = ret_ty {
-            let elab = match wit_func.constructor_resource() {
-                Some(_) => {
+            let elab = match wit_func.is_constructor() {
+                true => {
                     let wit = resource::wit_type(self, module_path, resource.unwrap());
                     resource::elab_constructor(&wit, quote! { &__label(&__val, false) })
                 }
-                None => quote! { Replay::replay(&__val) },
+                false => quote! { Replay::replay(&__val) },
             };
             quote! {
                 let __wave = __wave.unwrap_or_else(|| {
@@ -125,10 +125,10 @@ impl State {
         let ty = self.resource_ty(module_path, resource);
         let on_drop = match self.mode {
             Mode::Replay => quote! {
-                proxy::recorder::replay::check(&trace_drop(Party::Guest, Table::Imports, __name));
+                proxy::recorder::replay::check(&trace_drop(Party::Guest, __name));
             },
             Mode::Fuzz => quote! {
-                proxy::recorder::record::record(&trace_drop(Party::Guest, Table::Imports, __name));
+                proxy::recorder::record::record(&trace_drop(Party::Guest, __name));
             },
             Mode::Dialog => quote! {
                 proxy::util::dialog::print(0, &format!("drop {__name}"));
@@ -214,7 +214,7 @@ impl State {
             let call = self.start_call(&func, args, quote! {}, after);
             quote! { #display_name => { #call } }
         });
-        let drop = self.drop_guest_resource(quote! { &__drop_label(&label.name) });
+        let drop = self.drop_guest_resource(quote! { &__drop_label(&label) });
         self.generate_start(
             sig,
             quote! {

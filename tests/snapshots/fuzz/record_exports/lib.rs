@@ -546,11 +546,7 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                         }
                         let __label = u.choose(&__live).unwrap().clone();
                         let __at = proxy::conversion::executor::step();
-                        let __line = trace_drop(
-                            Party::Host,
-                            TRACE_TABLE,
-                            format!("#{__label}"),
-                        );
+                        let __line = trace_drop(Party::Host, format!("#{__label}"));
                         proxy::recorder::record::record(
                             &Line { at: Some(__at), ..__line },
                         );
@@ -2094,8 +2090,7 @@ fn trace_return(by: Party, id: TaskId, value: Option<String>) -> Line {
     }
 }
 #[allow(dead_code)]
-fn trace_drop(by: Party, table: Table, name: String) -> Line {
-    let label = Label { table, name };
+fn trace_drop(by: Party, label: Label) -> Line {
     Line {
         by,
         at: None,
@@ -2143,8 +2138,6 @@ impl Drop for TraceCancel {
         }
     }
 }
-#[allow(dead_code)]
-const TRACE_TABLE: Table = Table::Exports;
 #[allow(dead_code)]
 fn trace_at() -> u32 {
     proxy::conversion::executor::current_step()

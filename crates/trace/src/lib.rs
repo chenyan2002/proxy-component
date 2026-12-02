@@ -38,7 +38,7 @@ impl Event {
         match self {
             Event::Write(chunk) | Event::Read(chunk) => Some(&chunk.stream),
             Event::Value(value) => Some(&value.future),
-            Event::Drop(label) => Some(label),
+            Event::Drop(label) | Event::Close(label) => Some(label),
             _ => None,
         }
     }
@@ -72,21 +72,12 @@ impl Line {
                 .is_some_and(|id| id.table == Table::Imports)
     }
     /// Whether the line is one the host performs from the exports component, which replay's
-    /// `start` performs: an export call, or the host's drop of a resource of the guest. The
-    /// host's drops of its own resources, in the imports table, the guest doesn't see; replay has
-    /// nothing to do for them.
+    /// `start` performs: an export call, or the host's drop of a resource, which is the guest's:
+    /// Γ ends the binding of a resource that moves back to its owner, so a trace has no drop by
+    /// the owner (see `docs/replay-labels.md`). Not the `close` of a stream's or future's end,
+    /// which the job that keeps it performs.
     pub fn is_start_line(&self) -> bool {
-        self.by == Party::Host
-            && match &self.event {
-                Event::Call(_) => true,
-                // Not a stream's or future's end, which the job that keeps it drops.
-                Event::Drop(label) => {
-                    label.table == Table::Exports
-                        && !label.name.starts_with("#stream-")
-                        && !label.name.starts_with("#future-")
-                }
-                _ => false,
-            }
+        self.by == Party::Host && matches!(self.event, Event::Call(_) | Event::Drop(_))
     }
     /// Whether the line is about `key`: a line of the task, or of the stream or future.
     pub fn is_about(&self, key: &LineKey) -> bool {
@@ -148,15 +139,6 @@ impl fmt::Display for TaskId {
     }
 }
 
-impl fmt::Display for Label {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.table {
-            Table::Imports => write!(f, "{}", self.name),
-            Table::Exports => write!(f, "{} (exports)", self.name),
-        }
-    }
-}
-
 /// An event as text, after the party that did it (see `Line`'s): a call's, by its task, e.g.
 /// `t1.call run(#request-1)` or `c2.return ok`, and a copy's by the direction its data moves
 /// for that party, `<--` into the stream or future, `-->` out of it, e.g. the host's write
@@ -183,6 +165,7 @@ impl fmt::Display for Event {
             Event::Read(Chunk { stream, items }) => write!(f, "{stream} --> {items}"),
             Event::Value(FutureValue { future, value }) => write!(f, "{future} <-- {value}"),
             Event::Drop(handle) => write!(f, "drop {handle}"),
+            Event::Close(handle) => write!(f, "close {handle}"),
         }
     }
 }
@@ -272,15 +255,11 @@ impl Replay {
             LineKey::Handle(_) => line.by == Party::Guest && line.is_about(key),
         })
     }
-    /// Checks that replay reached every line, once it is done: all but the host's drops of its
-    /// own resources, which replay has nothing to do for.
+    /// Checks that replay reached every line, once it is done.
     ///
     /// Panics on the first line it didn't reach.
     pub fn finish(&self) {
-        let missed = self.pending().find(|(_, line)| {
-            line.by == Party::Guest || line.is_start_line() || !matches!(line.event, Event::Drop(_))
-        });
-        if let Some((_, line)) = missed {
+        if let Some((_, line)) = self.pending().next() {
             panic!("the trace has `{line}`, which replay didn't reach");
         }
     }
@@ -303,10 +282,8 @@ impl Replay {
             None => self.pending().find(|(_, line)| line.by == Party::Guest),
         };
         let Some((idx, expected)) = found else {
-            let late = |label: &Label| {
-                ["#stream-", "#future-"].iter().any(|kind| label.name.starts_with(kind))
-            };
-            if self.cut && actual.event.handle().is_some_and(late) {
+            let late = matches!(actual.event, Event::Close(_) | Event::Value(_));
+            if self.cut && late {
                 return Vec::new();
             }
             panic!("the guest did `{actual}`, which the trace doesn't have");
@@ -378,10 +355,7 @@ mod tests {
             line(Party::Guest, ret(t1, None)),
             line(
                 Party::Host,
-                Event::Drop(Label {
-                    table: Table::Exports,
-                    name: "#session-1".to_string(),
-                }),
+                Event::Drop("#session-1".to_string()),
             ),
         ])
     }
@@ -426,13 +400,10 @@ mod tests {
                 "guest: c1.call get(1)",
                 "host: c1.return \"a\"",
                 "guest: t1.return ()",
-                "host: drop #session-1 (exports)",
+                "host: drop #session-1",
             ]
         );
-        let label = |name: &str| Label {
-            table: Table::Imports,
-            name: name.to_string(),
-        };
+        let label = |name: &str| name.to_string();
         let chunk = |name: &str, items: &str| Chunk {
             stream: label(name),
             items: items.to_string(),
@@ -448,6 +419,7 @@ mod tests {
                     value: "ok".to_string(),
                 }),
             ),
+            line(Party::Guest, Event::Close("#stream-6".to_string())),
         ];
         let lines: Vec<_> = copies.iter().map(Line::to_string).collect();
         assert_eq!(
@@ -457,6 +429,7 @@ mod tests {
                 "host: #stream-6 <-- [52]",
                 "host: #stream-3 --> [97]",
                 "guest: #future-4 <-- ok",
+                "guest: close #stream-6",
             ]
         );
     }
@@ -497,19 +470,6 @@ mod tests {
     }
 
     #[test]
-    fn host_drops_of_mocks() {
-        let mock = Label {
-            table: Table::Imports,
-            name: "#counter-1".to_string(),
-        };
-        let trace = Trace(vec![line(Party::Host, Event::Drop(mock))]);
-        let mut replay = Replay::new(trace);
-        // Neither `start`'s, nor needed.
-        assert_eq!(replay.next_host_line(), None);
-        replay.finish();
-    }
-
-    #[test]
     fn expect_guest_line() {
         let trace = p2_trace();
         let mut replay = Replay::new(trace.clone());
@@ -521,10 +481,7 @@ mod tests {
         assert_eq!(replay.expect_guest_line(&LineKey::Task(c1)), None);
         assert_eq!(replay.expect_guest_line(&LineKey::Task(t1)), Some(trace.0[3].clone()));
         // Only the guest's lines of a handle: the host's drop of `#session-1` is `start`'s.
-        let session = Label {
-            table: Table::Exports,
-            name: "#session-1".to_string(),
-        };
+        let session = "#session-1".to_string();
         assert_eq!(replay.expect_guest_line(&LineKey::Handle(session)), None);
     }
 
@@ -532,10 +489,7 @@ mod tests {
     fn labels_reused_after_their_binding() {
         // A label names another session once the first one's binding ends (see
         // `docs/replay-labels.md`): each line matches the next pending line about it.
-        let session = |name: &str| Label {
-            table: Table::Exports,
-            name: name.to_string(),
-        };
+        let session = |name: &str| name.to_string();
         let (t1, t2) = (task(Table::Exports, 1), task(Table::Exports, 2));
         let trace = Trace(vec![
             line(Party::Host, call(t1, "new", &[])),
@@ -569,11 +523,8 @@ mod tests {
     #[test]
     fn cut_traces_lack_the_guests_last_copies() {
         let t1 = task(Table::Exports, 1);
-        let stream = Label {
-            table: Table::Imports,
-            name: "#stream-3".to_string(),
-        };
-        let drop = line(Party::Guest, Event::Drop(stream));
+        let stream = "#stream-3".to_string();
+        let drop = line(Party::Guest, Event::Close(stream));
         // The run trapped during `t1`, before the host saw the guest's drop of its stream.
         let mut replay = Replay::new(Trace(vec![line(Party::Host, call(t1, "run", &[]))]));
         assert!(replay.is_cut());

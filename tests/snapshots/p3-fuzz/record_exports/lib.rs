@@ -719,10 +719,7 @@ fn guest_end(kind: &str, handle: u32) -> (String, proxy::util::gamma::ResourceTy
 }
 #[allow(dead_code)]
 fn trace_label(label: &str) -> Label {
-    Label {
-        table: TRACE_TABLE,
-        name: format!("#{label}"),
-    }
+    format!("#{label}")
 }
 /// A host line, in step `at`, in which its job made it, e.g. issued the write the guest
 /// read; or, by default, in the current one.
@@ -779,7 +776,7 @@ where
                             let (ready, _) = writer.write(Vec::new()).await;
                             if let wit_bindgen::StreamResult::Dropped = ready {
                                 proxy::recorder::record::record(
-                                    &guest_line(Event::Drop(label)),
+                                    &guest_line(Event::Close(label)),
                                 );
                                 return;
                             }
@@ -802,7 +799,7 @@ where
                             }
                             if let wit_bindgen::StreamResult::Dropped = result {
                                 proxy::recorder::record::record(
-                                    &guest_line(Event::Drop(label)),
+                                    &guest_line(Event::Close(label)),
                                 );
                                 return;
                             }
@@ -810,7 +807,7 @@ where
                         }
                     }
                     drop(writer);
-                    proxy::recorder::record::record(&host_line(Event::Drop(label)));
+                    proxy::recorder::record::record(&host_line(Event::Close(label)));
                 },
             ),
         );
@@ -838,7 +835,7 @@ where
                         let (ready, _) = self.read(Vec::new()).await;
                         if let wit_bindgen::StreamResult::Dropped = ready {
                             proxy::recorder::record::record(
-                                &guest_line(Event::Drop(label)),
+                                &guest_line(Event::Close(label)),
                             );
                             return;
                         }
@@ -861,14 +858,14 @@ where
                         }
                         if let wit_bindgen::StreamResult::Dropped = result {
                             proxy::recorder::record::record(
-                                &guest_line(Event::Drop(label)),
+                                &guest_line(Event::Close(label)),
                             );
                             return;
                         }
                         count += 1;
                     }
                     drop(self);
-                    proxy::recorder::record::record(&host_line(Event::Drop(label)));
+                    proxy::recorder::record::record(&host_line(Event::Close(label)));
                 },
             ),
         );
@@ -932,7 +929,7 @@ where
                         proxy::recorder::record::record(&line);
                     } else {
                         drop(self);
-                        proxy::recorder::record::record(&host_line(Event::Drop(label)));
+                        proxy::recorder::record::record(&host_line(Event::Close(label)));
                     }
                 },
             ),
@@ -1613,8 +1610,7 @@ fn trace_return(by: Party, id: TaskId, value: Option<String>) -> Line {
     }
 }
 #[allow(dead_code)]
-fn trace_drop(by: Party, table: Table, name: String) -> Line {
-    let label = Label { table, name };
+fn trace_drop(by: Party, label: Label) -> Line {
     Line {
         by,
         at: None,
@@ -1662,8 +1658,6 @@ impl Drop for TraceCancel {
         }
     }
 }
-#[allow(dead_code)]
-const TRACE_TABLE: Table = Table::Exports;
 #[allow(dead_code)]
 fn trace_at() -> u32 {
     proxy::conversion::executor::current_step()

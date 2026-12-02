@@ -346,9 +346,7 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                     }
                 }
                 Event::Drop(label) => {
-                    let (__ty, __id) = proxy::util::gamma::take(
-                        &__drop_label(&label.name),
-                    );
+                    let (__ty, __id) = proxy::util::gamma::take(&__drop_label(&label));
                     #[allow(unreachable_patterns)]
                     match __ty.name.as_str() {
                         "test:guest/api@0.1.0.session" if matches!(
@@ -367,7 +365,7 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                             __fail(
                                 format!(
                                     "#{} is a {}, which the host can't drop", & __drop_label(&
-                                    label.name), __ty.name
+                                    label), __ty.name
                                 ),
                             )
                         }
@@ -1565,8 +1563,7 @@ fn trace_return(by: Party, id: TaskId, value: Option<String>) -> Line {
     }
 }
 #[allow(dead_code)]
-fn trace_drop(by: Party, table: Table, name: String) -> Line {
-    let label = Label { table, name };
+fn trace_drop(by: Party, label: Label) -> Line {
     Line {
         by,
         at: None,
@@ -1607,8 +1604,6 @@ impl Drop for TraceCancel {
         }
     }
 }
-#[allow(dead_code)]
-const TRACE_TABLE: Table = Table::Exports;
 #[allow(dead_code)]
 fn trace_at() -> u32 {
     proxy::conversion::executor::current_step()

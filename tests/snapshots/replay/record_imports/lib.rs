@@ -308,9 +308,7 @@ impl exports::test::host::types::GuestCounter for MockedResource {
                     None,
                 );
                 let __name = format!("#{}", __v.unwrap_handle());
-                proxy::recorder::replay::check(
-                    &trace_drop(Party::Guest, Table::Imports, __name),
-                );
+                proxy::recorder::replay::check(&trace_drop(Party::Guest, __name));
             }
         }
         None
@@ -1384,8 +1382,7 @@ fn trace_return(by: Party, id: TaskId, value: Option<String>) -> Line {
     }
 }
 #[allow(dead_code)]
-fn trace_drop(by: Party, table: Table, name: String) -> Line {
-    let label = Label { table, name };
+fn trace_drop(by: Party, label: Label) -> Line {
     Line {
         by,
         at: None,
@@ -1426,8 +1423,6 @@ impl Drop for TraceCancel {
         }
     }
 }
-#[allow(dead_code)]
-const TRACE_TABLE: Table = Table::Imports;
 #[allow(dead_code)]
 fn trace_at() -> u32 {
     current_step()

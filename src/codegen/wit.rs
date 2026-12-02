@@ -22,8 +22,6 @@ pub struct WitFunc {
     /// The name traces use, e.g. `ns:pkg/iface@0.1.0.func`, `ns:pkg/iface/res@0.1.0.func` for a
     /// method or static function, or `new ns:pkg/iface/res@0.1.0` for a constructor
     pub display_name: String,
-    /// The WIT name of the resource of a constructor, method or static function
-    pub resource: Option<String>,
     /// The WIT types of the parameters, without a method's `self`, e.g. `list<u8>`
     pub params: Vec<String>,
     /// Whether each parameter, without a method's `self`, is a borrow handle itself, e.g.
@@ -46,14 +44,11 @@ impl WitFunc {
             .map(|(arg, _)| &arg.ident)
             .collect()
     }
-    /// In virtualized components, constructors return `Self`, i.e. `MockedResource`, so
-    /// type-directed traits like `Dialog` or `Arbitrary` cannot recover the resource name.
-    /// Returns the name to patch into the `MockedResource`, if this is a constructor.
-    pub fn constructor_resource(&self) -> Option<&str> {
-        match self.kind {
-            Some(ResourceFuncKind::Constructor) => self.resource.as_deref(),
-            _ => None,
-        }
+    /// Whether this is a constructor, which, in virtualized components, returns `Self`, i.e.
+    /// `MockedResource`: its result is a fresh mock, bound at the resource's type (see
+    /// `resource::elab_constructor`), rather than a value type-directed traits make.
+    pub fn is_constructor(&self) -> bool {
+        matches!(self.kind, Some(ResourceFuncKind::Constructor))
     }
 }
 
@@ -293,7 +288,6 @@ impl State {
         Some(WitFunc {
             kind,
             display_name,
-            resource,
             params: params
                 .iter()
                 .map(|param| self.type_name(&param.ty))

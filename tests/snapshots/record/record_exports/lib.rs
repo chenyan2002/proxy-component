@@ -237,9 +237,7 @@ impl exports::test::guest::api::GuestSession for wrapped_test::guest::api::Sessi
             let name = format!(
                 "#{}", Relate::synth(& res, Sender::Host).unwrap_handle()
             );
-            proxy::recorder::record::record(
-                &trace_drop(Party::Host, Table::Exports, name),
-            );
+            proxy::recorder::record::record(&trace_drop(Party::Host, name));
             drop(res);
         }
         None
@@ -316,9 +314,7 @@ impl exports::test::guest::tally::GuestCounter for wrapped_test::guest::tally::C
             let name = format!(
                 "#{}", Relate::synth(& res, Sender::Host).unwrap_handle()
             );
-            proxy::recorder::record::record(
-                &trace_drop(Party::Host, Table::Exports, name),
-            );
+            proxy::recorder::record::record(&trace_drop(Party::Host, name));
             drop(res);
         }
         None
@@ -2301,8 +2297,7 @@ fn trace_return(by: Party, id: TaskId, value: Option<String>) -> Line {
     }
 }
 #[allow(dead_code)]
-fn trace_drop(by: Party, table: Table, name: String) -> Line {
-    let label = Label { table, name };
+fn trace_drop(by: Party, label: Label) -> Line {
     Line {
         by,
         at: None,
@@ -2381,7 +2376,7 @@ thread_local! {
     };
 }
 #[allow(dead_code)]
-const TRACE_TABLE: Table = Table::Exports;
+const IS_IMPORTS: bool = false;
 #[allow(dead_code)]
 fn trace_at() -> u32 {
     proxy::conversion::executor::current_step()

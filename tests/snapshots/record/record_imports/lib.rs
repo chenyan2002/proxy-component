@@ -282,9 +282,7 @@ impl exports::wrapped_test::host::types::GuestCounter for test::host::types::Cou
             let name = format!(
                 "#{}", Relate::synth(& res, Sender::Guest).unwrap_handle()
             );
-            proxy::recorder::record::record(
-                &trace_drop(Party::Guest, Table::Imports, name),
-            );
+            proxy::recorder::record::record(&trace_drop(Party::Guest, name));
             drop(res);
         }
         None
@@ -2103,8 +2101,7 @@ fn trace_return(by: Party, id: TaskId, value: Option<String>) -> Line {
     }
 }
 #[allow(dead_code)]
-fn trace_drop(by: Party, table: Table, name: String) -> Line {
-    let label = Label { table, name };
+fn trace_drop(by: Party, label: Label) -> Line {
     Line {
         by,
         at: None,
@@ -2156,8 +2153,10 @@ thread_local! {
     static SENDER : std::cell::Cell < Party > = const { std::cell::Cell::new(Party::Host)
     };
 }
+/// Whether this is the imports component, which the guest calls, rather than the
+/// exports component, which the host calls.
 #[allow(dead_code)]
-const TRACE_TABLE: Table = Table::Imports;
+const IS_IMPORTS: bool = true;
 #[allow(dead_code)]
 fn trace_at() -> u32 {
     current_step()

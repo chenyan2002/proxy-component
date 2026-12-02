@@ -3,7 +3,7 @@
 {"by":"Host","at":null,"event":{"Return":{"id":{"table":"Imports","id":1},"value":null}}}
 {"by":"Guest","at":null,"event":{"Call":{"id":{"table":"Imports","id":2},"is_async":false,"func":"test:host/types@0.1.0.open","args":["\"tmp\""]}}}
 {"by":"Host","at":null,"event":{"Return":{"id":{"table":"Imports","id":2},"value":"ok(#t)"}}}
-{"by":"Guest","at":null,"event":{"Drop":{"table":"Imports","name":"#t"}}}
+{"by":"Guest","at":null,"event":{"Drop":"#t"}}
 {"by":"Guest","at":null,"event":{"Call":{"id":{"table":"Imports","id":3},"is_async":false,"func":"test:host/types/counter@0.1.0.get","args":["#borrow-c"]}}}
 {"by":"Host","at":null,"event":{"Return":{"id":{"table":"Imports","id":3},"value":"7"}}}
 {"by":"Guest","at":null,"event":{"Return":{"id":{"table":"Exports","id":1},"value":"[7, 0, 0, 0]"}}}
@@ -12,7 +12,7 @@
 {"by":"Host","at":null,"event":{"Return":{"id":{"table":"Imports","id":4},"value":null}}}
 {"by":"Guest","at":null,"event":{"Call":{"id":{"table":"Imports","id":5},"is_async":false,"func":"test:host/types@0.1.0.open","args":["\"tmp\""]}}}
 {"by":"Host","at":null,"event":{"Return":{"id":{"table":"Imports","id":5},"value":"ok(#t)"}}}
-{"by":"Guest","at":null,"event":{"Drop":{"table":"Imports","name":"#t"}}}
+{"by":"Guest","at":null,"event":{"Drop":"#t"}}
 {"by":"Guest","at":null,"event":{"Call":{"id":{"table":"Imports","id":6},"is_async":false,"func":"test:host/types/counter@0.1.0.get","args":["#borrow-c"]}}}
 {"by":"Host","at":null,"event":{"Return":{"id":{"table":"Imports","id":6},"value":"8"}}}
 {"by":"Guest","at":null,"event":{"Return":{"id":{"table":"Exports","id":2},"value":"[8, 0, 0, 0]"}}}
