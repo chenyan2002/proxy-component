@@ -1,16 +1,20 @@
 //! `Generate`: fuzz's values for what the host sends, in trace form (see
-//! `docs/replay-labels.md`). Labels are chosen without touching Γ: a host resource gets a fresh
-//! label, and a guest resource one of the live labels the call hasn't used. The call then
-//! elaborates the values with `ToRust`, as replay does.
+//! `docs/replay-labels.md`). Labels are chosen without touching Γ: a host resource, stream or
+//! future gets a fresh label, and a guest resource one of the live labels the call hasn't used.
+//! The call then elaborates the values with `Replay`, as replay does. What the host writes to a
+//! stream or future it makes is generated with it, and kept for its job, by its label.
+use crate::codegen::State;
 use crate::codegen::util::make_path;
 use crate::codegen::wit::WitType;
 use crate::traits::{Trait, resource};
 use quote::{format_ident, quote};
 use syn::{Item, ItemEnum, ItemStruct, parse_quote};
 
-pub struct FuzzTrait;
+pub struct FuzzTrait<'a> {
+    pub state: &'a State,
+}
 
-impl Trait for FuzzTrait {
+impl Trait for FuzzTrait<'_> {
     fn resource_trait(
         &self,
         module_path: &[String],
@@ -159,6 +163,33 @@ impl Trait for FuzzTrait {
                     Ok(__handle_value(borrow, &label))
                 }
             }
+            thread_local! {
+                // The run's seed, which `fuzz_data` hashes with its text, so that runs differ.
+                static FUZZ_SEED: u64 = {
+                    let random = proxy::util::debug::get_random();
+                    u64::from_le_bytes(random[..8].try_into().unwrap())
+                };
+            }
+            /// Fuzz data drawn from `text`, e.g. a call's arguments: the same for the same text
+            /// in a run, so that the host answers alike, and different in another run. The
+            /// text's hash seeds splitmix64, which makes as much data as `get-random` gives.
+            #[allow(dead_code)]
+            fn fuzz_data(text: &str) -> Vec<u8> {
+                use std::hash::{Hash, Hasher};
+                let mut hasher = std::hash::DefaultHasher::new();
+                FUZZ_SEED.with(|seed| seed.hash(&mut hasher));
+                text.hash(&mut hasher);
+                let mut state = hasher.finish();
+                (0..128)
+                    .flat_map(|_| {
+                        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+                        let mut z = state;
+                        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+                        (z ^ (z >> 31)).to_le_bytes()
+                    })
+                    .collect()
+            }
             /// Generates a value of the type in trace form. Its labels are chosen, not yet bound:
             /// Γ changes only when the call elaborates the value.
             trait Generate: ValueTyped {
@@ -217,6 +248,7 @@ impl Trait for FuzzTrait {
             }
         };
         let mut items = file.items;
+        items.extend(self.async_defs());
         for n in 1..=8 {
             let tys: Vec<_> = (0..n).map(|i| format_ident!("T{i}")).collect();
             items.push(parse_quote! {
@@ -228,6 +260,66 @@ impl Trait for FuzzTrait {
                 }
             });
         }
+        items
+    }
+}
+
+impl FuzzTrait<'_> {
+    /// `Generate` for streams, futures and error-contexts. A stream or future gets a fresh
+    /// label, of the host's, and what the host writes to it: chunks of items, or a value, in
+    /// trace form, which its job, which `Replay` makes, takes by the label.
+    fn async_defs(&self) -> Vec<Item> {
+        let mut items = Vec::new();
+        if self.state.has_streams {
+            let file: syn::File = parse_quote! {
+                thread_local! {
+                    // The chunks the host writes to each stream it makes, by label.
+                    static FUZZ_CHUNKS: std::cell::RefCell<std::collections::HashMap<String, Vec<Vec<Value>>>> =
+                        std::cell::RefCell::new(std::collections::HashMap::new());
+                }
+                impl<T: Generate + 'static> Generate for wit_bindgen::StreamReader<T> {
+                    fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+                        let label = proxy::util::gamma::fresh(&__end_ty("stream", Sender::Host));
+                        let len = g.u.int_in_range(0..=4usize)?;
+                        let chunks = (0..len)
+                            .map(|_| {
+                                let len = g.u.int_in_range(0..=8usize)?;
+                                (0..len).map(|_| T::generate(g)).collect::<Result<Vec<_>>>()
+                            })
+                            .collect::<Result<Vec<_>>>()?;
+                        FUZZ_CHUNKS.with_borrow_mut(|all| all.insert(label.clone(), chunks));
+                        Ok(__handle_value(false, &label))
+                    }
+                }
+            };
+            items.extend(file.items);
+        }
+        if self.state.has_futures {
+            let file: syn::File = parse_quote! {
+                thread_local! {
+                    // The value the host writes to each future it makes, by label.
+                    static FUZZ_VALUES: std::cell::RefCell<std::collections::HashMap<String, Value>> =
+                        std::cell::RefCell::new(std::collections::HashMap::new());
+                }
+                impl<T: Generate + 'static> Generate for wit_bindgen::FutureReader<T> {
+                    fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
+                        let value = T::generate(g)?;
+                        let label = proxy::util::gamma::fresh(&__end_ty("future", Sender::Host));
+                        FUZZ_VALUES.with_borrow_mut(|all| all.insert(label.clone(), value));
+                        Ok(__handle_value(false, &label))
+                    }
+                }
+            };
+            items.extend(file.items);
+        }
+        items.push(parse_quote! {
+            // Its message isn't part of the trace (see `Relate`).
+            impl Generate for wit_bindgen::rt::async_support::ErrorContext {
+                fn generate(_g: &mut Generator<'_, '_>) -> Result<Value> {
+                    Ok(Value::make_handle("error-context".into()))
+                }
+            }
+        });
         items
     }
 }

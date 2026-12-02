@@ -1,7 +1,7 @@
 //! Fuzz and dialog play the host with values they choose: in trace form first, then elaborated
-//! with `ToRust`, as replay does (see `docs/replay-labels.md`). Both write their session through
-//! `proxy:recorder/record`, so that it is a trace replay can check.
-use super::util::{ResourceFuncKind, extract_arg_info, get_return_type};
+//! with `Replay`, as replay does (see `docs/replay-labels.md`). Fuzz writes its session through
+//! `proxy:recorder/record`, so that it is a trace replay can check; dialog prints it.
+use super::util::{extract_arg_info, get_return_type};
 use super::{ExportFunc, State};
 use crate::traits::resource;
 use proc_macro2::TokenStream;
@@ -9,78 +9,29 @@ use quote::quote;
 use syn::{Signature, parse_quote};
 
 impl State {
-    /// Synth of the arguments the guest sends to an import, into `__params`.
-    fn synth_import_args(
+    /// The result of an import in fuzz and dialog: the trace form `__w`, from `gen_ret`, which
+    /// gets the result's Rust type, and a fresh mock for a constructor, which needs nothing
+    /// chosen; and its Elab. `None` if the import returns nothing.
+    pub(super) fn chosen_result(
         &self,
         module_path: &[String],
         sig: &Signature,
         resource: Option<&str>,
-    ) -> TokenStream {
+        gen_ret: impl Fn(&syn::Type) -> TokenStream,
+    ) -> Option<(TokenStream, TokenStream)> {
         let wit_func = self.expect_wit_func(module_path, resource, &sig.ident);
-        let args = extract_arg_info(sig);
-        let synth_self = if matches!(wit_func.kind, Some(ResourceFuncKind::Method)) {
-            let ty = self.resource_ty(module_path, resource.unwrap());
-            quote! {
-                let __v = __relate_resource(&#ty, self.id, true, Sender::Guest, None);
-                __params.push(wasm_wave::to_string(&__v).unwrap());
+        let ret_ty = get_return_type(&sig.output)?;
+        Some(match wit_func.is_constructor() {
+            true => {
+                let wit = resource::wit_type(self, module_path, resource.unwrap());
+                let ty = resource::ty(&wit);
+                (
+                    quote! { __handle_value(false, &proxy::util::gamma::fresh(&#ty)) },
+                    resource::elab_constructor(&wit, quote! { &__label(&__w, false) }),
+                )
             }
-        } else {
-            quote! {}
-        };
-        let arg_names = args.iter().map(|arg| &arg.ident);
-        quote! {
-            let mut __params: Vec<String> = Vec::new();
-            #synth_self
-            #(
-                __params.push(wasm_wave::to_string(&Relate::synth(&#arg_names, Sender::Guest)).unwrap());
-            )*
-        }
-    }
-    /// An import of the main component in fuzz and dialog: Synth of the guest's arguments, then
-    /// a result in trace form from `gen_ret`, which Elab turns into the import's result.
-    /// `gen_ret` gets the result's Rust type, and makes a `Value`.
-    pub fn generate_chosen_import_func(
-        &self,
-        module_path: &[String],
-        sig: &Signature,
-        resource: Option<&str>,
-        gen_ret: impl Fn(&syn::Type, &str) -> TokenStream,
-    ) -> syn::ImplItemFn {
-        let wit_func = self.expect_wit_func(module_path, resource, &sig.ident);
-        let display_name = &wit_func.display_name;
-        let synth_args = self.synth_import_args(module_path, sig, resource);
-        let ret = match get_return_type(&sig.output) {
-            Some(ret_ty) => {
-                // A constructor's result is a fresh mock, which needs nothing chosen.
-                let (gen_w, elab) = match wit_func.constructor_resource() {
-                    Some(_) => {
-                        let wit = resource::wit_type(self, module_path, resource.unwrap());
-                        let ty = resource::ty(&wit);
-                        (
-                            quote! { __handle_value(false, &proxy::util::gamma::fresh(&#ty)) },
-                            resource::elab_constructor(&wit, quote! { &__label(&__w, false) }),
-                        )
-                    }
-                    None => (gen_ret(&ret_ty, display_name), quote! { __w.to_rust() }),
-                };
-                quote! {
-                    let __w: Value = #gen_w;
-                    let __ret = wasm_wave::to_string(&__w).unwrap();
-                    proxy::recorder::record::record_ret(Some(#display_name), Some(&__ret), false);
-                    #elab
-                }
-            }
-            None => quote! {
-                proxy::recorder::record::record_ret(Some(#display_name), None, false);
-            },
-        };
-        parse_quote! {
-            #sig {
-                #synth_args
-                proxy::recorder::record::record_args(Some(#display_name), &__params, false);
-                #ret
-            }
-        }
+            false => (gen_ret(&ret_ty), quote! { Replay::replay(&__w) }),
+        })
     }
     pub fn generate_fuzz_import_func(
         &self,
@@ -88,61 +39,68 @@ impl State {
         sig: &Signature,
         resource: Option<&str>,
     ) -> syn::ImplItemFn {
-        self.generate_chosen_import_func(module_path, sig, resource, |ret_ty, name| {
-            quote! {{
-                // Seeded by the call, so that the same call gets the same result.
-                let mut __buf = __params.join(",");
-                __buf += #name;
-                let mut __u = Unstructured::new(__buf.as_bytes());
-                let mut __g = Generator { u: &mut __u, used: Vec::new() };
-                <#ret_ty as Generate>::generate(&mut __g)
-                    .unwrap_or_else(|_| __fail(format!("no result for {}", #name)))
-            }}
-        })
-    }
-    /// Calls an export with the arguments in trace form `gen_args` makes, as `__w: Vec<Value>`.
-    /// It reports the call, elaborates the arguments, calls the export, and reports its result.
-    /// `gen_args` changes nothing in Γ, so it skips the call, by breaking out of `'call`, when
-    /// it can't make the arguments, e.g. for want of a live guest resource.
-    pub(super) fn call_export(&self, func: &ExportFunc, gen_args: TokenStream) -> TokenStream {
-        let ExportFunc {
-            display_name,
-            func,
-            arg_names,
-            arg_tys,
-            call_params,
-            has_ret,
-            ret_owns,
-            ..
-        } = func;
-        let idx = 0..arg_names.len();
-        let ret = if *has_ret {
-            // The host keeps the resources it gets: Γ names them until it drops them.
-            let keep = if *ret_owns {
-                quote! { std::mem::forget(res); }
-            } else {
-                quote! {}
-            };
+        let func_name = &sig.ident;
+        let wit_func = self.expect_wit_func(module_path, resource, func_name);
+        let display_name = &wit_func.display_name;
+        let args = extract_arg_info(sig);
+        // Synth of the guest's arguments: fuzz has no trace to check them against.
+        let relate_args = self.relate_import_args(module_path, sig, resource);
+        // The streams and futures the guest gives the host, which the host reads or drops.
+        let moved = self.take_moved_args(&wit_func, &args, |arg| quote! { Replay::consume(#arg) });
+        let is_async = wit_func.is_async;
+        // When an async import returns: at once (RETURNED), or after the executor ran a few
+        // times (STARTED), in whose last run the `return` happens. Random for each call, rather
+        // than drawn from its arguments, as the same call may take its time differently.
+        let delay = if is_async {
             quote! {
-                let res = #func(#(#call_params),*);
-                let __ret = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap();
-                proxy::recorder::record::record_ret(Some(#display_name), Some(&__ret), true);
-                #keep
+                let __random = proxy::util::debug::get_random();
+                let __runs = Unstructured::new(&__random).int_in_range(0..=3u8).unwrap_or(0);
+                let __at = if __runs > 0 {
+                    proxy::recorder::record::record(&Line { by: Party::Host, at: None, event: Event::Started(__id) });
+                    let __cancel = TraceCancel(Some(__id));
+                    let at = wait_for_runs(__runs as u32).await;
+                    __cancel.done();
+                    Some(at)
+                } else {
+                    None
+                };
             }
         } else {
-            quote! {
-                #func(#(#call_params),*);
-                proxy::recorder::record::record_ret(Some(#display_name), None, true);
-            }
+            quote! { let __at: Option<u32> = None; }
         };
-        quote! {
-            #gen_args
-            let __args: Vec<String> = __w.iter().map(|w| wasm_wave::to_string(w).unwrap()).collect();
-            proxy::recorder::record::record_args(Some(#display_name), &__args, true);
-            #(
-                let #arg_names: #arg_tys = __w[#idx].to_rust();
-            )*
-            #ret
+        let result = self.chosen_result(module_path, sig, resource, |ret_ty| {
+            quote! {{
+                // Drawn from the arguments, so that the same call gets the same result (see
+                // `fuzz_data`).
+                let __data = fuzz_data(&(__params.join(",") + #display_name));
+                let mut __u = Unstructured::new(&__data);
+                let mut __g = Generator { u: &mut __u, used: Vec::new() };
+                <#ret_ty as Generate>::generate(&mut __g)
+                    .unwrap_or_else(|_| __fail(format!("no result for {}", #display_name)))
+            }}
+        });
+        let ret = match result {
+            Some((gen_w, elab)) => quote! {
+                let __w: Value = #gen_w;
+                let __ret = wasm_wave::to_string(&__w).unwrap();
+                proxy::recorder::record::record(&Line { at: __at, ..trace_return(Party::Host, __id, Some(__ret)) });
+                #elab
+            },
+            None => quote! {
+                proxy::recorder::record::record(&Line { at: __at, ..trace_return(Party::Host, __id, None) });
+            },
+        };
+        parse_quote! {
+            #[allow(unused_variables)]
+            #sig {
+                let __id = trace_task_id(Table::Imports);
+                let __e = trace_expected(LineKey::Task(__id));
+                #relate_args
+                proxy::recorder::record::record(&trace_call(Party::Guest, __id, #display_name, #is_async, __params.clone()));
+                #moved
+                #delay
+                #ret
+            }
         }
     }
     /// The live guest resources the host could drop, into `__live`.
@@ -158,20 +116,57 @@ impl State {
         let mut arms: Vec<_> = funcs
             .iter()
             .map(|func| {
-                let arg_tys = &func.arg_tys;
-                let gen_args = quote! {
-                    let mut __g = Generator { u: &mut u, used: Vec::new() };
-                    let __w: Vec<Value> = vec![#(
-                        match <#arg_tys as Generate>::generate(&mut __g) {
-                            Ok(w) => w,
-                            Err(_) => break 'call,
-                        }
-                    ),*];
+                let ExportFunc {
+                    display_name,
+                    arg_names,
+                    arg_tys,
+                    is_async,
+                    ..
+                } = func;
+                let idx = 0..arg_names.len();
+                // The arguments in trace form, which change nothing: the call is skipped if
+                // they can't be made, e.g. for want of a live guest resource. Then the guest,
+                // and the host's background work, run a few steps before the call, as they do
+                // before replay's, in the steps the trace has; and the arguments are elaborated,
+                // as replay elaborates them from the trace once it is in the call's step, so
+                // that the jobs of their streams and futures come after the call that hands
+                // them out.
+                let args = quote! {
+                    #(
+                        let #arg_names: #arg_tys = Replay::replay(&__w[#idx]);
+                    )*
                 };
-                self.call_export(func, gen_args)
+                let before = quote! {
+                    let __id = trace_task_id(Table::Exports);
+                    let __params: Vec<String> = __w.iter().map(|w| wasm_wave::to_string(w).unwrap()).collect();
+                    proxy::recorder::record::record(&Line {
+                        at: Some(__at),
+                        ..trace_call(Party::Host, __id, #display_name, #is_async, __params)
+                    });
+                };
+                // The streams and futures the guest returns, which the host reads or drops, and
+                // its resources, which the host keeps, until it drops them.
+                let after = quote! { Replay::consume(res); };
+                let call = self.start_call(func, args, before, after);
+                quote! {
+                    let __w: Vec<Value> = {
+                        let mut __g = Generator { u: &mut u, used: Vec::new() };
+                        vec![#(
+                            match <#arg_tys as Generate>::generate(&mut __g) {
+                                Ok(w) => w,
+                                Err(_) => break 'call,
+                            }
+                        ),*]
+                    };
+                    let __runs = u.int_in_range(0..=3u8).unwrap() as u32;
+                    let __at = proxy::conversion::executor::step_after(proxy::conversion::executor::current_step() + __runs).await;
+                    #call
+                }
             })
             .collect();
         if !self.guest_resources().is_empty() {
+            // The host's drop of a resource of the guest, which takes a step, as an export
+            // call does.
             let live = self.live_guest_resources();
             let drop = self.drop_guest_resource(quote! { &__label });
             arms.push(quote! {
@@ -180,14 +175,17 @@ impl State {
                     break 'call;
                 }
                 let __label = u.choose(&__live).unwrap().clone();
-                proxy::recorder::record::record_drop(&format!("#{__label}"), true);
+                let __at = proxy::conversion::executor::step();
+                let __line = trace_drop(Party::Host, format!("#{__label}"));
+                proxy::recorder::record::record(&Line { at: Some(__at), ..__line });
                 #drop
             });
         }
         let n = arms.len();
         let idxs = 1..=n;
-        parse_quote! {
-            #sig {
+        self.generate_start(
+            sig,
+            quote! {
                 let __buf = proxy::util::debug::get_random();
                 let mut u = Unstructured::new(&__buf);
                 for _ in 0..10 {
@@ -198,11 +196,8 @@ impl State {
                             _ => unreachable!(),
                         }
                     }
-                    // The resources the host lent for the call
-                    proxy::util::gamma::end_scope();
-                    SCOPED_ALLOC.with(|alloc| alloc.borrow_mut().clear());
                 }
-            }
-        }
+            },
+        )
     }
 }

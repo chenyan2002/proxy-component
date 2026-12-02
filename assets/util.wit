@@ -33,7 +33,8 @@ interface gamma {
   /// Whose resource it is: `host` for a type in an interface the guest imports, `guest` for
   /// one in an interface it exports.
   enum owner { host, guest }
-  /// τ: a resource type of the guest's world, e.g. { host, "test:host/types@0.1.0.counter" }.
+  /// τ: a resource type of the guest's world, e.g. { host, "test:host/types@0.1.0.counter" },
+  /// or `stream` or `future`, of the side that made it, which keeps its writable end.
   record resource-type { owner: owner, name: string }
 
   /// Bind (scoped = false) or Lend (scoped = true): Γ, L : τ = id or Γ, L : &τ = id.

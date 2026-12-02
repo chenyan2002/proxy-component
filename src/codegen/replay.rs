@@ -1,5 +1,6 @@
 use super::util::{ResourceFuncKind, extract_arg_info, get_return_type};
 use super::{ExportFunc, State};
+use crate::Mode;
 use crate::traits::resource;
 use proc_macro2::TokenStream;
 use quote::quote;
@@ -14,8 +15,44 @@ impl State {
     fn resource_wit_name(&self, module_path: &[String], resource: &str) -> String {
         resource::wit_type(self, module_path, resource).name
     }
+    /// The guest's arguments of an import, related into `__params`, against the trace's call
+    /// `__e` if there is one (see `trace_expected`): a method's `self`, a borrow of the mock,
+    /// first.
+    pub fn relate_import_args(
+        &self,
+        module_path: &[String],
+        sig: &Signature,
+        resource: Option<&str>,
+    ) -> TokenStream {
+        let wit_func = self.expect_wit_func(module_path, resource, &sig.ident);
+        let args = extract_arg_info(sig);
+        let is_method = matches!(wit_func.kind, Some(ResourceFuncKind::Method));
+        let offset = is_method as usize;
+        let relate_self = if is_method {
+            let resource = resource.unwrap();
+            let ty = self.resource_ty(module_path, resource);
+            let wit_name = self.resource_wit_name(module_path, resource);
+            quote! {
+                let __self = trace_expected_arg(&__e, 0).map(|w| __parse(&Type::handle(#wit_name), &w));
+                let __v = __relate_resource(&#ty, self.id, true, Sender::Guest, __self.as_ref());
+                __params.push(wasm_wave::to_string(&__v).unwrap());
+            }
+        } else {
+            quote! {}
+        };
+        let arg_names = args.iter().map(|arg| &arg.ident);
+        let idx = (0..args.len()).map(|i| i + offset);
+        quote! {
+            let mut __params: Vec<String> = Vec::new();
+            #relate_self
+            #(
+                __params.push(guest_wave(&#arg_names, trace_expected_arg(&__e, #idx)));
+            )*
+        }
+    }
     /// An import of the main component in replay: Check of the arguments the guest sends, then
-    /// Elab of the result from the trace.
+    /// Elab of the result from the trace, at once or in its step, as the trace has the call
+    /// RETURNED or STARTED.
     pub fn generate_replay_import_func(
         &self,
         module_path: &[String],
@@ -25,36 +62,33 @@ impl State {
         let func_name = &sig.ident;
         let wit_func = self.expect_wit_func(module_path, resource, func_name);
         let display_name = &wit_func.display_name;
+        let is_async = wit_func.is_async;
         let args = extract_arg_info(sig);
         let ret_ty = get_return_type(&sig.output);
-        let is_method = matches!(wit_func.kind, Some(ResourceFuncKind::Method));
-        let offset = is_method as usize;
-        let n = args.len() + offset;
-        // A method's `self` is a borrow of the mock.
-        let check_self = if is_method {
-            let resource = resource.unwrap();
-            let ty = self.resource_ty(module_path, resource);
-            let wit_name = self.resource_wit_name(module_path, resource);
-            quote! {
-                let __e = __parse(&Type::handle(#wit_name), &__args[0]);
-                __relate_resource(&#ty, self.id, true, Sender::Guest, Some(&__e));
-            }
+        let relate_args = self.relate_import_args(module_path, sig, resource);
+        // The streams and futures the guest gives the host, which the trace reads, once the call
+        // has bound their labels.
+        let moved = self.take_moved_args(&wit_func, &args, |arg| quote! { Replay::consume(#arg) });
+        let answer = if is_async {
+            quote! {{
+                let __cancel = TraceCancel(Some(__id));
+                let answer = trace_answer(__id, __answers).await;
+                __cancel.done();
+                answer
+            }}
         } else {
-            quote! {}
+            quote! { trace_return_value(__answers) }
         };
-        let arg_names = args.iter().map(|arg| &arg.ident);
-        let arg_tys = args.iter().map(|arg| &arg.ty);
-        let idx = (0..args.len()).map(|i| i + offset);
         let ret = if let Some(ret_ty) = ret_ty {
-            let elab = match wit_func.constructor_resource() {
-                Some(_) => {
+            let elab = match wit_func.is_constructor() {
+                true => {
                     let wit = resource::wit_type(self, module_path, resource.unwrap());
                     resource::elab_constructor(&wit, quote! { &__label(&__val, false) })
                 }
-                None => quote! { __val.to_rust() },
+                false => quote! { Replay::replay(&__val) },
             };
             quote! {
-                let __wave = proxy::recorder::replay::import_ret().unwrap_or_else(|| {
+                let __wave = __wave.unwrap_or_else(|| {
                     __fail(format!("{} returns a value, the trace has none", #display_name))
                 });
                 let __val = __parse(&<#ret_ty as ValueTyped>::value_type(), &__wave);
@@ -62,57 +96,54 @@ impl State {
             }
         } else {
             quote! {
-                if let Some(wave) = proxy::recorder::replay::import_ret() {
+                if let Some(wave) = __wave {
                     __fail(format!("{} returns nothing, the trace has {wave}", #display_name));
                 }
             }
         };
         parse_quote! {
+            #[allow(unused_variables)]
             #sig {
-                let __args = proxy::recorder::replay::import_args(#display_name);
-                if __args.len() != #n {
-                    __fail(format!(
-                        "{} takes {} arguments, the trace has {}", #display_name, #n, __args.len()
-                    ));
-                }
-                #check_self
-                #(
-                    Relate::check(&#arg_names, &__parse(&<#arg_tys as ValueTyped>::value_type(), &__args[#idx]));
-                )*
+                let __id = trace_task_id(Table::Imports);
+                let __e = trace_expected(LineKey::Task(__id));
+                #relate_args
+                let __call = trace_call(Party::Guest, __id, #display_name, #is_async, __params);
+                let __answers = proxy::recorder::replay::check(&__call);
+                #moved
+                let __wave = #answer;
                 #ret
             }
         }
     }
     /// Overrides wit-bindgen's `resource_from_raw_`, which the `[dtor]` of a mock calls: the
-    /// guest drops a host resource (T-Drop), which the trace must have. The drop is one only if
-    /// Γ still binds the mock. A mock the guest moved to an import, which drops it when it
-    /// returns, was consumed by Move; a mock the host lent, which `SCOPED_ALLOC` drops after
-    /// the call, lost its binding at `end-scope`.
-    pub fn generate_replay_drop(&self, module_path: &[String], resource: &str) -> syn::ImplItemFn {
+    /// guest drops a host resource (T-Drop), which replay checks, and fuzz records, or dialog
+    /// prints. The drop is one only if Γ still binds the mock. A mock the guest moved to an
+    /// import, which drops it when it returns, was consumed by Move; a mock the host lent, which
+    /// `SCOPED_ALLOC` drops after the call, lost its binding at `end-scope`; a mock in a value
+    /// the guest gave the host, e.g. in a stream, was consumed as the value was related.
+    pub fn generate_mock_drop(&self, module_path: &[String], resource: &str) -> syn::ImplItemFn {
         let ty = self.resource_ty(module_path, resource);
-        let wit_name = self.resource_wit_name(module_path, resource);
+        let on_drop = match self.mode {
+            Mode::Replay => quote! {
+                proxy::recorder::replay::check(&trace_drop(Party::Guest, __name));
+            },
+            Mode::Fuzz => quote! {
+                proxy::recorder::record::record(&trace_drop(Party::Guest, __name));
+            },
+            Mode::Dialog => quote! {
+                proxy::util::dialog::print(0, &format!("drop {__name}"));
+            },
+            Mode::Record => unreachable!("record mode has no mocks"),
+        };
         parse_quote! {
             unsafe fn resource_from_raw_(handle: *mut Option<Self>) -> Option<Self> {
                 // `None` if `into_inner` moved the resource out: not a drop.
                 if let Some(res) = *unsafe { Box::from_raw(handle) } {
                     if proxy::util::gamma::label_of(&#ty, res.id).is_some() {
-                        let __e = __parse(&Type::handle(#wit_name), &proxy::recorder::replay::import_drop());
-                        __relate_resource(&#ty, res.id, false, Sender::Guest, Some(&__e));
-                    }
-                }
-                None
-            }
-        }
-    }
-    /// The same override in fuzz and dialog, which report the drop.
-    pub fn generate_synth_drop(&self, module_path: &[String], resource: &str) -> syn::ImplItemFn {
-        let ty = self.resource_ty(module_path, resource);
-        parse_quote! {
-            unsafe fn resource_from_raw_(handle: *mut Option<Self>) -> Option<Self> {
-                if let Some(res) = *unsafe { Box::from_raw(handle) } {
-                    if proxy::util::gamma::label_of(&#ty, res.id).is_some() {
+                        // Synth's Move, which has one answer.
                         let __v = __relate_resource(&#ty, res.id, false, Sender::Guest, None);
-                        proxy::recorder::record::record_drop(&wasm_wave::to_string(&__v).unwrap(), false);
+                        let __name = format!("#{}", __v.unwrap_handle());
+                        #on_drop
                     }
                 }
                 None
@@ -122,11 +153,6 @@ impl State {
     /// Items the virtualized modes' functions use.
     pub fn replay_defs(&self) -> Vec<Item> {
         let file: syn::File = parse_quote! {
-            /// Check of an export's result against the trace's.
-            #[allow(dead_code)]
-            fn __check_ret<T: Relate + ValueTyped>(res: &T, wave: &str) {
-                res.check(&__parse(&T::value_type(), wave));
-            }
             /// The label of the own handle value a drop has, e.g. `#session-2`.
             #[allow(dead_code)]
             fn __drop_label(handle: &str) -> String {
@@ -162,71 +188,55 @@ impl State {
         let arms = self.export_funcs().into_iter().map(|func| {
             let ExportFunc {
                 display_name,
-                func,
                 arg_names,
                 arg_tys,
-                call_params,
-                has_ret,
-                ret_owns,
                 ..
-            } = func;
+            } = &func;
             let n = arg_names.len();
             let idx = 0..n;
-            let relate_ret = if has_ret {
-                quote! {
-                    let res = #func(#(#call_params),*);
-                    let __wave = proxy::recorder::replay::export_ret(#display_name).unwrap_or_else(|| {
-                        __fail(format!("{} returns a value, the trace has none", #display_name))
-                    });
-                    __check_ret(&res, &__wave);
+            // Elab of the arguments, from the trace.
+            let args = quote! {
+                if args.len() != #n {
+                    __fail(format!(
+                        "{} takes {} arguments, the trace has {}", #display_name, #n, args.len()
+                    ));
                 }
-            } else {
-                quote! {
-                    #func(#(#call_params),*);
-                    if let Some(wave) = proxy::recorder::replay::export_ret(#display_name) {
-                        __fail(format!("{} returns nothing, the trace has {wave}", #display_name));
-                    }
-                }
+                #(
+                    let #arg_names: #arg_tys =
+                        Replay::replay(&__parse(&<#arg_tys as ValueTyped>::value_type(), &args[#idx]));
+                )*
             };
-            // The host keeps the resources it gets: Γ names them until the trace drops them.
-            let keep_ret = if ret_owns {
-                quote! { std::mem::forget(res); }
-            } else {
-                quote! {}
-            };
-            quote! {
-                #display_name => {
-                    if args.len() != #n {
-                        __fail(format!(
-                            "{} takes {} arguments, the trace has {}", #display_name, #n, args.len()
-                        ));
-                    }
-                    #(
-                        let #arg_names: #arg_tys =
-                            __parse(&<#arg_tys as ValueTyped>::value_type(), &args[#idx]).to_rust();
-                    )*
-                    #relate_ret
-                    #keep_ret
-                }
-            }
+            // The streams and futures the guest returns, which the trace reads, and its
+            // resources, which the host keeps, until the trace drops them.
+            let after = quote! { Replay::consume(res); };
+            // The call's id is the trace's, as the trace makes the call, in its step (see
+            // below).
+            let call = self.start_call(&func, args, quote! {}, after);
+            quote! { #display_name => { #call } }
         });
-        let drop = self.drop_guest_resource(quote! { &__drop_label(&__handle) });
-        parse_quote! {
-            #sig {
-                use proxy::recorder::replay::{ExportCall, ExportEvent};
-                while let Some(event) = proxy::recorder::replay::replay_export() {
-                    match event {
-                        ExportEvent::Call(ExportCall { method, args }) => match method.as_str() {
-                            #(#arms)*
-                            _ => __fail(format!("the trace calls {method}, which the guest doesn't export")),
-                        },
-                        ExportEvent::Drop(__handle) => #drop,
+        let drop = self.drop_guest_resource(quote! { &__drop_label(&label) });
+        self.generate_start(
+            sig,
+            quote! {
+                while let Some(line) = proxy::recorder::replay::next_host_line() {
+                    // A line in step `at` follows the step before it, and takes its own step, as
+                    // an export call's arrival does.
+                    if let Some(at) = line.at {
+                        let step = proxy::conversion::executor::step_after(at - 1).await;
+                        assert_eq!(step, at, "replay came to {:?} in step {step}", line.event);
                     }
-                    // The resources the host lent for the call
-                    proxy::util::gamma::end_scope();
-                    SCOPED_ALLOC.with(|alloc| alloc.borrow_mut().clear());
+                    match line.event {
+                        Event::Call(Call { id: __id, func, args, .. }) => {
+                            match func.as_str() {
+                                #(#arms)*
+                                _ => __fail(format!("the trace calls {func}, which the guest doesn't export")),
+                            }
+                        }
+                        Event::Drop(label) => #drop,
+                        event => unreachable!("`start` doesn't perform {event:?}"),
+                    }
                 }
-            }
-        }
+            },
+        )
     }
 }

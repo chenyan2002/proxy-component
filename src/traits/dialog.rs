@@ -1,16 +1,20 @@
 //! `Dialog`: the user's values for what the host sends, in trace form (see
 //! `docs/replay-labels.md`). Labels are chosen without touching Γ: a host resource gets a fresh
 //! label, and the user picks a guest resource among the live labels the call hasn't used. The
-//! call then elaborates the values with `ToRust`, as replay does.
+//! call then elaborates the values with `Replay`, as replay does. A stream or future gets a
+//! fresh label: its job asks the user what the host writes to it (see `Replay`).
+use crate::codegen::State;
 use crate::codegen::util::make_path;
 use crate::codegen::wit::WitType;
 use crate::traits::{Trait, resource};
 use quote::{format_ident, quote};
 use syn::{Item, ItemEnum, ItemStruct, parse_quote};
 
-pub struct DialogTrait;
+pub struct DialogTrait<'a> {
+    pub state: &'a State,
+}
 
-impl Trait for DialogTrait {
+impl Trait for DialogTrait<'_> {
     fn resource_trait(
         &self,
         module_path: &[String],
@@ -253,6 +257,34 @@ impl Trait for DialogTrait {
             }
         };
         let mut items = file.items;
+        if self.state.has_streams {
+            items.push(parse_quote! {
+                impl<T: Dialog + 'static> Dialog for wit_bindgen::StreamReader<T> {
+                    fn read_value(_dep: u32, _used: &mut Vec<String>) -> Option<Value> {
+                        let label = proxy::util::gamma::fresh(&__end_ty("stream", Sender::Host));
+                        Some(__handle_value(false, &label))
+                    }
+                }
+            });
+        }
+        if self.state.has_futures {
+            items.push(parse_quote! {
+                impl<T: Dialog + 'static> Dialog for wit_bindgen::FutureReader<T> {
+                    fn read_value(_dep: u32, _used: &mut Vec<String>) -> Option<Value> {
+                        let label = proxy::util::gamma::fresh(&__end_ty("future", Sender::Host));
+                        Some(__handle_value(false, &label))
+                    }
+                }
+            });
+        }
+        items.push(parse_quote! {
+            // Its message isn't part of the trace form (see `Relate`).
+            impl Dialog for wit_bindgen::rt::async_support::ErrorContext {
+                fn read_value(_dep: u32, _used: &mut Vec<String>) -> Option<Value> {
+                    Some(Value::make_handle("error-context".into()))
+                }
+            }
+        });
         for n in 1..=8 {
             let tys: Vec<_> = (0..n).map(|i| format_ident!("T{i}")).collect();
             items.push(parse_quote! {

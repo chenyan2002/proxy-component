@@ -38,8 +38,8 @@ const GAMMA_WASM_ONE_BYTE_PAGE: &[u8] = include_bytes!("../assets/gamma.one_byte
 const RECORDER_WASM_FASTLY: &[u8] = include_bytes!("../assets/recorder.fastly.one_byte_page.wasm");
 
 pub fn run(mut args: InstrumentArgs) -> Result<()> {
-    if args.use_host_recorder && !matches!(args.mode, Mode::Record | Mode::Replay) {
-        anyhow::bail!("--use-host-recorder only works in record or replay mode");
+    if args.use_host_recorder && !matches!(args.mode, Mode::Record | Mode::Replay | Mode::Fuzz) {
+        anyhow::bail!("--use-host-recorder only works in record, replay or fuzz mode");
     }
     if args.fastly {
         if !matches!(args.mode, Mode::Record) || args.use_host_recorder {
@@ -133,6 +133,8 @@ pub fn generate_sources<'a>(args: &'a InstrumentArgs, dir: &Path) -> Result<crat
     // 4. Write generated files to the temp directory.
     for (name, content) in files.iter() {
         let path = wit_dir.as_path().join(name);
+        // e.g. the `deps/conversion` directory of the `proxy:conversion` package
+        fs::create_dir_all(path.parent().unwrap())?;
         std::fs::write(&path, content)?;
     }
     // Re-generate exports world to bring in extra imports
@@ -141,26 +143,13 @@ pub fn generate_sources<'a>(args: &'a InstrumentArgs, dir: &Path) -> Result<crat
     for (name, content) in files.iter() {
         let path = wit_dir.as_path().join(name);
         eprintln!("Generating: {}", path.display());
+        fs::create_dir_all(path.parent().unwrap())?;
         std::fs::write(&path, content)?;
     }
 
     // 5. Generate Rust binding for both import and export interface
-    bindgen(
-        dir,
-        &wit_dir,
-        &args.mode,
-        "imports",
-        "record_imports",
-        args.one_byte_page_size,
-    )?;
-    bindgen(
-        dir,
-        &wit_dir,
-        &args.mode,
-        "exports",
-        "record_exports",
-        args.one_byte_page_size,
-    )?;
+    bindgen(dir, &wit_dir, args, "imports", "record_imports")?;
+    bindgen(dir, &wit_dir, args, "exports", "record_exports")?;
     Ok(opts)
 }
 
@@ -178,17 +167,22 @@ fn parse_wit(dir: &Path, world: Option<&str>) -> Result<(Resolve, WorldId)> {
 fn bindgen(
     tmp_dir: &Path,
     wit_dir: &Path,
-    mode: &Mode,
+    args: &InstrumentArgs,
     world_name: &str,
     dest_name: &str,
-    use_custom_allocator: bool,
 ) -> Result<()> {
     let out_dir = tmp_dir.join(dest_name);
     fs::create_dir_all(&out_dir)?;
     let (mut resolve, world) = parse_wit(wit_dir, Some(world_name))?;
-    let bindings = crate::wit_util::generate_bindings(&mut resolve, world)?;
+    let bindings = codegen::patch_bindings(crate::wit_util::generate_bindings(&mut resolve, world)?);
     fs::write(out_dir.join("bindings.rs"), &bindings)?;
-    let lib = codegen::generate(mode, resolve, world, &bindings, use_custom_allocator)?;
+    let lib = codegen::generate(
+        &args.mode,
+        resolve,
+        world,
+        &bindings,
+        args.one_byte_page_size,
+    )?;
     fs::write(out_dir.join("lib.rs"), lib)?;
     Ok(())
 }

@@ -1,12 +1,13 @@
 use anyhow::Context;
 use clap::Parser;
 use std::path::PathBuf;
-use trace::Logger;
+use trace::{Replay, Trace};
 use wasmtime::component::types::{ComponentExtern, ComponentFunc, ComponentItem as CItem};
 use wasmtime::component::wasm_wave::{untyped::UntypedFuncCall, wasm::WasmFunc};
 use wasmtime::component::{Component, HasSelf, Linker, ResourceTable, Val};
 use wasmtime::*;
-use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView, p2::add_to_linker_sync};
+use wasmtime_wasi::runtime::in_tokio;
+use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView, p2::add_to_linker_async};
 
 #[derive(Parser)]
 pub struct RunArgs {
@@ -24,59 +25,76 @@ mod bindings {
     wasmtime::component::bindgen!({
         path: ["assets/util.wit", "assets/recorder.wit"],
         world: "proxy:recorder/host",
+        // To convert the lines to `crates/trace`'s types, which serialize alike (`trace::convert`).
+        additional_derives: [serde::Serialize, serde::Deserialize],
         // `wasi:cli/exit` doesn't return: replay traps the guest from here.
-        imports: { "proxy:recorder/replay.import-ret": trappable },
+        imports: { "proxy:recorder/replay.check": trappable },
     });
 }
+
+use bindings::proxy::recorder::types::Line;
 
 pub struct State {
     wasi_ctx: WasiCtx,
     resource_table: ResourceTable,
-    logger: Logger,
+    // The lines recorded, which `run` writes to `trace.out` at the end.
+    recorded: Vec<trace::Line>,
+    replay: Option<Replay>,
     exit_called: bool,
 }
+impl bindings::proxy::recorder::types::Host for State {}
 impl bindings::proxy::recorder::record::Host for State {
-    fn record_args(&mut self, method: Option<String>, args: Vec<String>, is_export: bool) {
-        let call = self.logger.record_args(method, args, is_export);
-        println!("call: {}", call.to_string());
+    fn fail(&mut self, message: String) {
+        panic!("{message}");
     }
-    fn record_ret(&mut self, method: Option<String>, ret: Option<String>, is_export: bool) {
-        let call = self.logger.record_ret(method, ret, is_export);
-        println!("ret: {}", call.to_string());
-    }
-    fn record_drop(&mut self, handle: String, is_export: bool) {
-        let call = self.logger.record_drop(handle, is_export);
-        println!("call: {}", call.to_string());
+    fn record(&mut self, line: Line) {
+        let line: trace::Line = trace::convert(line);
+        println!("{line}");
+        self.recorded.push(line);
     }
 }
-use bindings::proxy::recorder::replay::{ExportCall, ExportEvent};
 impl bindings::proxy::recorder::replay::Host for State {
-    fn replay_export(&mut self) -> Option<ExportEvent> {
-        self.logger.replay_export().map(|event| match event {
-            trace::ExportEvent::Call { method, args } => {
-                ExportEvent::Call(ExportCall { method, args })
-            }
-            trace::ExportEvent::Drop { handle } => ExportEvent::Drop(handle),
-        })
+    fn next_host_line(&mut self) -> Option<Line> {
+        let line = self.replay.as_mut().unwrap().next_host_line()?;
+        println!("{line}");
+        Some(trace::convert(line))
     }
-    fn export_ret(&mut self, method: String) -> Option<String> {
-        self.logger.export_ret(&method)
+    fn take_host_line(&mut self, key: bindings::proxy::recorder::types::LineKey) -> Option<Line> {
+        let key: trace::LineKey = trace::convert(key);
+        let line = self.replay.as_mut().unwrap().take_host_line(&key)?;
+        println!("{line}");
+        Some(trace::convert(line))
     }
-    fn import_args(&mut self, method: String) -> Vec<String> {
-        self.logger.import_args(&method)
+    fn expect_guest_line(
+        &mut self,
+        key: bindings::proxy::recorder::types::LineKey,
+    ) -> Option<Line> {
+        let key: trace::LineKey = trace::convert(key);
+        let line = self.replay.as_ref().unwrap().expect_guest_line(&key)?;
+        Some(trace::convert(line))
     }
-    fn import_ret(&mut self) -> wasmtime::Result<Option<String>> {
-        match self.logger.import_ret() {
-            trace::ImportRet::Ret(ret) => Ok(ret),
-            // `wasi:cli/exit` doesn't return: trap, which `run` treats as the exit.
-            trace::ImportRet::Exit(code) => {
-                self.exit_called = true;
-                Err(wasmtime::Error::msg(format!("the guest exited with {code}")))
-            }
+    fn fail(&mut self, message: String) {
+        panic!("{message}");
+    }
+    fn finish(&mut self) {
+        self.replay.as_ref().unwrap().finish();
+    }
+    fn trace_cut(&mut self) -> bool {
+        self.replay.as_ref().unwrap().is_cut()
+    }
+    fn check(&mut self, line: Line) -> wasmtime::Result<Vec<Line>> {
+        let line: trace::Line = trace::convert(line);
+        println!("{line}");
+        let answers = self.replay.as_mut().unwrap().check(&line);
+        for answer in &answers {
+            println!("{answer}");
         }
-    }
-    fn import_drop(&mut self) -> String {
-        self.logger.import_drop()
+        // `wasi:cli/exit` doesn't return: trap, which `run` treats as the exit.
+        if let Some(status) = line.exit_status() {
+            self.exit_called = true;
+            return Err(wasmtime::Error::msg(format!("the guest exited with {status}")));
+        }
+        Ok(trace::convert(answers))
     }
 }
 
@@ -92,17 +110,23 @@ pub fn run(args: RunArgs) -> anyhow::Result<()> {
     config
         .consume_fuel(true)
         .wasm_custom_page_sizes(true)
+        // The generated `start` is async, and WASI p3 components have async exports and imports.
+        .wasm_component_model_async(true)
+        .wasm_component_model_error_context(true)
+        .concurrency_support(true)
         //.debug_info(true)
         .wasm_backtrace_details(WasmBacktraceDetails::Enable);
     let engine = Engine::new(&config)?;
 
     let mut linker = Linker::<State>::new(&engine);
-    add_to_linker_sync(&mut linker)?;
+    // The WASI p2 host functions are async ones, as the store runs async exports.
+    add_to_linker_async(&mut linker)?;
     let wasi = WasiCtxBuilder::new().inherit_stdio().inherit_args().build();
     let mut state = State {
         wasi_ctx: wasi,
         resource_table: ResourceTable::new(),
-        logger: Logger::new(),
+        recorded: Vec::new(),
+        replay: None,
         exit_called: false,
     };
     dialog_bindings::proxy::util::dialog::add_to_linker::<State, HasSelf<State>>(
@@ -114,7 +138,7 @@ pub fn run(args: RunArgs) -> anyhow::Result<()> {
             state
         })?;
         let trace = std::fs::read_to_string(path)?;
-        state.logger.load_trace(&trace);
+        state.replay = Some(Replay::new(Trace::parse(&trace)));
     } else {
         bindings::proxy::recorder::record::add_to_linker::<State, HasSelf<State>>(
             &mut linker,
@@ -139,14 +163,14 @@ pub fn run(args: RunArgs) -> anyhow::Result<()> {
                 component.get_export_index(instance.as_ref(), name)
             })
             .unwrap();
-        let instance = linker.instantiate(&mut store, &component)?;
+        let instance = in_tokio(linker.instantiate_async(&mut store, &component))?;
 
         let param_types = WasmFunc::params(&func_type).collect::<Vec<_>>();
         let params = untyped_call.to_wasm_params(&param_types)?;
         let func = instance.get_func(&mut store, export).unwrap();
         let mut results = vec![Val::Bool(false); func_type.results().len()];
-        // A replayed `wasi:cli/exit` traps the guest on purpose.
-        func.call(&mut store, &params, &mut results).or_else(|e| {
+        // A replayed `wasi:cli/exit` traps the guest on purpose (see `check`).
+        in_tokio(func.call_async(&mut store, &params, &mut results)).or_else(|e| {
             if store.data().exit_called {
                 Ok(())
             } else {
@@ -154,8 +178,13 @@ pub fn run(args: RunArgs) -> anyhow::Result<()> {
             }
         })?;
         if args.trace.is_none() {
-            let trace = store.data().logger.dump_trace();
-            std::fs::write("trace.out", &trace)?;
+            let lines: Vec<_> = store
+                .data()
+                .recorded
+                .iter()
+                .map(trace::Line::to_json)
+                .collect();
+            std::fs::write("trace.out", lines.join("\n"))?;
         }
     }
     let fuel = MAX_FUEL - store.get_fuel()?;

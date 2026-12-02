@@ -210,8 +210,19 @@ T-Trace  ──────────   for any Γ (affine)
           ⊢ t
 ```
 
+## Streams and futures
+
+P3 streams and futures are labeled like resources (see
+[Record and replay of WASI p3 components](p3-record-replay.md#labels)), at the type `stream` or
+`future` of the side that made it, which keeps its writable end. WIT passes only readable ends,
+so each crossing is an own occurrence, which Bind applies to: the owner sends it. Unlike a
+resource, a stream has two ends, which are dropped apart, by either side, and the host's end
+is a job's in the generated components, which applies the rules to the values it copies, and
+consumes the label once it is done, as both ends are gone then. The jobs keep the label they
+are given, rather than look it up, so Move and Borrow don't apply: an end handed back to the
+side that made it isn't recognized as its own, and gets a new label.
+
 ## Future work
 
-- **P3 futures and streams** are labeled like resources, and follow the same linear rules.
 - **Concurrent export calls.** T-Export removes the lent bindings of one call at a time. With
   overlapping calls, each call needs its own scope of lent bindings.

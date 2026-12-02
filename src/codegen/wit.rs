@@ -3,10 +3,10 @@
 //! wit-bindgen names each Rust item after a WIT item, so an item of the bindings is found by
 //! applying wit-bindgen's naming to the WIT items, never by recovering WIT names from Rust ones.
 use super::State;
-use super::util::ResourceFuncKind;
-use crate::wit_util::strip_wrapped;
+use super::util::{ArgInfo, ResourceFuncKind};
+use crate::wit_util::{has_async_value, strip_wrapped};
 use heck::ToUpperCamelCase;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use syn::Ident;
 use wit_bindgen_core::{dealias, name_package_module};
 use wit_bindgen_rust::to_rust_ident;
@@ -22,8 +22,6 @@ pub struct WitFunc {
     /// The name traces use, e.g. `ns:pkg/iface@0.1.0.func`, `ns:pkg/iface/res@0.1.0.func` for a
     /// method or static function, or `new ns:pkg/iface/res@0.1.0` for a constructor
     pub display_name: String,
-    /// The WIT name of the resource of a constructor, method or static function
-    pub resource: Option<String>,
     /// The WIT types of the parameters, without a method's `self`, e.g. `list<u8>`
     pub params: Vec<String>,
     /// Whether each parameter, without a method's `self`, is a borrow handle itself, e.g.
@@ -31,18 +29,26 @@ pub struct WitFunc {
     pub params_borrow: Vec<bool>,
     /// The WIT type of the result
     pub result: Option<String>,
-    /// Whether the result owns a resource
-    pub result_owns: bool,
+    /// Whether the function is `async`
+    pub is_async: bool,
+    /// Whether each parameter, without a method's `self`, has a stream or future
+    pub params_async: Vec<bool>,
 }
 impl WitFunc {
-    /// In virtualized components, constructors return `Self`, i.e. `MockedResource`, so
-    /// type-directed traits like `Dialog` or `Arbitrary` cannot recover the resource name.
-    /// Returns the name to patch into the `MockedResource`, if this is a constructor.
-    pub fn constructor_resource(&self) -> Option<&str> {
-        match self.kind {
-            Some(ResourceFuncKind::Constructor) => self.resource.as_deref(),
-            _ => None,
-        }
+    /// The arguments with the streams and futures the guest gives the host, which the
+    /// virtualized host reads or drops, of `args`, the arguments of the Rust function.
+    pub fn consumed_args<'a>(&self, args: &'a [ArgInfo]) -> Vec<&'a Ident> {
+        args.iter()
+            .zip(&self.params_async)
+            .filter(|(arg, is_async)| **is_async && !arg.is_borrowed)
+            .map(|(arg, _)| &arg.ident)
+            .collect()
+    }
+    /// Whether this is a constructor, which, in virtualized components, returns `Self`, i.e.
+    /// `MockedResource`: its result is a fresh mock, bound at the resource's type (see
+    /// `resource::elab_constructor`), rather than a value type-directed traits make.
+    pub fn is_constructor(&self) -> bool {
+        matches!(self.kind, Some(ResourceFuncKind::Constructor))
     }
 }
 
@@ -93,7 +99,7 @@ pub fn interface_modules(resolve: &Resolve, world: WorldId) -> BTreeMap<Vec<Stri
 
 /// The interfaces the main component imports: those the generated `imports` world exports, in
 /// the package of `world`.
-pub fn host_interfaces(resolve: &Resolve, world: WorldId) -> std::collections::BTreeSet<InterfaceId> {
+pub fn host_interfaces(resolve: &Resolve, world: WorldId) -> BTreeSet<InterfaceId> {
     let Some(pkg) = resolve.worlds[world].package else {
         return Default::default();
     };
@@ -192,10 +198,6 @@ impl State {
         matches!(ty, Type::Id(id)
             if matches!(self.resolve.types[dealias(&self.resolve, *id)].kind, TypeDefKind::Handle(Handle::Borrow(_))))
     }
-    /// Whether a value of `ty` owns a resource, e.g. `option<counter>`, but not `borrow<counter>`.
-    fn owns_resource(&self, ty: &Type) -> bool {
-        matches!(ty, Type::Id(id) if self.type_info.get(*id).has_own_handle)
-    }
     /// The WIT type of a Rust type defined in `module_path`.
     pub fn wit_type_id(&self, module_path: &[String], name: &str) -> Option<TypeId> {
         let iface = &self.resolve.interfaces[*self.interfaces.get(module_path)?];
@@ -286,14 +288,17 @@ impl State {
         Some(WitFunc {
             kind,
             display_name,
-            resource,
             params: params
                 .iter()
                 .map(|param| self.type_name(&param.ty))
                 .collect(),
             params_borrow: params.iter().map(|param| self.is_borrow(&param.ty)).collect(),
             result: wit_func.result.as_ref().map(|ty| self.type_name(ty)),
-            result_owns: wit_func.result.is_some_and(|ty| self.owns_resource(&ty)),
+            is_async: wit_func.kind.is_async(),
+            params_async: params
+                .iter()
+                .map(|param| has_async_value(&self.resolve, &param.ty))
+                .collect(),
         })
     }
     /// Like `wit_func`, for functions the bindings generate from WIT.

@@ -2,7 +2,7 @@ use crate::codegen::util::make_path;
 use crate::codegen::wit::WitType;
 use crate::Mode;
 use crate::codegen::State;
-use crate::traits::{Trait, resource};
+use crate::traits::Trait;
 use quote::quote;
 use syn::{Item, ItemEnum, ItemStruct, parse_quote};
 
@@ -14,14 +14,6 @@ impl WaveTrait<'_> {
     /// Whether the generated components mock host resources, rather than forward to the host.
     /// The matches list every mode, so that a new mode has to choose.
     fn mocks_host(&self) -> bool {
-        match self.state.mode {
-            Mode::Replay | Mode::Fuzz | Mode::Dialog => true,
-            Mode::Record => false,
-        }
-    }
-    /// Whether values are elaborated from WAVE: replay reads the trace, and fuzz and dialog
-    /// make their values in trace form first.
-    fn parses_values(&self) -> bool {
         match self.state.mode {
             Mode::Replay | Mode::Fuzz | Mode::Dialog => true,
             Mode::Record => false,
@@ -61,7 +53,7 @@ impl Trait for WaveTrait<'_> {
             }
         });
         // Only for the bounds of containers and of `Relate`: a resource's trace form comes from
-        // Γ's rules, through `Relate` or `ToRust`, never from `ToValue`.
+        // Γ's rules, through `Relate` or `Replay`, never from `ToValue`.
         res.push(parse_quote! {
             impl ToValue for #resource_path {
                 fn to_value(&self) -> Value {
@@ -76,28 +68,6 @@ impl Trait for WaveTrait<'_> {
                 }
             }
         });
-        if self.parses_values() && self.mocks_host() {
-            // Elab, with the label from the trace's value.
-            let own = resource::elab(module_path, &resource.ident, wit, false, quote! { &label });
-            let borrow = resource::elab(module_path, &resource.ident, wit, true, quote! { &label });
-            res.push(parse_quote! {
-                impl ToRust<#resource_path> for Value {
-                    fn to_rust(&self) -> #resource_path {
-                        let label = __label(self, false);
-                        #own
-                    }
-                }
-            });
-            res.push(parse_quote! {
-                impl<'a> ToRust<#borrow_path> for Value {
-                    #[allow(unreachable_code, unused_variables)]
-                    fn to_rust(&self) -> #borrow_path {
-                        let label = __label(self, true);
-                        #borrow
-                    }
-                }
-            });
-        }
         res
     }
     fn struct_trait(
@@ -143,18 +113,6 @@ impl Trait for WaveTrait<'_> {
                         #((#wit_names, self.#field_names.to_value())),*
                     ];
                     Value::make_record(&ty, fields).unwrap()
-                }
-            }
-            });
-        }
-        if self.parses_values() {
-            res.push(parse_quote! {
-            impl #impl_generics ToRust<#struct_name #ty_generics> for Value #where_clause {
-                fn to_rust(&self) -> #struct_name #ty_generics {
-                    let fields: std::collections::BTreeMap<_, _> = self.unwrap_record().collect();
-                    #struct_name {
-                        #(#field_names: fields[#wit_names].to_rust()),*
-                    }
                 }
             }
             });
@@ -209,30 +167,6 @@ impl Trait for WaveTrait<'_> {
             }
             });
         }
-        if self.parses_values() {
-            let arms = enum_item.variants.iter().zip(&wit.members).map(|(variant, wit_name)| {
-                let tag = &variant.ident;
-                match &variant.fields {
-                    syn::Fields::Unit => quote! {
-                        (ref case, None) if case == #wit_name => #enum_name::#tag
-                    },
-                    syn::Fields::Unnamed(_) => quote! {
-                        (ref case, Some(val)) if case == #wit_name => #enum_name::#tag(val.to_rust())
-                    },
-                    syn::Fields::Named(_) => unreachable!(),
-                }
-            });
-            res.push(parse_quote! {
-            impl #impl_generics ToRust<#enum_name #ty_generics> for Value #where_clause {
-                fn to_rust(&self) -> #enum_name #ty_generics {
-                    match self.unwrap_variant() {
-                        #(#arms),*,
-                        _ => unreachable!(),
-                    }
-                }
-            }
-            });
-        }
         res
     }
     fn flag_trait(
@@ -270,32 +204,13 @@ impl Trait for WaveTrait<'_> {
             }
             });
         }
-        if self.parses_values() {
-            let set_flags = item.flags.iter().zip(&wit.members).map(|(f, wit_name)| {
-                quote! {
-                    if flags.iter().any(|flag| flag == #wit_name) {
-                        res |= #flag_path::#f;
-                    }
-                }
-            });
-            res.push(parse_quote! {
-            impl ToRust<#flag_path> for Value {
-                fn to_rust(&self) -> #flag_path {
-                    let flags: Vec<_> = self.unwrap_flags().map(|f| f.into_owned()).collect();
-                    let mut res = #flag_path::empty();
-                    #(#set_flags)*
-                    res
-                }
-            }
-            });
-        }
         res
     }
     fn trait_defs(&self) -> Vec<Item> {
         let mocked_resource = if self.mocks_host() {
             quote! {
                 use std::{alloc::Layout, cell::RefCell};
-                // Used to store borrowed resources when calling proxy::conversion during ToRust trait
+                // Used to store borrowed resources when calling proxy::conversion during `Replay`
                 #[allow(dead_code)]
                 struct ScopedAlloc {
                     ptrs: Vec<(*mut u8, Layout, fn(*mut u8))>,

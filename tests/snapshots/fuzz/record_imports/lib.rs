@@ -14,21 +14,55 @@ impl exports::proxy::conversion::conversion::Guest for Stub {
         x.get::<MockedResource>().id
     }
 }
+impl exports::proxy::conversion::executor::Guest for Stub {
+    async fn run() -> () {
+        static PANIC_HOOK: std::sync::Once = std::sync::Once::new();
+        PANIC_HOOK
+            .call_once(|| std::panic::set_hook(
+                Box::new(|info| proxy::recorder::record::fail(&info.to_string())),
+            ));
+        run_executor().await
+    }
+    fn stop() -> () {
+        stop_executor()
+    }
+    fn step() -> u32 {
+        next_step()
+    }
+    fn current_step() -> u32 {
+        current_step()
+    }
+    async fn wait_until_step(step: u32) -> () {
+        wait_until_step(step).await
+    }
+    async fn step_after(step: u32) -> u32 {
+        step_after(step).await
+    }
+}
 impl exports::test::host::types::Guest for Stub {
     type Counter = MockedResource;
+    #[allow(unused_variables)]
     fn make_point(x: i32, y: i32) -> exports::test::host::types::Point {
+        let __id = trace_task_id(Table::Imports);
+        let __e = trace_expected(LineKey::Task(__id));
         let mut __params: Vec<String> = Vec::new();
-        __params.push(wasm_wave::to_string(&Relate::synth(&x, Sender::Guest)).unwrap());
-        __params.push(wasm_wave::to_string(&Relate::synth(&y, Sender::Guest)).unwrap());
-        proxy::recorder::record::record_args(
-            Some("test:host/types@0.1.0.make-point"),
-            &__params,
-            false,
+        __params.push(guest_wave(&x, trace_expected_arg(&__e, 0usize)));
+        __params.push(guest_wave(&y, trace_expected_arg(&__e, 1usize)));
+        proxy::recorder::record::record(
+            &trace_call(
+                Party::Guest,
+                __id,
+                "test:host/types@0.1.0.make-point",
+                false,
+                __params.clone(),
+            ),
         );
+        let __at: Option<u32> = None;
         let __w: Value = {
-            let mut __buf = __params.join(",");
-            __buf += "test:host/types@0.1.0.make-point";
-            let mut __u = Unstructured::new(__buf.as_bytes());
+            let __data = fuzz_data(
+                &(__params.join(",") + "test:host/types@0.1.0.make-point"),
+            );
+            let mut __u = Unstructured::new(&__data);
             let mut __g = Generator {
                 u: &mut __u,
                 used: Vec::new(),
@@ -39,29 +73,39 @@ impl exports::test::host::types::Guest for Stub {
                 ))
         };
         let __ret = wasm_wave::to_string(&__w).unwrap();
-        proxy::recorder::record::record_ret(
-            Some("test:host/types@0.1.0.make-point"),
-            Some(&__ret),
-            false,
+        proxy::recorder::record::record(
+            &Line {
+                at: __at,
+                ..trace_return(Party::Host, __id, Some(__ret))
+            },
         );
-        __w.to_rust()
+        Replay::replay(&__w)
     }
+    #[allow(unused_variables)]
     fn check(
         p: exports::test::host::types::Perms,
         c: exports::test::host::types::Color,
     ) -> ::core::result::Result<exports::test::host::types::Shape, String> {
+        let __id = trace_task_id(Table::Imports);
+        let __e = trace_expected(LineKey::Task(__id));
         let mut __params: Vec<String> = Vec::new();
-        __params.push(wasm_wave::to_string(&Relate::synth(&p, Sender::Guest)).unwrap());
-        __params.push(wasm_wave::to_string(&Relate::synth(&c, Sender::Guest)).unwrap());
-        proxy::recorder::record::record_args(
-            Some("test:host/types@0.1.0.check"),
-            &__params,
-            false,
+        __params.push(guest_wave(&p, trace_expected_arg(&__e, 0usize)));
+        __params.push(guest_wave(&c, trace_expected_arg(&__e, 1usize)));
+        proxy::recorder::record::record(
+            &trace_call(
+                Party::Guest,
+                __id,
+                "test:host/types@0.1.0.check",
+                false,
+                __params.clone(),
+            ),
         );
+        let __at: Option<u32> = None;
         let __w: Value = {
-            let mut __buf = __params.join(",");
-            __buf += "test:host/types@0.1.0.check";
-            let mut __u = Unstructured::new(__buf.as_bytes());
+            let __data = fuzz_data(
+                &(__params.join(",") + "test:host/types@0.1.0.check"),
+            );
+            let mut __u = Unstructured::new(&__data);
             let mut __g = Generator {
                 u: &mut __u,
                 used: Vec::new(),
@@ -75,28 +119,35 @@ impl exports::test::host::types::Guest for Stub {
                 ))
         };
         let __ret = wasm_wave::to_string(&__w).unwrap();
-        proxy::recorder::record::record_ret(
-            Some("test:host/types@0.1.0.check"),
-            Some(&__ret),
-            false,
+        proxy::recorder::record::record(
+            &Line {
+                at: __at,
+                ..trace_return(Party::Host, __id, Some(__ret))
+            },
         );
-        __w.to_rust()
+        Replay::replay(&__w)
     }
+    #[allow(unused_variables)]
     fn open(
         name: String,
     ) -> ::core::result::Result<exports::test::host::types::Counter, String> {
+        let __id = trace_task_id(Table::Imports);
+        let __e = trace_expected(LineKey::Task(__id));
         let mut __params: Vec<String> = Vec::new();
-        __params
-            .push(wasm_wave::to_string(&Relate::synth(&name, Sender::Guest)).unwrap());
-        proxy::recorder::record::record_args(
-            Some("test:host/types@0.1.0.open"),
-            &__params,
-            false,
+        __params.push(guest_wave(&name, trace_expected_arg(&__e, 0usize)));
+        proxy::recorder::record::record(
+            &trace_call(
+                Party::Guest,
+                __id,
+                "test:host/types@0.1.0.open",
+                false,
+                __params.clone(),
+            ),
         );
+        let __at: Option<u32> = None;
         let __w: Value = {
-            let mut __buf = __params.join(",");
-            __buf += "test:host/types@0.1.0.open";
-            let mut __u = Unstructured::new(__buf.as_bytes());
+            let __data = fuzz_data(&(__params.join(",") + "test:host/types@0.1.0.open"));
+            let mut __u = Unstructured::new(&__data);
             let mut __g = Generator {
                 u: &mut __u,
                 used: Vec::new(),
@@ -110,24 +161,32 @@ impl exports::test::host::types::Guest for Stub {
                 ))
         };
         let __ret = wasm_wave::to_string(&__w).unwrap();
-        proxy::recorder::record::record_ret(
-            Some("test:host/types@0.1.0.open"),
-            Some(&__ret),
-            false,
+        proxy::recorder::record::record(
+            &Line {
+                at: __at,
+                ..trace_return(Party::Host, __id, Some(__ret))
+            },
         );
-        __w.to_rust()
+        Replay::replay(&__w)
     }
 }
 impl exports::test::host::types::GuestCounter for MockedResource {
+    #[allow(unused_variables)]
     fn new(start: u32) -> Self {
+        let __id = trace_task_id(Table::Imports);
+        let __e = trace_expected(LineKey::Task(__id));
         let mut __params: Vec<String> = Vec::new();
-        __params
-            .push(wasm_wave::to_string(&Relate::synth(&start, Sender::Guest)).unwrap());
-        proxy::recorder::record::record_args(
-            Some("new test:host/types/counter@0.1.0"),
-            &__params,
-            false,
+        __params.push(guest_wave(&start, trace_expected_arg(&__e, 0usize)));
+        proxy::recorder::record::record(
+            &trace_call(
+                Party::Guest,
+                __id,
+                "new test:host/types/counter@0.1.0",
+                false,
+                __params.clone(),
+            ),
         );
+        let __at: Option<u32> = None;
         let __w: Value = __handle_value(
             false,
             &proxy::util::gamma::fresh(
@@ -135,10 +194,11 @@ impl exports::test::host::types::GuestCounter for MockedResource {
             ),
         );
         let __ret = wasm_wave::to_string(&__w).unwrap();
-        proxy::recorder::record::record_ret(
-            Some("new test:host/types/counter@0.1.0"),
-            Some(&__ret),
-            false,
+        proxy::recorder::record::record(
+            &Line {
+                at: __at,
+                ..trace_return(Party::Host, __id, Some(__ret))
+            },
         );
         {
             let __m = MockedResource::new();
@@ -151,25 +211,36 @@ impl exports::test::host::types::GuestCounter for MockedResource {
             __m
         }
     }
+    #[allow(unused_variables)]
     fn get(&self) -> u32 {
+        let __id = trace_task_id(Table::Imports);
+        let __e = trace_expected(LineKey::Task(__id));
         let mut __params: Vec<String> = Vec::new();
+        let __self = trace_expected_arg(&__e, 0)
+            .map(|w| __parse(&Type::handle("counter"), &w));
         let __v = __relate_resource(
             &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             self.id,
             true,
             Sender::Guest,
-            None,
+            __self.as_ref(),
         );
         __params.push(wasm_wave::to_string(&__v).unwrap());
-        proxy::recorder::record::record_args(
-            Some("test:host/types/counter@0.1.0.get"),
-            &__params,
-            false,
+        proxy::recorder::record::record(
+            &trace_call(
+                Party::Guest,
+                __id,
+                "test:host/types/counter@0.1.0.get",
+                false,
+                __params.clone(),
+            ),
         );
+        let __at: Option<u32> = None;
         let __w: Value = {
-            let mut __buf = __params.join(",");
-            __buf += "test:host/types/counter@0.1.0.get";
-            let mut __u = Unstructured::new(__buf.as_bytes());
+            let __data = fuzz_data(
+                &(__params.join(",") + "test:host/types/counter@0.1.0.get"),
+            );
+            let mut __u = Unstructured::new(&__data);
             let mut __g = Generator {
                 u: &mut __u,
                 used: Vec::new(),
@@ -180,51 +251,72 @@ impl exports::test::host::types::GuestCounter for MockedResource {
                 ))
         };
         let __ret = wasm_wave::to_string(&__w).unwrap();
-        proxy::recorder::record::record_ret(
-            Some("test:host/types/counter@0.1.0.get"),
-            Some(&__ret),
-            false,
+        proxy::recorder::record::record(
+            &Line {
+                at: __at,
+                ..trace_return(Party::Host, __id, Some(__ret))
+            },
         );
-        __w.to_rust()
+        Replay::replay(&__w)
     }
+    #[allow(unused_variables)]
     fn add(&self, n: u32) -> () {
+        let __id = trace_task_id(Table::Imports);
+        let __e = trace_expected(LineKey::Task(__id));
         let mut __params: Vec<String> = Vec::new();
+        let __self = trace_expected_arg(&__e, 0)
+            .map(|w| __parse(&Type::handle("counter"), &w));
         let __v = __relate_resource(
             &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             self.id,
             true,
             Sender::Guest,
-            None,
+            __self.as_ref(),
         );
         __params.push(wasm_wave::to_string(&__v).unwrap());
-        __params.push(wasm_wave::to_string(&Relate::synth(&n, Sender::Guest)).unwrap());
-        proxy::recorder::record::record_args(
-            Some("test:host/types/counter@0.1.0.add"),
-            &__params,
-            false,
+        __params.push(guest_wave(&n, trace_expected_arg(&__e, 1usize)));
+        proxy::recorder::record::record(
+            &trace_call(
+                Party::Guest,
+                __id,
+                "test:host/types/counter@0.1.0.add",
+                false,
+                __params.clone(),
+            ),
         );
-        proxy::recorder::record::record_ret(
-            Some("test:host/types/counter@0.1.0.add"),
-            None,
-            false,
+        let __at: Option<u32> = None;
+        proxy::recorder::record::record(
+            &Line {
+                at: __at,
+                ..trace_return(Party::Host, __id, None)
+            },
         );
     }
+    #[allow(unused_variables)]
     fn merge(
         a: exports::test::host::types::CounterBorrow<'_>,
         b: exports::test::host::types::Counter,
     ) -> exports::test::host::types::Counter {
+        let __id = trace_task_id(Table::Imports);
+        let __e = trace_expected(LineKey::Task(__id));
         let mut __params: Vec<String> = Vec::new();
-        __params.push(wasm_wave::to_string(&Relate::synth(&a, Sender::Guest)).unwrap());
-        __params.push(wasm_wave::to_string(&Relate::synth(&b, Sender::Guest)).unwrap());
-        proxy::recorder::record::record_args(
-            Some("test:host/types/counter@0.1.0.merge"),
-            &__params,
-            false,
+        __params.push(guest_wave(&a, trace_expected_arg(&__e, 0usize)));
+        __params.push(guest_wave(&b, trace_expected_arg(&__e, 1usize)));
+        proxy::recorder::record::record(
+            &trace_call(
+                Party::Guest,
+                __id,
+                "test:host/types/counter@0.1.0.merge",
+                false,
+                __params.clone(),
+            ),
         );
+        let __at: Option<u32> = None;
         let __w: Value = {
-            let mut __buf = __params.join(",");
-            __buf += "test:host/types/counter@0.1.0.merge";
-            let mut __u = Unstructured::new(__buf.as_bytes());
+            let __data = fuzz_data(
+                &(__params.join(",") + "test:host/types/counter@0.1.0.merge"),
+            );
+            let mut __u = Unstructured::new(&__data);
             let mut __g = Generator {
                 u: &mut __u,
                 used: Vec::new(),
@@ -235,12 +327,13 @@ impl exports::test::host::types::GuestCounter for MockedResource {
                 ))
         };
         let __ret = wasm_wave::to_string(&__w).unwrap();
-        proxy::recorder::record::record_ret(
-            Some("test:host/types/counter@0.1.0.merge"),
-            Some(&__ret),
-            false,
+        proxy::recorder::record::record(
+            &Line {
+                at: __at,
+                ..trace_return(Party::Host, __id, Some(__ret))
+            },
         );
-        __w.to_rust()
+        Replay::replay(&__w)
     }
     unsafe fn resource_from_raw_(handle: *mut Option<Self>) -> Option<Self> {
         if let Some(res) = *unsafe { Box::from_raw(handle) } {
@@ -263,46 +356,58 @@ impl exports::test::host::types::GuestCounter for MockedResource {
                     Sender::Guest,
                     None,
                 );
-                proxy::recorder::record::record_drop(
-                    &wasm_wave::to_string(&__v).unwrap(),
-                    false,
-                );
+                let __name = format!("#{}", __v.unwrap_handle());
+                proxy::recorder::record::record(&trace_drop(Party::Guest, __name));
             }
         }
         None
     }
 }
 impl exports::test::log0_1_0::sink::Guest for Stub {
+    #[allow(unused_variables)]
     fn write(msg: String) -> () {
+        let __id = trace_task_id(Table::Imports);
+        let __e = trace_expected(LineKey::Task(__id));
         let mut __params: Vec<String> = Vec::new();
-        __params
-            .push(wasm_wave::to_string(&Relate::synth(&msg, Sender::Guest)).unwrap());
-        proxy::recorder::record::record_args(
-            Some("test:log/sink@0.1.0.write"),
-            &__params,
-            false,
+        __params.push(guest_wave(&msg, trace_expected_arg(&__e, 0usize)));
+        proxy::recorder::record::record(
+            &trace_call(
+                Party::Guest,
+                __id,
+                "test:log/sink@0.1.0.write",
+                false,
+                __params.clone(),
+            ),
         );
-        proxy::recorder::record::record_ret(
-            Some("test:log/sink@0.1.0.write"),
-            None,
-            false,
+        let __at: Option<u32> = None;
+        proxy::recorder::record::record(
+            &Line {
+                at: __at,
+                ..trace_return(Party::Host, __id, None)
+            },
         );
     }
 }
 impl exports::test::log0_2_0::sink::Guest for Stub {
+    #[allow(unused_variables)]
     fn write(msg: String) -> bool {
+        let __id = trace_task_id(Table::Imports);
+        let __e = trace_expected(LineKey::Task(__id));
         let mut __params: Vec<String> = Vec::new();
-        __params
-            .push(wasm_wave::to_string(&Relate::synth(&msg, Sender::Guest)).unwrap());
-        proxy::recorder::record::record_args(
-            Some("test:log/sink@0.2.0.write"),
-            &__params,
-            false,
+        __params.push(guest_wave(&msg, trace_expected_arg(&__e, 0usize)));
+        proxy::recorder::record::record(
+            &trace_call(
+                Party::Guest,
+                __id,
+                "test:log/sink@0.2.0.write",
+                false,
+                __params.clone(),
+            ),
         );
+        let __at: Option<u32> = None;
         let __w: Value = {
-            let mut __buf = __params.join(",");
-            __buf += "test:log/sink@0.2.0.write";
-            let mut __u = Unstructured::new(__buf.as_bytes());
+            let __data = fuzz_data(&(__params.join(",") + "test:log/sink@0.2.0.write"));
+            let mut __u = Unstructured::new(&__data);
             let mut __g = Generator {
                 u: &mut __u,
                 used: Vec::new(),
@@ -313,12 +418,13 @@ impl exports::test::log0_2_0::sink::Guest for Stub {
                 ))
         };
         let __ret = wasm_wave::to_string(&__w).unwrap();
-        proxy::recorder::record::record_ret(
-            Some("test:log/sink@0.2.0.write"),
-            Some(&__ret),
-            false,
+        proxy::recorder::record::record(
+            &Line {
+                at: __at,
+                ..trace_return(Party::Host, __id, Some(__ret))
+            },
         );
-        __w.to_rust()
+        Replay::replay(&__w)
     }
 }
 impl ValueTyped for exports::test::host::types::Point {
@@ -340,16 +446,6 @@ impl ToValue for exports::test::host::types::Point {
             .to_value())
         ];
         Value::make_record(&ty, fields).unwrap()
-    }
-}
-impl ToRust<exports::test::host::types::Point> for Value {
-    fn to_rust(&self) -> exports::test::host::types::Point {
-        let fields: std::collections::BTreeMap<_, _> = self.unwrap_record().collect();
-        exports::test::host::types::Point {
-            x: fields["x"].to_rust(),
-            y: fields["y"].to_rust(),
-            label: fields["label"].to_rust(),
-        }
     }
 }
 impl ValueTyped for exports::test::host::types::Shape {
@@ -378,25 +474,6 @@ impl ToValue for exports::test::host::types::Shape {
             .unwrap()
     }
 }
-impl ToRust<exports::test::host::types::Shape> for Value {
-    fn to_rust(&self) -> exports::test::host::types::Shape {
-        match self.unwrap_variant() {
-            (ref case, Some(val)) if case == "circle" => {
-                exports::test::host::types::Shape::Circle(val.to_rust())
-            }
-            (ref case, Some(val)) if case == "rect" => {
-                exports::test::host::types::Shape::Rect(val.to_rust())
-            }
-            (ref case, Some(val)) if case == "HTTP-error" => {
-                exports::test::host::types::Shape::HttpError(val.to_rust())
-            }
-            (ref case, None) if case == "empty" => {
-                exports::test::host::types::Shape::Empty
-            }
-            _ => unreachable!(),
-        }
-    }
-}
 impl ValueTyped for exports::test::host::types::Color {
     #[allow(unused_imports)]
     fn value_type() -> Type {
@@ -413,20 +490,6 @@ impl ToValue for exports::test::host::types::Color {
             Self::DnsBlue => Value::make_variant(&ty, "DNS-blue", None),
         }
             .unwrap()
-    }
-}
-impl ToRust<exports::test::host::types::Color> for Value {
-    fn to_rust(&self) -> exports::test::host::types::Color {
-        match self.unwrap_variant() {
-            (ref case, None) if case == "red" => exports::test::host::types::Color::Red,
-            (ref case, None) if case == "green" => {
-                exports::test::host::types::Color::Green
-            }
-            (ref case, None) if case == "DNS-blue" => {
-                exports::test::host::types::Color::DnsBlue
-            }
-            _ => unreachable!(),
-        }
     }
 }
 impl ValueTyped for exports::test::host::types::Perms {
@@ -450,22 +513,6 @@ impl ToValue for exports::test::host::types::Perms {
         Value::make_flags(&ty, flags).unwrap()
     }
 }
-impl ToRust<exports::test::host::types::Perms> for Value {
-    fn to_rust(&self) -> exports::test::host::types::Perms {
-        let flags: Vec<_> = self.unwrap_flags().map(|f| f.into_owned()).collect();
-        let mut res = exports::test::host::types::Perms::empty();
-        if flags.iter().any(|flag| flag == "read") {
-            res |= exports::test::host::types::Perms::READ;
-        }
-        if flags.iter().any(|flag| flag == "write") {
-            res |= exports::test::host::types::Perms::WRITE;
-        }
-        if flags.iter().any(|flag| flag == "exec") {
-            res |= exports::test::host::types::Perms::EXEC;
-        }
-        res
-    }
-}
 impl ValueTyped for exports::test::host::types::Counter {
     fn value_type() -> Type {
         Type::handle("counter")
@@ -484,28 +531,6 @@ impl ToValue for exports::test::host::types::Counter {
 impl<'a> ToValue for exports::test::host::types::CounterBorrow<'a> {
     fn to_value(&self) -> Value {
         unreachable!("a resource's trace form comes from Γ's rules")
-    }
-}
-impl ToRust<exports::test::host::types::Counter> for Value {
-    fn to_rust(&self) -> exports::test::host::types::Counter {
-        let label = __label(self, false);
-        {
-            let __m = MockedResource::new();
-            proxy::util::gamma::bind(
-                &label,
-                &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
-                __m.id,
-                false,
-            );
-            exports::test::host::types::Counter::new(__m)
-        }
-    }
-}
-impl<'a> ToRust<exports::test::host::types::CounterBorrow<'a>> for Value {
-    #[allow(unreachable_code, unused_variables)]
-    fn to_rust(&self) -> exports::test::host::types::CounterBorrow<'a> {
-        let label = __label(self, true);
-        unreachable!()
     }
 }
 #[allow(unused_imports)]
@@ -668,6 +693,30 @@ impl Generator<'_, '_> {
         Ok(__handle_value(borrow, &label))
     }
 }
+thread_local! {
+    static FUZZ_SEED : u64 = { let random = proxy::util::debug::get_random();
+    u64::from_le_bytes(random[..8].try_into().unwrap()) };
+}
+/// Fuzz data drawn from `text`, e.g. a call's arguments: the same for the same text
+/// in a run, so that the host answers alike, and different in another run. The
+/// text's hash seeds splitmix64, which makes as much data as `get-random` gives.
+#[allow(dead_code)]
+fn fuzz_data(text: &str) -> Vec<u8> {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::DefaultHasher::new();
+    FUZZ_SEED.with(|seed| seed.hash(&mut hasher));
+    text.hash(&mut hasher);
+    let mut state = hasher.finish();
+    (0..128)
+        .flat_map(|_| {
+            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            (z ^ (z >> 31)).to_le_bytes()
+        })
+        .collect()
+}
 /// Generates a value of the type in trace form. Its labels are chosen, not yet bound:
 /// Γ changes only when the call elaborates the value.
 trait Generate: ValueTyped {
@@ -727,6 +776,11 @@ impl Generate for core::result::Result<(), ()> {
     fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
         let val = if g.u.arbitrary::<bool>()? { Ok(None) } else { Err(None) };
         Ok(Value::make_result(&Self::value_type(), val).unwrap())
+    }
+}
+impl Generate for wit_bindgen::rt::async_support::ErrorContext {
+    fn generate(_g: &mut Generator<'_, '_>) -> Result<Value> {
+        Ok(Value::make_handle("error-context".into()))
     }
 }
 impl<T0: Generate> Generate for (T0,) {
@@ -815,6 +869,187 @@ impl<
             T4::generate(g) ?, T5::generate(g) ?, T6::generate(g) ?, T7::generate(g) ?
         ];
         Ok(Value::make_tuple(&Self::value_type(), vals).unwrap())
+    }
+}
+impl Replay for exports::test::host::types::Point {
+    #[allow(unused_variables)]
+    fn replay(value: &Value) -> Self {
+        let fields: std::collections::BTreeMap<_, _> = value.unwrap_record().collect();
+        exports::test::host::types::Point {
+            x: Replay::replay(&fields["x"]),
+            y: Replay::replay(&fields["y"]),
+            label: Replay::replay(&fields["label"]),
+        }
+    }
+    #[allow(unused_variables)]
+    fn consume(self) {
+        Replay::consume(self.x);
+        Replay::consume(self.y);
+        Replay::consume(self.label);
+    }
+}
+impl Replay for exports::test::host::types::Shape {
+    fn replay(value: &Value) -> Self {
+        match value.unwrap_variant() {
+            (ref case, Some(val)) if case == "circle" => {
+                exports::test::host::types::Shape::Circle(Replay::replay(&val))
+            }
+            (ref case, Some(val)) if case == "rect" => {
+                exports::test::host::types::Shape::Rect(Replay::replay(&val))
+            }
+            (ref case, Some(val)) if case == "HTTP-error" => {
+                exports::test::host::types::Shape::HttpError(Replay::replay(&val))
+            }
+            (ref case, None) if case == "empty" => {
+                exports::test::host::types::Shape::Empty
+            }
+            _ => unreachable!(),
+        }
+    }
+    fn consume(self) {
+        match self {
+            exports::test::host::types::Shape::Circle(x) => Replay::consume(x),
+            exports::test::host::types::Shape::Rect(x) => Replay::consume(x),
+            exports::test::host::types::Shape::HttpError(x) => Replay::consume(x),
+            exports::test::host::types::Shape::Empty => {}
+        }
+    }
+}
+impl Replay for exports::test::host::types::Color {
+    fn replay(value: &Value) -> Self {
+        match value.unwrap_variant() {
+            (ref case, None) if case == "red" => exports::test::host::types::Color::Red,
+            (ref case, None) if case == "green" => {
+                exports::test::host::types::Color::Green
+            }
+            (ref case, None) if case == "DNS-blue" => {
+                exports::test::host::types::Color::DnsBlue
+            }
+            _ => unreachable!(),
+        }
+    }
+    fn consume(self) {
+        match self {
+            exports::test::host::types::Color::Red => {}
+            exports::test::host::types::Color::Green => {}
+            exports::test::host::types::Color::DnsBlue => {}
+        }
+    }
+}
+impl Replay for exports::test::host::types::Perms {
+    fn replay(value: &Value) -> Self {
+        let flags: Vec<_> = value.unwrap_flags().map(|f| f.into_owned()).collect();
+        let mut res = exports::test::host::types::Perms::empty();
+        if flags.iter().any(|flag| flag == "read") {
+            res |= exports::test::host::types::Perms::READ;
+        }
+        if flags.iter().any(|flag| flag == "write") {
+            res |= exports::test::host::types::Perms::WRITE;
+        }
+        if flags.iter().any(|flag| flag == "exec") {
+            res |= exports::test::host::types::Perms::EXEC;
+        }
+        res
+    }
+}
+impl Replay for exports::test::host::types::Counter {
+    fn replay(value: &Value) -> Self {
+        let label = __label(value, false);
+        {
+            let __m = MockedResource::new();
+            proxy::util::gamma::bind(
+                &label,
+                &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+                __m.id,
+                false,
+            );
+            exports::test::host::types::Counter::new(__m)
+        }
+    }
+}
+impl<'a> Replay for exports::test::host::types::CounterBorrow<'a> {
+    #[allow(unreachable_code, unused_variables)]
+    fn replay(value: &Value) -> Self {
+        let label = __label(value, true);
+        unreachable!()
+    }
+}
+#[allow(dead_code)]
+trait Replay: Sized {
+    fn replay(value: &Value) -> Self;
+    fn replay_payload(value: Option<&Value>) -> Self {
+        Self::replay(value.expect("the case has a payload"))
+    }
+    #[allow(dead_code)]
+    fn consume(self) {}
+}
+/// The WAVE value of `text`, of type `T`.
+#[allow(dead_code)]
+fn wave_value<T: ValueTyped>(text: &str) -> Value {
+    __parse(&T::value_type(), text)
+}
+macro_rules! impl_replay_primitive {
+    ($($t:ty),*) => {
+        $(impl Replay for $t { fn replay(value : & Value) -> Self { value.to_rust() } })*
+    };
+}
+impl_replay_primitive!(
+    bool, u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, char, String
+);
+impl Replay for () {
+    fn replay(_value: &Value) -> Self {}
+    fn replay_payload(_value: Option<&Value>) -> Self {}
+}
+impl<T: Replay> Replay for Vec<T> {
+    fn replay(value: &Value) -> Self {
+        value.unwrap_list().map(|x| T::replay(&x)).collect()
+    }
+    fn consume(self) {
+        self.into_iter().for_each(Replay::consume);
+    }
+}
+impl<T: Replay> Replay for Option<T> {
+    fn replay(value: &Value) -> Self {
+        value.unwrap_option().map(|x| T::replay(&x))
+    }
+    fn consume(self) {
+        self.into_iter().for_each(Replay::consume);
+    }
+}
+impl<T: Replay, E: Replay> Replay for core::result::Result<T, E> {
+    fn replay(value: &Value) -> Self {
+        match value.unwrap_result() {
+            Ok(x) => Ok(T::replay_payload(x.as_deref())),
+            Err(x) => Err(E::replay_payload(x.as_deref())),
+        }
+    }
+    fn consume(self) {
+        match self {
+            Ok(x) => x.consume(),
+            Err(x) => x.consume(),
+        }
+    }
+}
+macro_rules! impl_replay_tuple {
+    ($($T:ident),+) => {
+        impl < $($T : Replay),+ > Replay for ($($T,)+) { fn replay(value : & Value) ->
+        Self { let mut items = value.unwrap_tuple(); ($($T ::replay(& items.next()
+        .unwrap()),)+) } #[allow(non_snake_case)] fn consume(self) { let ($($T,)+) =
+        self; $($T .consume();)+ } }
+    };
+}
+impl_replay_tuple!(T1);
+impl_replay_tuple!(T1, T2);
+impl_replay_tuple!(T1, T2, T3);
+impl_replay_tuple!(T1, T2, T3, T4);
+impl_replay_tuple!(T1, T2, T3, T4, T5);
+impl_replay_tuple!(T1, T2, T3, T4, T5, T6);
+impl_replay_tuple!(T1, T2, T3, T4, T5, T6, T7);
+impl_replay_tuple!(T1, T2, T3, T4, T5, T6, T7, T8);
+impl_replay_tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9);
+impl Replay for wit_bindgen::rt::async_support::ErrorContext {
+    fn replay(_value: &Value) -> Self {
+        Self::new("")
     }
 }
 impl Relate for exports::test::host::types::Point {
@@ -1087,6 +1322,14 @@ fn __items(
         __fail(format!("expected {} items, the guest sent {len}", items.len()));
     }
     Some(items)
+}
+/// The guest's value in trace form: checked against `expected`, the trace's WAVE text
+/// of it, which gives it the trace's labels (Check), or, without, with labels from Γ
+/// (Synth).
+#[allow(dead_code)]
+fn guest_wave<T: Relate + ValueTyped>(value: &T, expected: Option<String>) -> String {
+    let expected = expected.map(|wave| __parse(&T::value_type(), &wave));
+    wasm_wave::to_string(&value.relate(Sender::Guest, expected.as_ref())).unwrap()
 }
 /// Relates a value S sends to the trace, applying Γ's rules to its occurrences.
 trait Relate: ToValue {
@@ -1400,10 +1643,137 @@ impl<
         Value::make_tuple(&Self::value_type(), vals).unwrap()
     }
 }
-/// Check of an export's result against the trace's.
+impl Relate for wit_bindgen::rt::async_support::ErrorContext {
+    const HAS: bool = true;
+    fn relate(&self, _s: Sender, e: Option<&Value>) -> Value {
+        __leaf(Value::make_handle("error-context".into()), e)
+    }
+}
+/// The trace's line that the guest's line about `key` must match, in replay.
 #[allow(dead_code)]
-fn __check_ret<T: Relate + ValueTyped>(res: &T, wave: &str) {
-    res.check(&__parse(&T::value_type(), wave));
+fn trace_expected(key: LineKey) -> Option<Line> {
+    {
+        let _ = key;
+        None
+    }
+}
+/// The trace's WAVE text of argument `idx` of the call `expected`, if it is a call.
+#[allow(dead_code)]
+fn trace_expected_arg(expected: &Option<Line>, idx: usize) -> Option<String> {
+    match expected {
+        Some(Line { event: Event::Call(call), .. }) => call.args.get(idx).cloned(),
+        _ => None,
+    }
+}
+/// The trace's WAVE text of the value of `expected`: a `return`'s, or a future's.
+#[allow(dead_code)]
+fn trace_expected_value(expected: &Option<Line>) -> Option<String> {
+    match expected {
+        Some(Line { event: Event::Return(ret), .. }) => ret.value.clone(),
+        Some(Line { event: Event::Value(value), .. }) => Some(value.value.clone()),
+        _ => None,
+    }
+}
+use bindings::proxy::recorder::types::*;
+thread_local! {
+    static TASK_ID : std::cell::Cell < u32 > = const { std::cell::Cell::new(0) };
+}
+#[allow(dead_code)]
+fn trace_task_id(table: Table) -> TaskId {
+    let id = TASK_ID
+        .with(|id| {
+            id.set(id.get() + 1);
+            id.get()
+        });
+    TaskId { table, id }
+}
+#[allow(dead_code)]
+fn trace_call(
+    by: Party,
+    id: TaskId,
+    func: &str,
+    is_async: bool,
+    args: Vec<String>,
+) -> Line {
+    let call = Call {
+        id,
+        is_async,
+        func: func.to_string(),
+        args,
+    };
+    Line {
+        by,
+        at: None,
+        event: Event::Call(call),
+    }
+}
+#[allow(dead_code)]
+fn trace_return(by: Party, id: TaskId, value: Option<String>) -> Line {
+    let ret = ReturnValue { id, value };
+    Line {
+        by,
+        at: None,
+        event: Event::Return(ret),
+    }
+}
+#[allow(dead_code)]
+fn trace_drop(by: Party, label: Label) -> Line {
+    Line {
+        by,
+        at: None,
+        event: Event::Drop(label),
+    }
+}
+/// The value of the `return` among the host's answers to a call.
+#[allow(dead_code)]
+fn trace_return_value(answers: Vec<Line>) -> Option<String> {
+    answers
+        .into_iter()
+        .find_map(|line| match line.event {
+            Event::Return(ret) => Some(ret.value),
+            _ => None,
+        })
+        .expect("the trace doesn't answer the call")
+}
+/// The guard over an async import call while its wrapper waits (see `cancel_defs` in the
+/// generator); `done` once it returns.
+#[allow(dead_code)]
+struct TraceCancel(Option<TaskId>);
+impl TraceCancel {
+    #[allow(dead_code)]
+    fn done(mut self) {
+        self.0 = None;
+    }
+}
+impl Drop for TraceCancel {
+    fn drop(&mut self) {
+        if let Some(id) = self.0 {
+            proxy::recorder::record::record(
+                &Line {
+                    by: Party::Guest,
+                    at: None,
+                    event: Event::Cancel(id),
+                },
+            );
+            proxy::recorder::record::record(
+                &Line {
+                    by: Party::Host,
+                    at: None,
+                    event: Event::Cancelled(id),
+                },
+            );
+        }
+    }
+}
+#[allow(dead_code)]
+fn trace_at() -> u32 {
+    current_step()
+}
+#[allow(dead_code)]
+async fn trace_reach(at: Option<u32>) {
+    if let Some(at) = at {
+        reach_step(at).await;
+    }
 }
 /// The label of the own handle value a drop has, e.g. `#session-2`.
 #[allow(dead_code)]
@@ -1413,4 +1783,260 @@ fn __drop_label(handle: &str) -> String {
         __fail(format!("the trace drops a borrow, {handle}"));
     }
     label.to_string()
+}
+type Job = std::pin::Pin<Box<dyn std::future::Future<Output = ()>>>;
+#[derive(Default)]
+struct Executor {
+    queue: Vec<Job>,
+    stopped: bool,
+    waker: Option<std::task::Waker>,
+}
+thread_local! {
+    static EXECUTOR : std::cell::RefCell < Executor > =
+    std::cell::RefCell::new(Executor::default()); static STEP : std::cell::Cell < u32 > =
+    const { std::cell::Cell::new(0) }; static WAKE_AGAIN : std::cell::Cell < bool > =
+    const { std::cell::Cell::new(false) }; static HELD : std::cell::Cell < u32 > = const
+    { std::cell::Cell::new(0) }; static WOKEN_WHILE_HELD : std::cell::Cell < bool > =
+    const { std::cell::Cell::new(false) }; static PROBE : std::cell::Cell < bool > =
+    const { std::cell::Cell::new(false) }; static PROBED : std::cell::Cell < bool > =
+    const { std::cell::Cell::new(false) };
+}
+/// Counts a step, and returns it.
+#[allow(dead_code)]
+fn next_step() -> u32 {
+    STEP.set(STEP.get() + 1);
+    STEP.get()
+}
+/// The step a job runs in.
+#[allow(dead_code)]
+fn current_step() -> u32 {
+    STEP.get()
+}
+/// Waits, from any task, until the executor has run `runs` more times, and returns the step of
+/// the last run.
+#[allow(dead_code)]
+async fn wait_for_runs(runs: u32) -> u32 {
+    let mut left = runs;
+    wait_for_run(move || {
+            if left == 0 {
+                return true;
+            }
+            left -= 1;
+            false
+        })
+        .await
+}
+/// Waits, from any task, until a run of the executor in `step` or later, or returns at once if
+/// the count is already there, e.g. replay's for a host line recorded in that step, which checks
+/// that it came in that step.
+#[allow(dead_code)]
+async fn wait_until_step(step: u32) {
+    if current_step() >= step {
+        return;
+    }
+    wait_for_run(move || current_step() >= step).await;
+}
+/// Waits, from any task, as `wait_until_step` does, and takes the next step, of a host line
+/// `start` makes, e.g. an export call's arrival, which it returns: the one after the run it
+/// waited for, as the executor doesn't run in between (see `wait_for_run`).
+#[allow(dead_code)]
+async fn step_after(step: u32) -> u32 {
+    wait_until_step(step).await;
+    next_step()
+}
+/// Waits, in a job of the executor, until its run in `step`, waking the executor itself until
+/// then, e.g. replay's job for a copy recorded in that step.
+///
+/// Panics if the count passed `step`: replay diverged from the recording.
+#[allow(dead_code)]
+async fn reach_step(step: u32) {
+    std::future::poll_fn(|_| {
+            let now = current_step();
+            assert!(
+                now <= step, "replay reached step {now} before the run in step {step}"
+            );
+            if now == step {
+                std::task::Poll::Ready(())
+            } else {
+                WAKE_AGAIN.set(true);
+                std::task::Poll::Pending
+            }
+        })
+        .await
+}
+/// Waits until a run of the executor in which `done` returns true, and returns its step. A job
+/// asks in each run, waking the executor itself in between, as no host event would.
+async fn wait_for_run(mut done: impl FnMut() -> bool + 'static) -> u32 {
+    let job = std::future::poll_fn(move |_| {
+        if done() {
+            return std::task::Poll::Ready(());
+        }
+        WAKE_AGAIN.set(true);
+        std::task::Poll::Pending
+    });
+    wait_for_job(job).await.1
+}
+/// Runs `job` in the executor, from any task, and returns its value, and the step of the run it
+/// completed in, e.g. record mode's host call that blocked, whose completion wakes the executor.
+///
+/// The executor doesn't run again until the waiting task resumes, e.g. for a guest's event, so
+/// that what the task does next, e.g. return a STARTED call, or take an export call's step,
+/// follows the run it waited for, in record and replay alike: replay knows only the step.
+///
+/// `job` may borrow from the waiting task, e.g. a host call on the resource the guest passed: it
+/// is only polled while the waiting task waits, and dropped if the task is dropped first, e.g.
+/// the guest cancelled its call, which cancels the host's call too.
+#[allow(dead_code)]
+async fn wait_for_job<'a, T: 'static>(
+    job: impl std::future::Future<Output = T> + 'a,
+) -> (T, u32) {
+    type Job<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + 'a>>;
+    struct Done<T> {
+        job: Option<Job<'static, T>>,
+        value: Option<(T, u32)>,
+        waker: Option<std::task::Waker>,
+        held: bool,
+    }
+    /// The waiting task's side, which drops the job if it is still pending, and releases the
+    /// executor once the task resumes, or is dropped first.
+    struct Waiter<T>(std::rc::Rc<std::cell::RefCell<Done<T>>>);
+    impl<T> Drop for Waiter<T> {
+        fn drop(&mut self) {
+            let mut done = self.0.borrow_mut();
+            drop(done.job.take());
+            if std::mem::take(&mut done.held) {
+                HELD.set(HELD.get() - 1);
+                if HELD.get() == 0 && WOKEN_WHILE_HELD.replace(false) {
+                    wake_executor();
+                }
+            }
+        }
+    }
+    let job: Job<'a, T> = Box::pin(job);
+    let job: Job<'static, T> = unsafe { std::mem::transmute(job) };
+    let done = Done {
+        job: Some(job),
+        value: None,
+        waker: None,
+        held: false,
+    };
+    let waiter = Waiter(std::rc::Rc::new(std::cell::RefCell::new(done)));
+    let job_shared = waiter.0.clone();
+    spawn(
+        std::future::poll_fn(move |cx| {
+            let mut shared = job_shared.borrow_mut();
+            let Some(job) = shared.job.as_mut() else {
+                return std::task::Poll::Ready(());
+            };
+            let std::task::Poll::Ready(value) = job.as_mut().poll(cx) else {
+                return std::task::Poll::Pending;
+            };
+            shared.job = None;
+            HELD.set(HELD.get() + 1);
+            shared.value = Some((value, current_step()));
+            shared.held = true;
+            if let Some(waker) = shared.waker.take() {
+                waker.wake();
+            }
+            std::task::Poll::Ready(())
+        }),
+    );
+    let value = std::future::poll_fn(|cx| {
+            let mut shared = waiter.0.borrow_mut();
+            match shared.value.take() {
+                Some(value) => std::task::Poll::Ready(value),
+                None => {
+                    shared.waker = Some(cx.waker().clone());
+                    std::task::Poll::Pending
+                }
+            }
+        })
+        .await;
+    drop(waiter);
+    value
+}
+/// Queues `job`, from any function, sync or async.
+#[allow(dead_code)]
+fn spawn(job: impl std::future::Future<Output = ()> + 'static) {
+    EXECUTOR
+        .with_borrow_mut(|e| {
+            e.queue.push(Box::pin(job));
+        });
+    wake_executor();
+}
+/// Wakes `run_executor` from another task, with wit-bindgen's `inter-task-wakeup`.
+fn wake_executor() {
+    let waker = EXECUTOR.with_borrow_mut(|e| e.waker.take());
+    if let Some(waker) = waker {
+        waker.wake();
+    }
+}
+/// Polls the queued jobs until `stop_executor` is called and they are all done.
+#[allow(dead_code)]
+async fn run_executor() {
+    let mut running: Vec<Job> = Vec::new();
+    std::future::poll_fn(|cx| {
+            if PROBE.replace(false) {
+                PROBED.set(true);
+                cx.waker().wake_by_ref();
+                return std::task::Poll::Pending;
+            }
+            PROBED.set(false);
+            if HELD.get() > 0 {
+                WOKEN_WHILE_HELD.set(true);
+                EXECUTOR.with_borrow_mut(|e| e.waker = Some(cx.waker().clone()));
+                return std::task::Poll::Pending;
+            }
+            next_step();
+            WAKE_AGAIN.set(false);
+            running.retain_mut(|job| job.as_mut().poll(cx).is_pending());
+            loop {
+                let mut queued = EXECUTOR
+                    .with_borrow_mut(|e| std::mem::take(&mut e.queue));
+                if queued.is_empty() {
+                    break;
+                }
+                queued.retain_mut(|job| job.as_mut().poll(cx).is_pending());
+                running.append(&mut queued);
+            }
+            EXECUTOR
+                .with_borrow_mut(|e| {
+                    if e.stopped && running.is_empty() {
+                        std::task::Poll::Ready(())
+                    } else {
+                        e.waker = Some(cx.waker().clone());
+                        if WAKE_AGAIN.get() {
+                            cx.waker().wake_by_ref();
+                        }
+                        std::task::Poll::Pending
+                    }
+                })
+        })
+        .await
+}
+/// The callback of the executor's task, which `run` exports, in place of wit-bindgen's (see
+/// `patch_bindings` in the generator). Resumed after a yield, e.g. by a job waiting for a later
+/// step, the executor first takes an event that came meanwhile, as a waiting executor woken by
+/// that event does, e.g. in record mode: wit-bindgen would only take it after a poll, in the
+/// next run. So its first poll is a probe, which only wakes it: wit-bindgen then takes a
+/// pending event, if any, and polls it again. If there was none, wit-bindgen yields, and the
+/// callback runs it at once instead.
+#[allow(dead_code)]
+unsafe fn executor_callback(event0: u32, event1: u32, event2: u32) -> u32 {
+    const EVENT_NONE: u32 = 0;
+    if event0 == EVENT_NONE {
+        PROBE.set(true);
+    }
+    let code = unsafe {
+        wit_bindgen::rt::async_support::callback(event0, event1, event2)
+    };
+    if PROBED.replace(false) {
+        return unsafe { wit_bindgen::rt::async_support::callback(EVENT_NONE, 0, 0) };
+    }
+    code
+}
+#[allow(dead_code)]
+fn stop_executor() {
+    EXECUTOR.with_borrow_mut(|e| e.stopped = true);
+    wake_executor();
 }

@@ -7,6 +7,7 @@ mod check;
 mod dialog;
 mod fuzz;
 mod proxy;
+mod replay;
 pub mod resource;
 mod wave;
 
@@ -29,11 +30,20 @@ impl<'a> TraitGenerator<'a> {
     pub fn new(state: &'a State) -> TraitGenerator<'a> {
         // WAVE conversions, in every mode.
         let mut traits: Vec<Box<dyn Trait + 'a>> = vec![Box::new(wave::WaveTrait { state })];
+        // What plays the host: record forwards to the real one; the other modes make the
+        // values it sends in trace form, from the trace, at random or from the user, and
+        // elaborate them with `Replay` (see `docs/replay-labels.md`).
         match &state.mode {
             Mode::Record => traits.push(Box::new(proxy::ProxyTrait::new(state))),
             Mode::Replay => (),
-            Mode::Fuzz => traits.push(Box::new(fuzz::FuzzTrait {})),
-            Mode::Dialog => traits.push(Box::new(dialog::DialogTrait {})),
+            Mode::Fuzz => traits.push(Box::new(fuzz::FuzzTrait { state })),
+            Mode::Dialog => traits.push(Box::new(dialog::DialogTrait { state })),
+        }
+        match &state.mode {
+            Mode::Record => (),
+            Mode::Replay | Mode::Fuzz | Mode::Dialog => {
+                traits.push(Box::new(replay::ReplayTrait { state }))
+            }
         }
         // Γ's rules for the values the guest sends, in every mode.
         traits.push(Box::new(check::RelateTrait { state }));

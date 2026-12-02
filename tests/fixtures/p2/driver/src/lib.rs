@@ -2,7 +2,7 @@
 //! lends one and moves one back, uses the guest's own counter, and drops the others.
 mod bindings {
     wit_bindgen::generate!({
-        path: ["../../proxy/deps/host.wit", "../../proxy/deps/guest.wit", "wit"],
+        path: ["../wit/deps/host.wit", "../wit/deps/guest.wit", "wit"],
         world: "test:driver/driver",
         generate_all,
     });

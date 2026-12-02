@@ -1,229 +1,318 @@
-use std::collections::VecDeque;
+//! The trace of a run, which record mode writes and replay mode reads: the events the proxy
+//! observed, as `docs/p3-record-replay.md` (Trace format) defines them. A trace is stored as one
+//! JSON line per `Line`; other lines in the text, e.g. the guest's own output, are ignored.
+//!
+//! The types are generated from `proxy:recorder/types` (`assets/recorder.wit`), with serde, so
+//! that the WIT defines them once: the bundled recorder maps the interface to this crate, with
+//! wit-bindgen's `with` option, and a host converts its own bindings' types with `convert`, as
+//! they serialize alike. Values are WAVE text, e.g. `ok(#response-3)`, whose type comes from
+//! where they appear.
+use std::fmt;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-/// A trace entry. Values are WAVE strings, whose resources are handle values, e.g. `#x-1` or
-/// `#borrow-x-1` (see `docs/replay-labels.md`).
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub enum FuncCall {
-    ExportArgs {
-        method: String,
-        args: Vec<String>,
-    },
-    ExportRet {
-        method: Option<String>,
-        ret: Option<String>,
-    },
-    ImportArgs {
-        method: Option<String>,
-        args: Vec<String>,
-    },
-    ImportRet {
-        method: Option<String>,
-        ret: Option<String>,
-    },
-    /// The host drops a guest resource it holds. `handle` is an own handle value, e.g. `#x-1`.
-    ExportDrop { handle: String },
-    /// The guest drops a host resource it holds.
-    ImportDrop { handle: String },
+mod bindings {
+    wit_bindgen::generate!({
+        // `util.wit` for `proxy:util/gamma`, which the recorder's `guest` world exports.
+        path: ["../../assets/util.wit", "../../assets/recorder.wit"],
+        world: "proxy:recorder/trace",
+        additional_derives: [serde::Serialize, serde::Deserialize, PartialEq, Eq, Hash],
+    });
+}
+pub use bindings::proxy::recorder::types::*;
+
+/// The lines the proxy observed, in the order it observed them.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(transparent)]
+pub struct Trace(pub Vec<Line>);
+
+/// Converts between this crate's types and another binding's types of `proxy:recorder/types`,
+/// e.g. those of wasmtime's `bindgen!`, which derive serde with `additional_derives`.
+pub fn convert<T: Serialize, U: DeserializeOwned>(value: T) -> U {
+    serde_json::from_value(serde_json::to_value(value).unwrap()).unwrap()
 }
 
-/// The next export entry of a trace.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ExportEvent {
-    /// The host calls an export.
-    Call { method: String, args: Vec<String> },
-    /// The host drops a guest resource: the dropped handle value.
-    Drop { handle: String },
-}
-
-/// What the host returns from an import.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ImportRet {
-    Ret(Option<String>),
-    /// The guest called `wasi:cli/exit`, which doesn't return: the exit code.
-    Exit(i32),
-}
-
-pub struct Logger {
-    trace: VecDeque<FuncCall>,
-    /// The method of the last `import_args`, and the exit code if it was `wasi:cli/exit`.
-    last_import: Option<(Option<String>, Option<i32>)>,
-}
-
-impl Default for Logger {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Logger {
-    pub fn new() -> Self {
-        Self {
-            trace: VecDeque::new(),
-            last_import: None,
+impl Event {
+    /// The stream, future or resource the event is about, for the events of a handle.
+    pub fn handle(&self) -> Option<&Label> {
+        match self {
+            Event::Write(chunk) | Event::Read(chunk) => Some(&chunk.stream),
+            Event::Value(value) => Some(&value.future),
+            Event::Drop(label) | Event::Close(label) => Some(label),
+            _ => None,
         }
     }
-    pub fn load_trace(&mut self, text: &str) {
-        self.trace.clear();
-        for line in text.lines() {
-            match serde_json::from_str::<FuncCall>(line) {
-                Ok(item) => self.trace.push_back(item),
-                // Ignore non-JSON lines.
-                Err(_) => continue,
+    /// The task the event is about, for the events of a call.
+    pub fn task(&self) -> Option<TaskId> {
+        match self {
+            Event::Call(Call { id, .. })
+            | Event::Started(id)
+            | Event::Return(ReturnValue { id, .. })
+            | Event::Cancel(id)
+            | Event::Cancelled(id) => Some(*id),
+            _ => None,
+        }
+    }
+}
+
+impl Line {
+    /// Whether the line is the host's answer to a guest call, which the host gives while handling
+    /// the call: a `Started`, or the `Return` or `Cancelled` of a call that didn't start, of an
+    /// import. Replay performs it as part of answering the call, rather than on its own.
+    pub fn answers_guest(&self) -> bool {
+        self.by == Party::Host
+            && self.at.is_none()
+            && matches!(
+                self.event,
+                Event::Started(_) | Event::Return(_) | Event::Cancelled(_)
+            )
+            && self
+                .event
+                .task()
+                .is_some_and(|id| id.table == Table::Imports)
+    }
+    /// Whether the line is one the host performs from the exports component, which replay's
+    /// `start` performs: an export call, or the host's drop of a resource, which is the guest's:
+    /// Γ ends the binding of a resource that moves back to its owner, so a trace has no drop by
+    /// the owner (see `docs/replay-labels.md`). Not the `close` of a stream's or future's end,
+    /// which the job that keeps it performs.
+    pub fn is_start_line(&self) -> bool {
+        self.by == Party::Host && matches!(self.event, Event::Call(_) | Event::Drop(_))
+    }
+    /// Whether the line is about `key`: a line of the task, or of the stream or future.
+    pub fn is_about(&self, key: &LineKey) -> bool {
+        match (key, &self.event) {
+            (LineKey::Task(task), event) => event.task() == Some(*task),
+            (LineKey::Handle(label), event) => event.handle() == Some(label),
+        }
+    }
+    /// The exit status of a call to `wasi:cli/exit`, which ends the run.
+    pub fn exit_status(&self) -> Option<i32> {
+        match &self.event {
+            Event::Call(Call { func, args, .. }) if func.starts_with("wasi:cli/exit") => {
+                let is_err = args.first().is_some_and(|arg| arg.starts_with("err"));
+                Some(if is_err { 1 } else { 0 })
             }
+            _ => None,
         }
     }
-    pub fn dump_trace(&self) -> String {
-        self.trace
-            .iter()
-            .map(|call| serde_json::to_string(call).unwrap())
-            .collect::<Vec<_>>()
-            .join("\n")
+    /// The stored form of the line, one line of text.
+    pub fn to_json(&self) -> String {
+        serde_json::to_string(self).unwrap()
     }
-    pub fn record_args(
-        &mut self,
-        method: Option<String>,
-        args: Vec<String>,
-        is_export: bool,
-    ) -> FuncCall {
-        let call = if is_export {
-            FuncCall::ExportArgs {
-                method: method.unwrap(),
-                args,
-            }
-        } else {
-            FuncCall::ImportArgs { method, args }
-        };
-        self.trace.push_back(call.clone());
-        call
-    }
-    pub fn record_ret(
-        &mut self,
-        method: Option<String>,
-        ret: Option<String>,
-        is_export: bool,
-    ) -> FuncCall {
-        let call = if is_export {
-            FuncCall::ExportRet { method, ret }
-        } else {
-            FuncCall::ImportRet { method, ret }
-        };
-        self.trace.push_back(call.clone());
-        call
-    }
-    /// Records a drop by the host (`is_export`) or by the guest.
-    pub fn record_drop(&mut self, handle: String, is_export: bool) -> FuncCall {
-        let call = if is_export {
-            FuncCall::ExportDrop { handle }
-        } else {
-            FuncCall::ImportDrop { handle }
-        };
-        self.trace.push_back(call.clone());
-        call
-    }
+}
 
-    fn next(&mut self, expected: &str) -> FuncCall {
-        self.trace
-            .pop_front()
-            .unwrap_or_else(|| panic!("the trace ended, the guest expected {expected}"))
-    }
-    /// Takes the next export entry; `None` at the end of the trace.
-    pub fn replay_export(&mut self) -> Option<ExportEvent> {
-        let call = self.trace.pop_front()?;
-        match call {
-            FuncCall::ExportArgs { method, args } => {
-                println!("export call: {}", display_call(&method, &args));
-                Some(ExportEvent::Call { method, args })
+impl Trace {
+    /// Reads a trace from its stored form, ignoring the lines that aren't trace lines, e.g. the
+    /// guest's output: those that aren't JSON objects with a `by` and an `event`.
+    ///
+    /// Panics on a trace line that doesn't parse, e.g. of another version of the format, and on
+    /// text without trace lines, e.g. a trace printed as text.
+    pub fn parse(text: &str) -> Self {
+        let lines = text.lines().filter_map(|text| {
+            let value: serde_json::Value = serde_json::from_str(text).ok()?;
+            let object = value.as_object()?;
+            if !object.contains_key("by") || !object.contains_key("event") {
+                return None;
             }
-            FuncCall::ExportDrop { handle } => {
-                println!("export call: drop {handle}");
-                Some(ExportEvent::Drop { handle })
-            }
-            call => panic!("the trace has {call}, which the guest didn't do"),
-        }
-    }
-    /// Takes the `ExportRet` of `method`.
-    pub fn export_ret(&mut self, method: &str) -> Option<String> {
-        let call = self.next(&format!("{method} to return"));
-        let FuncCall::ExportRet { method: m, ret } = call else {
-            panic!("{method} returned, but the trace has {call}")
-        };
-        if let Some(m) = m {
-            assert_eq!(m, method, "{method} returned, but the trace has the return of {m}");
-        }
-        println!("export ret: {}", ret.as_deref().unwrap_or("()"));
-        ret
-    }
-    /// Takes the `ImportArgs` of `method`.
-    pub fn import_args(&mut self, method: &str) -> Vec<String> {
-        let call = self.next(&format!("a call of {method}"));
-        let FuncCall::ImportArgs { method: m, args } = call else {
-            panic!("the guest called {method}, but the trace has {call}")
-        };
-        if let Some(m) = &m {
-            assert_eq!(m, method, "the guest called {method}, but the trace has a call of {m}");
-        }
-        println!("import call: {}", display_call(method, &args));
-        let exit = method.starts_with("wasi:cli/exit").then(|| {
-            // `exit: func(status: result)`, or `exit-with-code: func(status-code: u8)`.
-            match args.first() {
-                Some(arg) if arg.starts_with("err") => 1,
-                Some(arg) => arg.parse::<i32>().unwrap_or(0),
-                None => 0,
+            match serde_json::from_value(value) {
+                Ok(line) => Some(line),
+                Err(err) => panic!("invalid trace line `{text}`: {err}"),
             }
         });
-        self.last_import = Some((m, exit));
-        args
-    }
-    /// Takes the `ImportRet` of the last `import_args`.
-    pub fn import_ret(&mut self) -> ImportRet {
-        let (method, exit) = self
-            .last_import
-            .take()
-            .expect("import_ret without import_args");
-        if let Some(code) = exit {
-            return ImportRet::Exit(code);
-        }
-        let name = method.as_deref().unwrap_or("an import");
-        let call = self.next(&format!("{name} to return"));
-        let FuncCall::ImportRet { ret, .. } = call else {
-            panic!("{name} returned, but the trace has {call}")
-        };
-        println!("import ret: {}", ret.as_deref().unwrap_or("()"));
-        ImportRet::Ret(ret)
-    }
-    /// Takes the next `ImportDrop`, and returns its handle value.
-    pub fn import_drop(&mut self) -> String {
-        let call = self.next("a drop by the guest");
-        let FuncCall::ImportDrop { handle } = call else {
-            panic!("the guest dropped a resource, but the trace has {call}")
-        };
-        println!("import call: drop {handle}");
-        handle
+        let trace = Trace(lines.collect());
+        assert!(
+            !trace.0.is_empty() || text.trim().is_empty(),
+            "no trace lines: was it printed with `PROXY_TRACE=text`?"
+        );
+        trace
     }
 }
 
-fn display_call(method: &str, args: &[String]) -> String {
-    format!("{method}({})", args.join(", "))
+impl fmt::Display for TaskId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let prefix = match self.table {
+            Table::Exports => 't',
+            Table::Imports => 'c',
+        };
+        write!(f, "{prefix}{}", self.id)
+    }
 }
 
-impl std::fmt::Display for FuncCall {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+/// An event as text, after the party that did it (see `Line`'s): a call's, by its task, e.g.
+/// `t1.call run(#request-1)` or `c2.return ok`, and a copy's by the direction its data moves
+/// for that party, `<--` into the stream or future, `-->` out of it, e.g. the host's write
+/// `#stream-6 <-- [52]`, its read `#stream-3 --> [97]`, or a writer's `#future-4 <-- ok`.
+impl fmt::Display for Event {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            // As component-ui writes drops, e.g. `drop #x-1`
-            FuncCall::ExportDrop { handle } | FuncCall::ImportDrop { handle } => {
-                write!(f, "drop {handle}")
-            }
-            FuncCall::ExportArgs { method, args } => f.write_str(&display_call(method, args)),
-            FuncCall::ImportArgs { method, args } => f.write_str(&display_call(
-                method.as_deref().unwrap_or("<unknown>"),
+            Event::Call(Call {
+                id,
+                is_async,
+                func,
                 args,
-            )),
-            FuncCall::ExportRet { ret, .. } | FuncCall::ImportRet { ret, .. } => {
-                f.write_str(ret.as_deref().unwrap_or("()"))
+            }) => {
+                let is_async = if *is_async { "async " } else { "" };
+                write!(f, "{id}.call {is_async}{func}({})", args.join(", "))
+            }
+            Event::Started(id) => write!(f, "{id}.started"),
+            Event::Return(ReturnValue { id, value }) => {
+                write!(f, "{id}.return {}", value.as_deref().unwrap_or("()"))
+            }
+            Event::Cancel(id) => write!(f, "{id}.cancel"),
+            Event::Cancelled(id) => write!(f, "{id}.cancelled"),
+            Event::Write(Chunk { stream, items }) => write!(f, "{stream} <-- {items}"),
+            Event::Read(Chunk { stream, items }) => write!(f, "{stream} --> {items}"),
+            Event::Value(FutureValue { future, value }) => write!(f, "{future} <-- {value}"),
+            Event::Drop(handle) => write!(f, "drop {handle}"),
+            Event::Close(handle) => write!(f, "close {handle}"),
+        }
+    }
+}
+
+impl fmt::Display for Line {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let by = match self.by {
+            Party::Host => "host",
+            Party::Guest => "guest",
+        };
+        match self.at {
+            Some(at) => write!(f, "{by} @{at}: {}", self.event),
+            None => write!(f, "{by}: {}", self.event),
+        }
+    }
+}
+
+/// A trace being replayed: which of its lines replay has performed or checked. Its labels are
+/// Γ's (see `docs/replay-labels.md`): replay binds the trace's own labels, so the lines it
+/// checks have them too, and are compared as they are.
+pub struct Replay {
+    lines: Vec<Line>,
+    done: Vec<bool>,
+    /// Whether the trace is cut short (see `is_cut`).
+    cut: bool,
+}
+
+impl Replay {
+    pub fn new(trace: Trace) -> Self {
+        let done = vec![false; trace.0.len()];
+        let answered = |id: TaskId| {
+            trace.0.iter().any(|line| {
+                matches!(&line.event, Event::Return(ret) if ret.id == id)
+                    || matches!(&line.event, Event::Cancelled(task) if *task == id)
+            })
+        };
+        let cut = trace.0.iter().any(|line| match &line.event {
+            Event::Call(call) => call.id.table == Table::Exports && !answered(call.id),
+            _ => false,
+        });
+        Replay {
+            lines: trace.0,
+            done,
+            cut,
+        }
+    }
+    /// Whether the trace is cut short: an export call has no answer, e.g. the run trapped during
+    /// it. The host records some copies once it sees them complete, after the guest went on, so
+    /// a cut trace may lack the last of those: the guest's drops of streams and futures, and the
+    /// values of the futures it wrote. `check` accepts a guest's line about one that it lacks.
+    pub fn is_cut(&self) -> bool {
+        self.cut
+    }
+    fn pending(&self) -> impl Iterator<Item = (usize, &Line)> {
+        self.lines
+            .iter()
+            .enumerate()
+            .filter(|(idx, _)| !self.done[*idx])
+    }
+    /// The next line replay's `start` performs, in trace order: an export call, or the host's
+    /// drop of a resource of the guest (see `Line::is_start_line`). `None` once there are none.
+    /// The lines before it that are still pending may happen while `start` waits for its step;
+    /// `finish` reports those that never do.
+    pub fn next_host_line(&mut self) -> Option<Line> {
+        self.take(|line| line.is_start_line())
+    }
+    /// The next host line about `key`, e.g. the `Return` of a STARTED call, which the import's
+    /// mock waits for, or a copy of a stream, which a job performs.
+    pub fn take_host_line(&mut self, key: &LineKey) -> Option<Line> {
+        self.take(|line| line.by == Party::Host && line.is_about(key))
+    }
+    fn take(&mut self, matches: impl Fn(&Line) -> bool) -> Option<Line> {
+        let idx = self.pending().find(|(_, line)| matches(line))?.0;
+        self.done[idx] = true;
+        Some(self.lines[idx].clone())
+    }
+    /// The line `check` will match a guest line about `key` with: the next pending line of the
+    /// task, or the next pending guest line of the handle. The generated code checks the values
+    /// the guest sends against it, which gives them the trace's labels (Check, see
+    /// `docs/replay-labels.md`). `None` if the trace has none.
+    pub fn expect_guest_line(&self, key: &LineKey) -> Option<Line> {
+        self.find_guest_line(key).map(|(_, line)| line.clone())
+    }
+    fn find_guest_line(&self, key: &LineKey) -> Option<(usize, &Line)> {
+        self.pending().find(|(_, line)| match key {
+            LineKey::Task(_) => line.is_about(key),
+            LineKey::Handle(_) => line.by == Party::Guest && line.is_about(key),
+        })
+    }
+    /// Checks that replay reached every line, once it is done.
+    ///
+    /// Panics on the first line it didn't reach.
+    pub fn finish(&self) {
+        if let Some((_, line)) = self.pending().next() {
+            panic!("the trace has `{line}`, which replay didn't reach");
+        }
+    }
+    /// Checks a guest line against the trace, and returns the host lines that answer it at once,
+    /// e.g. the `Return` of an import call. A guest line is matched by its task, for the lines
+    /// of a call, and by its handle, for those of a stream, a future or a resource. Its values
+    /// have the trace's labels already, as the generated code checked them (see
+    /// `expect_guest_line`), so the lines must be equal.
+    ///
+    /// Panics on a mismatch, with the expected and the actual line.
+    pub fn check(&mut self, actual: &Line) -> Vec<Line> {
+        assert_eq!(actual.by, Party::Guest, "`{actual}` isn't a guest line");
+        let key = match (actual.event.task(), actual.event.handle()) {
+            (Some(task), _) => Some(LineKey::Task(task)),
+            (None, Some(label)) => Some(LineKey::Handle(label.clone())),
+            (None, None) => None,
+        };
+        let found = match &key {
+            Some(key) => self.find_guest_line(key),
+            None => self.pending().find(|(_, line)| line.by == Party::Guest),
+        };
+        let Some((idx, expected)) = found else {
+            let late = matches!(actual.event, Event::Close(_) | Event::Value(_));
+            if self.cut && late {
+                return Vec::new();
+            }
+            panic!("the guest did `{actual}`, which the trace doesn't have");
+        };
+        if expected != actual {
+            panic!("the trace has `{expected}`, but the guest did `{actual}`");
+        }
+        self.done[idx] = true;
+        let Some(task) = actual.event.task() else {
+            return Vec::new();
+        };
+        // The task's next lines, while they answer the call.
+        let mut answers = Vec::new();
+        for idx in idx + 1..self.lines.len() {
+            let line = &self.lines[idx];
+            if self.done[idx] || line.event.task() != Some(task) {
+                continue;
+            }
+            if !line.answers_guest() {
+                break;
+            }
+            let started = matches!(line.event, Event::Started(_));
+            self.done[idx] = true;
+            answers.push(line.clone());
+            if !started {
+                break;
             }
         }
+        answers
     }
 }
 
@@ -231,81 +320,251 @@ impl std::fmt::Display for FuncCall {
 mod tests {
     use super::*;
 
-    fn logger(entries: &[FuncCall]) -> Logger {
-        let mut logger = Logger::new();
-        let text: Vec<_> = entries
-            .iter()
-            .map(|e| serde_json::to_string(e).unwrap())
-            .collect();
-        logger.load_trace(&text.join("\n"));
-        logger
+    fn task(table: Table, id: u32) -> TaskId {
+        TaskId { table, id }
+    }
+    fn line(by: Party, event: Event) -> Line {
+        Line {
+            by,
+            at: None,
+            event,
+        }
+    }
+    fn call(id: TaskId, func: &str, args: &[&str]) -> Event {
+        Event::Call(Call {
+            id,
+            is_async: false,
+            func: func.to_string(),
+            args: args.iter().map(|arg| arg.to_string()).collect(),
+        })
+    }
+    fn ret(id: TaskId, value: Option<&str>) -> Event {
+        Event::Return(ReturnValue {
+            id,
+            value: value.map(str::to_string),
+        })
+    }
+    /// An export call `t1`, during which the guest calls an import `c1`, then the host drops a
+    /// resource of the guest.
+    fn p2_trace() -> Trace {
+        let (t1, c1) = (task(Table::Exports, 1), task(Table::Imports, 1));
+        Trace(vec![
+            line(Party::Host, call(t1, "run", &["#request-1"])),
+            line(Party::Guest, call(c1, "get", &["1"])),
+            line(Party::Host, ret(c1, Some("\"a\""))),
+            line(Party::Guest, ret(t1, None)),
+            line(
+                Party::Host,
+                Event::Drop("#session-1".to_string()),
+            ),
+        ])
     }
 
     #[test]
-    fn drop_nodes_round_trip() {
-        let mut l = Logger::new();
-        l.record_drop("#session-2".into(), true);
-        l.record_drop("#counter-1".into(), false);
-        let text = l.dump_trace();
+    fn stored_form() {
+        let trace = p2_trace();
+        let text: Vec<_> = trace.0.iter().map(Line::to_json).collect();
         assert_eq!(
-            text,
-            "{\"ExportDrop\":{\"handle\":\"#session-2\"}}\n{\"ImportDrop\":{\"handle\":\"#counter-1\"}}"
+            text[0],
+            r##"{"by":"Host","at":null,"event":{"Call":{"id":{"table":"Exports","id":1},"is_async":false,"func":"run","args":["#request-1"]}}}"##
         );
-        let mut l = Logger::new();
-        l.load_trace(&text);
-        assert_eq!(
-            l.replay_export(),
-            Some(ExportEvent::Drop {
-                handle: "#session-2".into()
-            })
-        );
-        assert_eq!(l.import_drop(), "#counter-1");
-        assert_eq!(l.replay_export(), None);
+        let text = format!("guest output\n{}\n", text.join("\n"));
+        assert_eq!(Trace::parse(&text), trace);
+        let step = Line {
+            at: Some(4),
+            ..trace.0[2].clone()
+        };
+        assert_eq!(Trace::parse(&step.to_json()).0, vec![step]);
     }
 
     #[test]
-    fn import_call() {
-        let mut l = logger(&[
-            FuncCall::ImportArgs {
-                method: Some("m".into()),
-                args: vec!["1".into()],
-            },
-            FuncCall::ImportRet {
-                method: Some("m".into()),
-                ret: Some("2".into()),
-            },
+    #[should_panic(expected = "invalid trace line")]
+    fn stored_form_mismatch() {
+        Trace::parse(r##"{"by":"Guest","at":null,"event":{"Drop":{"handle":"#x-1"}}}"##);
+    }
+
+    #[test]
+    #[should_panic(expected = "no trace lines")]
+    fn stored_form_as_text() {
+        let text: Vec<_> = p2_trace().0.iter().map(Line::to_string).collect();
+        Trace::parse(&text.join("\n"));
+    }
+
+    #[test]
+    fn display() {
+        let lines: Vec<_> = p2_trace().0.iter().map(Line::to_string).collect();
+        assert_eq!(
+            lines,
+            [
+                "host: t1.call run(#request-1)",
+                "guest: c1.call get(1)",
+                "host: c1.return \"a\"",
+                "guest: t1.return ()",
+                "host: drop #session-1",
+            ]
+        );
+        let label = |name: &str| name.to_string();
+        let chunk = |name: &str, items: &str| Chunk {
+            stream: label(name),
+            items: items.to_string(),
+        };
+        let copies = [
+            line(Party::Host, Event::Started(task(Table::Imports, 2))),
+            line(Party::Host, Event::Write(chunk("#stream-6", "[52]"))),
+            line(Party::Host, Event::Read(chunk("#stream-3", "[97]"))),
+            line(
+                Party::Guest,
+                Event::Value(FutureValue {
+                    future: label("#future-4"),
+                    value: "ok".to_string(),
+                }),
+            ),
+            line(Party::Guest, Event::Close("#stream-6".to_string())),
+        ];
+        let lines: Vec<_> = copies.iter().map(Line::to_string).collect();
+        assert_eq!(
+            lines,
+            [
+                "host: c2.started",
+                "host: #stream-6 <-- [52]",
+                "host: #stream-3 --> [97]",
+                "guest: #future-4 <-- ok",
+                "guest: close #stream-6",
+            ]
+        );
+    }
+
+    #[test]
+    fn replay() {
+        let trace = p2_trace();
+        let mut replay = Replay::new(trace.clone());
+        assert_eq!(replay.next_host_line(), Some(trace.0[0].clone()));
+        assert_eq!(replay.check(&trace.0[1]), vec![trace.0[2].clone()]);
+        assert_eq!(replay.check(&trace.0[3]), vec![]);
+        assert_eq!(replay.next_host_line(), Some(trace.0[4].clone()));
+        assert_eq!(replay.next_host_line(), None);
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "the trace has `guest: c1.call get(1)`, but the guest did `guest: c1.call get(2)`"
+    )]
+    fn replay_mismatch() {
+        let mut replay = Replay::new(p2_trace());
+        replay.next_host_line();
+        replay.check(&line(
+            Party::Guest,
+            call(task(Table::Imports, 1), "get", &["2"]),
+        ));
+    }
+
+    #[test]
+    #[should_panic(expected = "the trace has `guest: c1.call get(1)`, which replay didn't reach")]
+    fn replay_missing_guest_line() {
+        let mut replay = Replay::new(p2_trace());
+        // The guest's lines may still come while `start` waits for the next line's step.
+        assert_eq!(replay.next_host_line(), Some(p2_trace().0[0].clone()));
+        assert_eq!(replay.next_host_line(), Some(p2_trace().0[4].clone()));
+        assert_eq!(replay.next_host_line(), None);
+        replay.finish();
+    }
+
+    #[test]
+    fn expect_guest_line() {
+        let trace = p2_trace();
+        let mut replay = Replay::new(trace.clone());
+        let (t1, c1) = (task(Table::Exports, 1), task(Table::Imports, 1));
+        replay.next_host_line();
+        // The line the guest's call must match, which `check` then takes.
+        assert_eq!(replay.expect_guest_line(&LineKey::Task(c1)), Some(trace.0[1].clone()));
+        assert_eq!(replay.check(&trace.0[1]), vec![trace.0[2].clone()]);
+        assert_eq!(replay.expect_guest_line(&LineKey::Task(c1)), None);
+        assert_eq!(replay.expect_guest_line(&LineKey::Task(t1)), Some(trace.0[3].clone()));
+        // Only the guest's lines of a handle: the host's drop of `#session-1` is `start`'s.
+        let session = "#session-1".to_string();
+        assert_eq!(replay.expect_guest_line(&LineKey::Handle(session)), None);
+    }
+
+    #[test]
+    fn labels_reused_after_their_binding() {
+        // A label names another session once the first one's binding ends (see
+        // `docs/replay-labels.md`): each line matches the next pending line about it.
+        let session = |name: &str| name.to_string();
+        let (t1, t2) = (task(Table::Exports, 1), task(Table::Exports, 2));
+        let trace = Trace(vec![
+            line(Party::Host, call(t1, "new", &[])),
+            line(Party::Guest, ret(t1, Some("#s"))),
+            line(Party::Host, Event::Drop(session("#s"))),
+            line(Party::Host, call(t2, "new", &[])),
+            line(Party::Guest, ret(t2, Some("#s"))),
         ]);
-        assert_eq!(l.import_args("m"), vec!["1".to_string()]);
-        assert_eq!(l.import_ret(), ImportRet::Ret(Some("2".into())));
+        let mut replay = Replay::new(trace.clone());
+        replay.next_host_line();
+        replay.check(&trace.0[1]);
+        assert_eq!(replay.next_host_line(), Some(trace.0[2].clone()));
+        replay.next_host_line();
+        replay.check(&trace.0[4]);
+        replay.finish();
     }
 
     #[test]
-    fn exit_does_not_return() {
-        let mut l = logger(&[FuncCall::ImportArgs {
-            method: Some("wasi:cli/exit@0.2.6.exit".into()),
-            args: vec!["err".into()],
-        }]);
-        l.import_args("wasi:cli/exit@0.2.6.exit");
-        assert_eq!(l.import_ret(), ImportRet::Exit(1));
+    #[should_panic(expected = "the trace has `guest: t1.return #s`, but the guest did `guest: t1.return #t`")]
+    fn replay_checks_labels() {
+        let t1 = task(Table::Exports, 1);
+        let trace = Trace(vec![
+            line(Party::Host, call(t1, "new", &[])),
+            line(Party::Guest, ret(t1, Some("#s"))),
+        ]);
+        let mut replay = Replay::new(trace);
+        replay.next_host_line();
+        replay.check(&line(Party::Guest, ret(t1, Some("#t"))));
     }
 
     #[test]
-    #[should_panic(expected = "the guest called b, but the trace has a call of a")]
-    fn wrong_import() {
-        let mut l = logger(&[FuncCall::ImportArgs {
-            method: Some("a".into()),
+    fn cut_traces_lack_the_guests_last_copies() {
+        let t1 = task(Table::Exports, 1);
+        let stream = "#stream-3".to_string();
+        let drop = line(Party::Guest, Event::Close(stream));
+        // The run trapped during `t1`, before the host saw the guest's drop of its stream.
+        let mut replay = Replay::new(Trace(vec![line(Party::Host, call(t1, "run", &[]))]));
+        assert!(replay.is_cut());
+        replay.next_host_line();
+        assert_eq!(replay.check(&drop), vec![]);
+        // A whole trace has every line.
+        let whole = Trace(vec![
+            line(Party::Host, call(t1, "run", &[])),
+            line(Party::Guest, ret(t1, None)),
+        ]);
+        let mut replay = Replay::new(whole);
+        assert!(!replay.is_cut());
+        replay.next_host_line();
+        let check = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| replay.check(&drop)));
+        assert!(check.is_err());
+    }
+
+    #[test]
+    fn started_then_return() {
+        let c1 = task(Table::Imports, 1);
+        let late = Line {
+            at: Some(3),
+            ..line(Party::Host, ret(c1, Some("5")))
+        };
+        let async_call = Event::Call(Call {
+            id: c1,
+            is_async: true,
+            func: "wait".to_string(),
             args: vec![],
-        }]);
-        l.import_args("b");
-    }
-
-    #[test]
-    #[should_panic(expected = "f returned, but the trace has")]
-    fn missing_export_ret() {
-        let mut l = logger(&[FuncCall::ImportArgs {
-            method: Some("a".into()),
-            args: vec![],
-        }]);
-        l.export_ret("f");
+        });
+        let trace = Trace(vec![
+            line(Party::Guest, async_call),
+            line(Party::Host, Event::Started(c1)),
+            late.clone(),
+        ]);
+        let mut replay = Replay::new(trace.clone());
+        // The `Return` comes at its step, not in answer to the call, and the mock takes it.
+        assert_eq!(replay.check(&trace.0[0]), vec![trace.0[1].clone()]);
+        assert_eq!(replay.next_host_line(), None);
+        assert_eq!(replay.take_host_line(&LineKey::Task(c1)), Some(late));
+        replay.finish();
     }
 }

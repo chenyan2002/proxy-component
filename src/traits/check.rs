@@ -294,6 +294,14 @@ impl Trait for RelateTrait<'_> {
                 Some(items)
             }
 
+            /// The guest's value in trace form: checked against `expected`, the trace's WAVE text
+            /// of it, which gives it the trace's labels (Check), or, without, with labels from Γ
+            /// (Synth).
+            #[allow(dead_code)]
+            fn guest_wave<T: Relate + ValueTyped>(value: &T, expected: Option<String>) -> String {
+                let expected = expected.map(|wave| __parse(&T::value_type(), &wave));
+                wasm_wave::to_string(&value.relate(Sender::Guest, expected.as_ref())).unwrap()
+            }
             /// Relates a value S sends to the trace, applying Γ's rules to its occurrences.
             trait Relate: ToValue {
                 /// Whether a value of the type can contain a resource. Without one, the value is a
@@ -411,6 +419,112 @@ impl Trait for RelateTrait<'_> {
         for n in 1..=8 {
             items.push(tuple_relate(n));
         }
+        items.extend(self.async_defs());
+        items
+    }
+}
+
+impl RelateTrait<'_> {
+    /// `Relate` for streams, futures and error-contexts. Γ labels a stream or future like a
+    /// resource (see `docs/replay-labels.md`), at a type of its own, `stream` or `future`, whose
+    /// owner made it: its readable end, the only one WIT passes, is bound when it crosses, in
+    /// the value that hands it out. Each end the generated components keep, of a stream or
+    /// future that crosses, is a job's, which applies the rules to its copies, and consumes the
+    /// label when it's done. An error-context is a leaf, as it has no lines.
+    fn async_defs(&self) -> Vec<Item> {
+        let mut items: Vec<Item> = Vec::new();
+        if self.state.has_streams || self.state.has_futures {
+            let file: File = parse_quote! {
+                thread_local! {
+                    // The labels of the ends this component keeps, by handle, between the two
+                    // places that need one as its stream or future crosses: where the value is
+                    // related (see `Relate`), and where its job takes the end. The first leaves
+                    // the label for the second, which takes it, before the handle can be reused.
+                    static END_LABELS: std::cell::RefCell<std::collections::HashMap<u32, String>> =
+                        std::cell::RefCell::new(std::collections::HashMap::new());
+                }
+                /// The label of the stream or future of `handle`, which crosses now: the one
+                /// left for it, or, if none was, the one `bind` binds, which is left for the
+                /// other place that needs it (see `END_LABELS`).
+                #[allow(dead_code)]
+                fn end_label(handle: u32, bind: impl FnOnce() -> String) -> String {
+                    if let Some(label) = END_LABELS.with_borrow_mut(|labels| labels.remove(&handle)) {
+                        return label;
+                    }
+                    let label = bind();
+                    END_LABELS.with_borrow_mut(|labels| labels.insert(handle, label.clone()));
+                    label
+                }
+                /// τ of a stream or future, `kind`, that `owner` made: its writer's side.
+                #[allow(dead_code)]
+                fn __end_ty(kind: &str, owner: Sender) -> proxy::util::gamma::ResourceType {
+                    let owner = match owner {
+                        Sender::Host => proxy::util::gamma::Owner::Host,
+                        Sender::Guest => proxy::util::gamma::Owner::Guest,
+                    };
+                    __ty(owner, kind)
+                }
+                /// Bind of the stream or future `kind` of `handle`, which `s` sends: with the
+                /// trace's label in `e` (Check), or a fresh one (Synth).
+                #[allow(dead_code)]
+                fn __relate_end(kind: &str, handle: u32, s: Sender, e: Option<&Value>) -> Value {
+                    let expected = e.map(|e| __label(e, false));
+                    let label = end_label(handle, || {
+                        let ty = __end_ty(kind, s);
+                        let label = expected.clone().unwrap_or_else(|| proxy::util::gamma::fresh(&ty));
+                        proxy::util::gamma::bind(&label, &ty, handle, false);
+                        label
+                    });
+                    if let Some(expected) = expected {
+                        if expected != label {
+                            __fail(format!("the trace has #{expected}, the guest sent #{label}"));
+                        }
+                    }
+                    __handle_value(false, &label)
+                }
+                /// A job's end of the stream or future `label`, of type `ty`: runs `job`, then
+                /// consumes the label, as both ends are gone.
+                #[allow(dead_code)]
+                async fn __end_job(
+                    label: String,
+                    ty: proxy::util::gamma::ResourceType,
+                    job: impl std::future::Future<Output = ()>,
+                ) {
+                    job.await;
+                    proxy::util::gamma::consume(&label, &ty);
+                }
+            };
+            items.extend(file.items);
+        }
+        if self.state.has_streams {
+            items.push(parse_quote! {
+                impl<T: 'static> Relate for wit_bindgen::StreamReader<T> {
+                    const HAS: bool = true;
+                    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+                        __relate_end("stream", self.handle(), s, e)
+                    }
+                }
+            });
+        }
+        if self.state.has_futures {
+            items.push(parse_quote! {
+                impl<T: 'static> Relate for wit_bindgen::FutureReader<T> {
+                    const HAS: bool = true;
+                    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+                        __relate_end("future", self.handle(), s, e)
+                    }
+                }
+            });
+        }
+        items.push(parse_quote! {
+            // Its message isn't part of the trace, and nothing refers to it later.
+            impl Relate for wit_bindgen::rt::async_support::ErrorContext {
+                const HAS: bool = true;
+                fn relate(&self, _s: Sender, e: Option<&Value>) -> Value {
+                    __leaf(Value::make_handle("error-context".into()), e)
+                }
+            }
+        });
         items
     }
 }
