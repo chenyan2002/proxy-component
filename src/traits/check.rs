@@ -23,22 +23,33 @@ impl Trait for RelateTrait<'_> {
         let ty = resource::ty(wit);
         let in_import = module_path[0] != "exports";
         let own_id = resource::identity(self.state, module_path, &item.ident, wit, quote! { self });
+        // Γ applies the rule; the label comes from the trace's value `e` (Check), or from Γ.
+        let relate = |id: &TokenStream, borrow: bool| {
+            quote! {
+                let handle = proxy::util::gamma::relate(
+                    &#ty, #id, #borrow, s, e.map(|e| e.unwrap_handle()).as_deref(),
+                );
+                Value::make_handle(handle.into())
+            }
+        };
+        let (relate_own, relate_borrow) = (relate(&own_id, false), relate(&own_id, true));
         let mut res: Vec<Item> = vec![parse_quote! {
             impl Relate for #path {
                 const HAS: bool = true;
                 fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-                    __relate_resource(&#ty, #own_id, false, s, e)
+                    #relate_own
                 }
             }
         }];
         if in_import {
             // `self` is `&&R`, which coerces to `&R`.
             let id = resource::identity(self.state, module_path, &item.ident, wit, quote! { self });
+            let relate_borrow = relate(&id, true);
             res.push(parse_quote! {
                 impl<'a> Relate for &'a #path {
                     const HAS: bool = true;
                     fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-                        __relate_resource(&#ty, #id, true, s, e)
+                        #relate_borrow
                     }
                 }
             });
@@ -48,7 +59,7 @@ impl Trait for RelateTrait<'_> {
                 impl<'a> Relate for #borrow {
                     const HAS: bool = true;
                     fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-                        __relate_resource(&#ty, #own_id, true, s, e)
+                        #relate_borrow
                     }
                 }
             });
@@ -150,12 +161,8 @@ impl Trait for RelateTrait<'_> {
     fn trait_defs(&self) -> Vec<Item> {
         let file: File = parse_quote! {
             /// The side that sends a value.
-            #[allow(dead_code)]
-            #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-            enum Sender {
-                Guest,
-                Host,
-            }
+            #[allow(unused_imports)]
+            use proxy::util::gamma::Sender;
             #[allow(dead_code)]
             fn __ty(owner: proxy::util::gamma::Owner, name: &str) -> proxy::util::gamma::ResourceType {
                 proxy::util::gamma::ResourceType { owner, name: name.to_string() }
@@ -172,29 +179,6 @@ impl Trait for RelateTrait<'_> {
                 wasm_wave::from_str(ty, wave)
                     .unwrap_or_else(|err| __fail(format!("invalid value {wave}: {err}")))
             }
-            #[allow(dead_code)]
-            fn __handle_value(borrow: bool, label: &str) -> Value {
-                let label = if borrow {
-                    format!("borrow-{label}")
-                } else {
-                    label.to_string()
-                };
-                Value::make_handle(label.into())
-            }
-            /// The label of a handle value in the trace, which must be own or a borrow.
-            #[allow(dead_code)]
-            fn __label(e: &Value, borrow: bool) -> String {
-                let label = e.unwrap_handle();
-                let (is_borrow, label) = match label.strip_prefix("borrow-") {
-                    Some(label) => (true, label.to_string()),
-                    None => (false, label.to_string()),
-                };
-                if is_borrow != borrow {
-                    let kind = |b| if b { "a borrow" } else { "an own handle" };
-                    __fail(format!("the trace has {} #{label}, where the guest has {}", kind(is_borrow), kind(borrow)));
-                }
-                label
-            }
             /// A value without resources: Check requires it to equal the trace's, by WAVE text.
             #[allow(dead_code)]
             fn __leaf(actual: Value, e: Option<&Value>) -> Value {
@@ -206,50 +190,6 @@ impl Trait for RelateTrait<'_> {
                     }
                 }
                 actual
-            }
-            /// The resource rules (Bind, Lend, Move, Borrow) for an occurrence of the resource
-            /// `id` of type `ty`, sent by `s`. With `e`, the trace's value, the label comes from
-            /// it (Check); otherwise from Γ (Synth). Returns the occurrence's handle value.
-            #[allow(dead_code)]
-            fn __relate_resource(
-                ty: &proxy::util::gamma::ResourceType,
-                id: u32,
-                borrow: bool,
-                s: Sender,
-                e: Option<&Value>,
-            ) -> Value {
-                use proxy::util::gamma::Owner;
-                let owner_sends = matches!(
-                    (ty.owner, s),
-                    (Owner::Host, Sender::Host) | (Owner::Guest, Sender::Guest)
-                );
-                let label = match e {
-                    Some(e) => __label(e, borrow),
-                    None if owner_sends => proxy::util::gamma::fresh(ty),
-                    None => proxy::util::gamma::label_of(ty, id).unwrap_or_else(|| {
-                        __fail(format!("the guest sent a {} that has no label", ty.name))
-                    }),
-                };
-                let check = |found: u32| {
-                    if found != id {
-                        let sent = proxy::util::gamma::label_of(ty, id)
-                            .map(|l| format!("#{l}"))
-                            .unwrap_or_else(|| "a resource without a label".to_string());
-                        __fail(format!("the trace has #{label}, the guest sent {sent}"));
-                    }
-                };
-                match (owner_sends, borrow) {
-                    // Bind
-                    (true, false) => proxy::util::gamma::bind(&label, ty, id, false),
-                    // Lend
-                    (true, true) if s == Sender::Host => proxy::util::gamma::bind(&label, ty, id, true),
-                    (true, true) => __fail(format!("the guest lends its own #{label}, which WIT can't express")),
-                    // Move
-                    (false, false) => check(proxy::util::gamma::consume(&label, ty)),
-                    // Borrow
-                    (false, true) => check(proxy::util::gamma::lookup(&label, ty)),
-                }
-                __handle_value(borrow, &label)
             }
             /// The trace's field `name`, when there is a trace.
             #[allow(dead_code)]

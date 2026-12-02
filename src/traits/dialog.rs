@@ -1,10 +1,11 @@
 //! `Dialog`: the user's values for what the host sends, in trace form (see
-//! `docs/replay-labels.md`). Labels are chosen without touching Γ: a host resource gets a fresh
-//! label, and the user picks a guest resource among the live labels the call hasn't used. The
-//! call then elaborates the values with `ToRust`, as replay does.
+//! `docs/replay-labels.md`). Labels are chosen among Γ's `choices`, without changing Γ: a host
+//! resource gets a fresh label, and the user picks a guest resource among the live labels the
+//! call hasn't used. The call then elaborates the values with `ToRust`, as replay does.
 use crate::codegen::util::make_path;
 use crate::codegen::wit::WitType;
 use crate::traits::{Trait, resource};
+use gamma::Rule;
 use quote::{format_ident, quote};
 use syn::{Item, ItemEnum, ItemStruct, parse_quote};
 
@@ -22,10 +23,13 @@ impl Trait for DialogTrait {
         let wit_name = &wit.name;
         let in_import = module_path[0] != "exports";
         let read_label = |borrow: bool| {
-            if resource::is_host_owned(wit) {
-                quote! { Some(__handle_value(#borrow, &proxy::util::gamma::fresh(&#ty))) }
-            } else {
-                quote! { __select_live(dep, used, &#ty, #wit_name, #borrow) }
+            let choices = quote! { proxy::util::gamma::choices(&#ty, #borrow, used) };
+            match resource::host_rule(wit, borrow) {
+                // Γ's one choice, a fresh label.
+                Rule::Bind | Rule::Lend => {
+                    quote! { Some(Value::make_handle(#choices.remove(0).into())) }
+                }
+                Rule::Move | Rule::Borrow => quote! { __select(dep, used, #choices, #wit_name) },
             }
         };
         let own = read_label(false);
@@ -147,31 +151,22 @@ impl Trait for DialogTrait {
         let file: syn::File = parse_quote! {
             /// Reads a value of the type from the user, in trace form. Its labels are chosen, not
             /// yet bound: Γ changes only when the call elaborates the value. `used` holds the
-            /// guest resources the call already uses, so that it doesn't pass one twice. `None`
-            /// if a guest resource it needs isn't live: the call is then skipped.
+            /// handle values the call already has, so that it doesn't pass a guest resource
+            /// twice. `None` if a guest resource it needs isn't live: the call is then skipped.
             trait Dialog: ValueTyped {
                 fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value>;
             }
-            /// The user picks a live label of the guest's `ty` that the call hasn't used.
+            /// The user picks one of Γ's `choices` of handle values for a guest resource `name`,
+            /// which the call then uses.
             #[allow(dead_code)]
-            fn __select_live(
-                dep: u32,
-                used: &mut Vec<String>,
-                ty: &proxy::util::gamma::ResourceType,
-                name: &str,
-                borrow: bool,
-            ) -> Option<Value> {
-                let live: Vec<String> = proxy::util::gamma::live(ty)
-                    .into_iter()
-                    .filter(|label| !used.contains(label))
-                    .collect();
-                if live.is_empty() {
+            fn __select(dep: u32, used: &mut Vec<String>, choices: Vec<String>, name: &str) -> Option<Value> {
+                if choices.is_empty() {
                     proxy::util::dialog::print(dep, &format!("No {name} is live that the call doesn't use already"));
                     return None;
                 }
-                let i = proxy::util::dialog::read_select(dep, &format!("Select a {name}"), &live) as usize;
-                used.push(live[i].clone());
-                Some(__handle_value(borrow, &live[i]))
+                let i = proxy::util::dialog::read_select(dep, &format!("Select a {name}"), &choices) as usize;
+                used.push(choices[i].clone());
+                Some(Value::make_handle(choices[i].clone().into()))
             }
             impl<T: Dialog> Dialog for Option<T> {
                 fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {

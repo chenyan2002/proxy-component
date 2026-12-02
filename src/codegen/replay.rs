@@ -37,7 +37,7 @@ impl State {
             let wit_name = self.resource_wit_name(module_path, resource);
             quote! {
                 let __e = __parse(&Type::handle(#wit_name), &__args[0]);
-                __relate_resource(&#ty, self.id, true, Sender::Guest, Some(&__e));
+                proxy::util::gamma::relate(&#ty, self.id, true, Sender::Guest, Some(&__e.unwrap_handle()));
             }
         } else {
             quote! {}
@@ -49,7 +49,7 @@ impl State {
             let elab = match wit_func.constructor_resource() {
                 Some(_) => {
                     let wit = resource::wit_type(self, module_path, resource.unwrap());
-                    resource::elab_constructor(&wit, quote! { &__label(&__val, false) })
+                    resource::elab_constructor(&wit, quote! { &__val.unwrap_handle() })
                 }
                 None => quote! { __val.to_rust() },
             };
@@ -97,7 +97,7 @@ impl State {
                 if let Some(res) = *unsafe { Box::from_raw(handle) } {
                     if proxy::util::gamma::label_of(&#ty, res.id).is_some() {
                         let __e = __parse(&Type::handle(#wit_name), &proxy::recorder::replay::import_drop());
-                        __relate_resource(&#ty, res.id, false, Sender::Guest, Some(&__e));
+                        proxy::util::gamma::relate(&#ty, res.id, false, Sender::Guest, Some(&__e.unwrap_handle()));
                     }
                 }
                 None
@@ -111,8 +111,8 @@ impl State {
             unsafe fn resource_from_raw_(handle: *mut Option<Self>) -> Option<Self> {
                 if let Some(res) = *unsafe { Box::from_raw(handle) } {
                     if proxy::util::gamma::label_of(&#ty, res.id).is_some() {
-                        let __v = __relate_resource(&#ty, res.id, false, Sender::Guest, None);
-                        proxy::recorder::record::record_drop(&wasm_wave::to_string(&__v).unwrap(), false);
+                        let __h = proxy::util::gamma::relate(&#ty, res.id, false, Sender::Guest, None);
+                        proxy::recorder::record::record_drop(&format!("#{__h}"), false);
                     }
                 }
                 None
@@ -127,34 +127,23 @@ impl State {
             fn __check_ret<T: Relate + ValueTyped>(res: &T, wave: &str) {
                 res.check(&__parse(&T::value_type(), wave));
             }
-            /// The label of the own handle value a drop has, e.g. `#session-2`.
-            #[allow(dead_code)]
-            fn __drop_label(handle: &str) -> String {
-                let label = handle.strip_prefix('#').unwrap_or(handle);
-                if label.starts_with("borrow-") {
-                    __fail(format!("the trace drops a borrow, {handle}"));
-                }
-                label.to_string()
-            }
         };
         file.items
     }
-    /// The host's drop of a guest resource, whose label is the expression `label` (a `&str`):
-    /// Move, then the guest's destructor runs. The type comes from Γ.
-    pub fn drop_guest_resource(&self, label: TokenStream) -> TokenStream {
+    /// The host's drop of a guest resource, whose own handle value is the expression `handle`
+    /// (a `&str`): Γ's `take` applies Move, and gives the type, which is the guest's; then the
+    /// guest's destructor runs.
+    pub fn drop_guest_resource(&self, handle: TokenStream) -> TokenStream {
         let arms = self.guest_resources().into_iter().map(|(_, name, path)| {
             quote! {
-                #name if matches!(__ty.owner, proxy::util::gamma::Owner::Guest) => {
-                    drop(unsafe { #path::from_handle(__id) })
-                }
+                #name => drop(unsafe { #path::from_handle(__id) }),
             }
         });
         quote! {{
-            let (__ty, __id) = proxy::util::gamma::take(#label);
-            #[allow(unreachable_patterns)]
+            let (__ty, __id) = proxy::util::gamma::take(#handle);
             match __ty.name.as_str() {
                 #(#arms)*
-                _ => __fail(format!("#{} is a {}, which the host can't drop", #label, __ty.name)),
+                _ => unreachable!(),
             }
         }}
     }
@@ -210,7 +199,9 @@ impl State {
                 }
             }
         });
-        let drop = self.drop_guest_resource(quote! { &__drop_label(&__handle) });
+        let drop = self.drop_guest_resource(
+            quote! { &__parse(&Type::handle("resource"), &__handle).unwrap_handle() },
+        );
         parse_quote! {
             #sig {
                 use proxy::recorder::replay::{ExportCall, ExportEvent};

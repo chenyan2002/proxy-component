@@ -78,12 +78,11 @@ impl Trait for WaveTrait<'_> {
         });
         if self.parses_values() && self.mocks_host() {
             // Elab, with the label from the trace's value.
-            let own = resource::elab(module_path, &resource.ident, wit, false, quote! { &label });
-            let borrow = resource::elab(module_path, &resource.ident, wit, true, quote! { &label });
+            let own = resource::elab(module_path, &resource.ident, wit, false, quote! { &self.unwrap_handle() });
+            let borrow = resource::elab(module_path, &resource.ident, wit, true, quote! { &self.unwrap_handle() });
             res.push(parse_quote! {
                 impl ToRust<#resource_path> for Value {
                     fn to_rust(&self) -> #resource_path {
-                        let label = __label(self, false);
                         #own
                     }
                 }
@@ -92,7 +91,6 @@ impl Trait for WaveTrait<'_> {
                 impl<'a> ToRust<#borrow_path> for Value {
                     #[allow(unreachable_code, unused_variables)]
                     fn to_rust(&self) -> #borrow_path {
-                        let label = __label(self, true);
                         #borrow
                     }
                 }

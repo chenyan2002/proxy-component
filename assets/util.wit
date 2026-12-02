@@ -36,24 +36,46 @@ interface gamma {
   /// τ: a resource type of the guest's world, e.g. { host, "test:host/types@0.1.0.counter" }.
   record resource-type { owner: owner, name: string }
 
-  /// Bind (scoped = false) or Lend (scoped = true): Γ, L : τ = id or Γ, L : &τ = id.
+  /// Bind (scoped = false) or Lend (scoped = true): Γ, L : τ = id or Γ, L : &τ = id. The second
+  /// half of Elab's `new`, once the resource is made. Move and Borrow are applied by `relate`
+  /// and `elab`.
   bind: func(label: string, ty: resource-type, id: u32, scoped: bool);
-  /// Move: removes L : τ = id, which must not be lent, and returns id.
-  consume: func(label: string, ty: resource-type) -> u32;
-  /// Borrow: requires L : τ = id or L : &τ = id, and returns id.
-  lookup: func(label: string, ty: resource-type) -> u32;
-  /// Move, for the host's `drop #L`, whose type is known only from Γ: removes L : τ = id and
-  /// returns τ and id.
-  take: func(label: string) -> tuple<resource-type, u32>;
+  /// The host's drop of the own handle value `handle`, e.g. "session-2": a Move whose type is
+  /// known only from Γ, and must be the guest's. Removes L : τ = id and returns τ and id.
+  take: func(handle: string) -> tuple<resource-type, u32>;
   /// Ends the current export call: removes its lent bindings.
   end-scope: func();
   /// Γ⁻¹: the label bound to (τ, id).
   label-of: func(ty: resource-type, id: u32) -> option<string>;
-  /// A label not in dom(Γ): τ's short name and the next value of a counter that is never
-  /// reused, e.g. "counter-3".
-  fresh: func(ty: resource-type) -> string;
-  /// The labels bound, not lent, at τ.
-  live: func(ty: resource-type) -> list<string>;
+
+  /// The side that sends a value: the guest for import arguments, export results and its
+  /// drops, the host for import results, export arguments and its drops.
+  enum sender { host, guest }
+  /// Check (`expected` = the trace's handle value, e.g. "borrow-c") or Synth (none) of an
+  /// occurrence that `sender` sends: the resource `id` of τ, own or a borrow (`is-borrow`).
+  /// Applies the rule that the owner, own or borrow, and the sender pick (Bind, Lend, Move or
+  /// Borrow), and returns the occurrence's handle value. Synth takes the label from Γ: a fresh
+  /// one for Bind and Lend (τ's short name and a counter, e.g. "counter-3"), the resource's
+  /// own for Move and Borrow.
+  relate: func(ty: resource-type, id: u32, is-borrow: bool, sender: sender, expected: option<string>) -> string;
+
+  /// A label for a resource still to be made: Bind (scoped = false) or Lend (scoped = true).
+  record pending { label: string, scoped: bool }
+  /// What Elab makes of an occurrence the host sends.
+  variant elaborated {
+    /// Bind or Lend: the label is free. The caller makes the resource, then `bind`s it.
+    new(pending),
+    /// Move or Borrow: the identity bound to the label, which Move unbinds.
+    existing(u32),
+  }
+  /// Elab of an occurrence the host sends under the handle value `handle`, e.g. "c" or
+  /// "borrow-c", from the trace or chosen: of τ, own or a borrow (`is-borrow`).
+  elab: func(handle: string, ty: resource-type, is-borrow: bool) -> elaborated;
+  /// Elab with the label chosen (fuzz, dialog): the handle values the host may send for an
+  /// occurrence of τ, own or a borrow (`is-borrow`). Bind and Lend: one fresh label. Move and
+  /// Borrow: the labels bound, not lent, at τ, except those in `used`, the handle values the
+  /// same value already has. Γ is unchanged; `elab` of the chosen value applies the rule.
+  choices: func(ty: resource-type, is-borrow: bool, used: list<string>) -> list<string>;
   /// Traps with `message`: the run diverged from the trace. The generated components report
   /// divergences through this, because their own panics have no message.
   fail: func(message: string);

@@ -16,6 +16,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+gamma = { path = "crates/gamma" }
 trace = { path = "crates/trace" }
 anyhow = "1.0.98"
 clap = { version = "4.5.40", features = ["derive"] }

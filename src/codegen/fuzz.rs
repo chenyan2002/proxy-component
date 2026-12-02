@@ -21,8 +21,8 @@ impl State {
         let synth_self = if matches!(wit_func.kind, Some(ResourceFuncKind::Method)) {
             let ty = self.resource_ty(module_path, resource.unwrap());
             quote! {
-                let __v = __relate_resource(&#ty, self.id, true, Sender::Guest, None);
-                __params.push(wasm_wave::to_string(&__v).unwrap());
+                let __h = proxy::util::gamma::relate(&#ty, self.id, true, Sender::Guest, None);
+                __params.push(format!("#{__h}"));
             }
         } else {
             quote! {}
@@ -57,8 +57,8 @@ impl State {
                         let wit = resource::wit_type(self, module_path, resource.unwrap());
                         let ty = resource::ty(&wit);
                         (
-                            quote! { __handle_value(false, &proxy::util::gamma::fresh(&#ty)) },
-                            resource::elab_constructor(&wit, quote! { &__label(&__w, false) }),
+                            quote! { Value::make_handle(proxy::util::gamma::choices(&#ty, false, &[]).remove(0).into()) },
+                            resource::elab_constructor(&wit, quote! { &__w.unwrap_handle() }),
                         )
                     }
                     None => (gen_ret(&ret_ty, display_name), quote! { __w.to_rust() }),
@@ -145,12 +145,13 @@ impl State {
             #ret
         }
     }
-    /// The live guest resources the host could drop, into `__live`.
+    /// The live guest resources the host could drop, into `__live`: Γ's choices for an own
+    /// handle of each guest resource type.
     pub fn live_guest_resources(&self) -> TokenStream {
         let tys = self.guest_resources().into_iter().map(|(ty, _, _)| ty);
         quote! {
             let mut __live: Vec<String> = Vec::new();
-            #(__live.extend(proxy::util::gamma::live(&#tys));)*
+            #(__live.extend(proxy::util::gamma::choices(&#tys, false, &[]));)*
         }
     }
     pub fn generate_fuzz_start_func(&self, sig: &Signature) -> syn::ImplItemFn {

@@ -128,11 +128,17 @@ impl exports::test::host::types::GuestCounter for MockedResource {
             &__params,
             false,
         );
-        let __w: Value = __handle_value(
-            false,
-            &proxy::util::gamma::fresh(
-                &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
-            ),
+        let __w: Value = Value::make_handle(
+            proxy::util::gamma::choices(
+                    &__ty(
+                        proxy::util::gamma::Owner::Host,
+                        "test:host/types@0.1.0.counter",
+                    ),
+                    false,
+                    &[],
+                )
+                .remove(0)
+                .into(),
         );
         let __ret = wasm_wave::to_string(&__w).unwrap();
         proxy::recorder::record::record_ret(
@@ -141,26 +147,31 @@ impl exports::test::host::types::GuestCounter for MockedResource {
             false,
         );
         {
+            let proxy::util::gamma::Elaborated::New(__p) = proxy::util::gamma::elab(
+                &__w.unwrap_handle(),
+                &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+                false,
+            ) else { unreachable!() };
             let __m = MockedResource::new();
             proxy::util::gamma::bind(
-                &__label(&__w, false),
+                &__p.label,
                 &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
                 __m.id,
-                false,
+                __p.scoped,
             );
             __m
         }
     }
     fn get(&self) -> u32 {
         let mut __params: Vec<String> = Vec::new();
-        let __v = __relate_resource(
+        let __h = proxy::util::gamma::relate(
             &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             self.id,
             true,
             Sender::Guest,
             None,
         );
-        __params.push(wasm_wave::to_string(&__v).unwrap());
+        __params.push(format!("#{__h}"));
         proxy::recorder::record::record_args(
             Some("test:host/types/counter@0.1.0.get"),
             &__params,
@@ -189,14 +200,14 @@ impl exports::test::host::types::GuestCounter for MockedResource {
     }
     fn add(&self, n: u32) -> () {
         let mut __params: Vec<String> = Vec::new();
-        let __v = __relate_resource(
+        let __h = proxy::util::gamma::relate(
             &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             self.id,
             true,
             Sender::Guest,
             None,
         );
-        __params.push(wasm_wave::to_string(&__v).unwrap());
+        __params.push(format!("#{__h}"));
         __params.push(wasm_wave::to_string(&Relate::synth(&n, Sender::Guest)).unwrap());
         proxy::recorder::record::record_args(
             Some("test:host/types/counter@0.1.0.add"),
@@ -253,7 +264,7 @@ impl exports::test::host::types::GuestCounter for MockedResource {
                 )
                 .is_some()
             {
-                let __v = __relate_resource(
+                let __h = proxy::util::gamma::relate(
                     &__ty(
                         proxy::util::gamma::Owner::Host,
                         "test:host/types@0.1.0.counter",
@@ -263,10 +274,7 @@ impl exports::test::host::types::GuestCounter for MockedResource {
                     Sender::Guest,
                     None,
                 );
-                proxy::recorder::record::record_drop(
-                    &wasm_wave::to_string(&__v).unwrap(),
-                    false,
-                );
+                proxy::recorder::record::record_drop(&format!("#{__h}"), false);
             }
         }
         None
@@ -488,14 +496,18 @@ impl<'a> ToValue for exports::test::host::types::CounterBorrow<'a> {
 }
 impl ToRust<exports::test::host::types::Counter> for Value {
     fn to_rust(&self) -> exports::test::host::types::Counter {
-        let label = __label(self, false);
         {
+            let proxy::util::gamma::Elaborated::New(__p) = proxy::util::gamma::elab(
+                &self.unwrap_handle(),
+                &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+                false,
+            ) else { unreachable!() };
             let __m = MockedResource::new();
             proxy::util::gamma::bind(
-                &label,
+                &__p.label,
                 &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
                 __m.id,
-                false,
+                __p.scoped,
             );
             exports::test::host::types::Counter::new(__m)
         }
@@ -504,7 +516,6 @@ impl ToRust<exports::test::host::types::Counter> for Value {
 impl<'a> ToRust<exports::test::host::types::CounterBorrow<'a>> for Value {
     #[allow(unreachable_code, unused_variables)]
     fn to_rust(&self) -> exports::test::host::types::CounterBorrow<'a> {
-        let label = __label(self, true);
         unreachable!()
     }
 }
@@ -622,17 +633,14 @@ impl Generate for exports::test::host::types::Perms {
 }
 impl Generate for exports::test::host::types::Counter {
     fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
-        Ok(
-            __handle_value(
+        {
+            let __c = proxy::util::gamma::choices(
+                &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
                 false,
-                &proxy::util::gamma::fresh(
-                    &__ty(
-                        proxy::util::gamma::Owner::Host,
-                        "test:host/types@0.1.0.counter",
-                    ),
-                ),
-            ),
-        )
+                &g.used,
+            );
+            g.choose(__c)
+        }
     }
 }
 impl<'a> Generate for exports::test::host::types::CounterBorrow<'a> {
@@ -642,30 +650,22 @@ impl<'a> Generate for exports::test::host::types::CounterBorrow<'a> {
 }
 #[allow(unused_imports)]
 use arbitrary::{Arbitrary, Unstructured, Result};
-/// The random data a fuzz call's values come from, and the guest resources they
-/// already use, so that a call doesn't pass one twice.
+/// The random data a fuzz call's values come from, and the handle values they already
+/// have, so that a call doesn't pass a guest resource twice.
 struct Generator<'a, 'b> {
     u: &'b mut Unstructured<'a>,
     used: Vec<String>,
 }
 impl Generator<'_, '_> {
-    /// A live label of the guest's `ty` the call hasn't used.
+    /// One of Γ's `choices` of handle values, which the call then uses.
     #[allow(dead_code)]
-    fn live(
-        &mut self,
-        ty: &proxy::util::gamma::ResourceType,
-        borrow: bool,
-    ) -> Result<Value> {
-        let live: Vec<String> = proxy::util::gamma::live(ty)
-            .into_iter()
-            .filter(|label| !self.used.contains(label))
-            .collect();
-        if live.is_empty() {
+    fn choose(&mut self, choices: Vec<String>) -> Result<Value> {
+        if choices.is_empty() {
             return Err(arbitrary::Error::NotEnoughData);
         }
-        let label = self.u.choose(&live)?.clone();
-        self.used.push(label.clone());
-        Ok(__handle_value(borrow, &label))
+        let handle = self.u.choose(&choices)?.clone();
+        self.used.push(handle.clone());
+        Ok(Value::make_handle(handle.into()))
     }
 }
 /// Generates a value of the type in trace form. Its labels are chosen, not yet bound:
@@ -908,34 +908,32 @@ impl Relate for exports::test::host::types::Perms {}
 impl Relate for exports::test::host::types::Counter {
     const HAS: bool = true;
     fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-        __relate_resource(
+        let handle = proxy::util::gamma::relate(
             &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             self.get::<MockedResource>().id,
             false,
             s,
-            e,
-        )
+            e.map(|e| e.unwrap_handle()).as_deref(),
+        );
+        Value::make_handle(handle.into())
     }
 }
 impl<'a> Relate for exports::test::host::types::CounterBorrow<'a> {
     const HAS: bool = true;
     fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-        __relate_resource(
+        let handle = proxy::util::gamma::relate(
             &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             self.get::<MockedResource>().id,
             true,
             s,
-            e,
-        )
+            e.map(|e| e.unwrap_handle()).as_deref(),
+        );
+        Value::make_handle(handle.into())
     }
 }
 /// The side that sends a value.
-#[allow(dead_code)]
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Sender {
-    Guest,
-    Host,
-}
+#[allow(unused_imports)]
+use proxy::util::gamma::Sender;
 #[allow(dead_code)]
 fn __ty(
     owner: proxy::util::gamma::Owner,
@@ -958,30 +956,6 @@ fn __parse(ty: &Type, wave: &str) -> Value {
     wasm_wave::from_str(ty, wave)
         .unwrap_or_else(|err| __fail(format!("invalid value {wave}: {err}")))
 }
-#[allow(dead_code)]
-fn __handle_value(borrow: bool, label: &str) -> Value {
-    let label = if borrow { format!("borrow-{label}") } else { label.to_string() };
-    Value::make_handle(label.into())
-}
-/// The label of a handle value in the trace, which must be own or a borrow.
-#[allow(dead_code)]
-fn __label(e: &Value, borrow: bool) -> String {
-    let label = e.unwrap_handle();
-    let (is_borrow, label) = match label.strip_prefix("borrow-") {
-        Some(label) => (true, label.to_string()),
-        None => (false, label.to_string()),
-    };
-    if is_borrow != borrow {
-        let kind = |b| if b { "a borrow" } else { "an own handle" };
-        __fail(
-            format!(
-                "the trace has {} #{label}, where the guest has {}", kind(is_borrow),
-                kind(borrow)
-            ),
-        );
-    }
-    label
-}
 /// A value without resources: Check requires it to equal the trace's, by WAVE text.
 #[allow(dead_code)]
 fn __leaf(actual: Value, e: Option<&Value>) -> Value {
@@ -993,52 +967,6 @@ fn __leaf(actual: Value, e: Option<&Value>) -> Value {
         }
     }
     actual
-}
-/// The resource rules (Bind, Lend, Move, Borrow) for an occurrence of the resource
-/// `id` of type `ty`, sent by `s`. With `e`, the trace's value, the label comes from
-/// it (Check); otherwise from Γ (Synth). Returns the occurrence's handle value.
-#[allow(dead_code)]
-fn __relate_resource(
-    ty: &proxy::util::gamma::ResourceType,
-    id: u32,
-    borrow: bool,
-    s: Sender,
-    e: Option<&Value>,
-) -> Value {
-    use proxy::util::gamma::Owner;
-    let owner_sends = matches!(
-        (ty.owner, s), (Owner::Host, Sender::Host) | (Owner::Guest, Sender::Guest)
-    );
-    let label = match e {
-        Some(e) => __label(e, borrow),
-        None if owner_sends => proxy::util::gamma::fresh(ty),
-        None => {
-            proxy::util::gamma::label_of(ty, id)
-                .unwrap_or_else(|| {
-                    __fail(format!("the guest sent a {} that has no label", ty.name))
-                })
-        }
-    };
-    let check = |found: u32| {
-        if found != id {
-            let sent = proxy::util::gamma::label_of(ty, id)
-                .map(|l| format!("#{l}"))
-                .unwrap_or_else(|| "a resource without a label".to_string());
-            __fail(format!("the trace has #{label}, the guest sent {sent}"));
-        }
-    };
-    match (owner_sends, borrow) {
-        (true, false) => proxy::util::gamma::bind(&label, ty, id, false),
-        (true, true) if s == Sender::Host => {
-            proxy::util::gamma::bind(&label, ty, id, true)
-        }
-        (true, true) => {
-            __fail(format!("the guest lends its own #{label}, which WIT can't express"))
-        }
-        (false, false) => check(proxy::util::gamma::consume(&label, ty)),
-        (false, true) => check(proxy::util::gamma::lookup(&label, ty)),
-    }
-    __handle_value(borrow, &label)
 }
 /// The trace's field `name`, when there is a trace.
 #[allow(dead_code)]
@@ -1404,13 +1332,4 @@ impl<
 #[allow(dead_code)]
 fn __check_ret<T: Relate + ValueTyped>(res: &T, wave: &str) {
     res.check(&__parse(&T::value_type(), wave));
-}
-/// The label of the own handle value a drop has, e.g. `#session-2`.
-#[allow(dead_code)]
-fn __drop_label(handle: &str) -> String {
-    let label = handle.strip_prefix('#').unwrap_or(handle);
-    if label.starts_with("borrow-") {
-        __fail(format!("the trace drops a borrow, {handle}"));
-    }
-    label.to_string()
 }

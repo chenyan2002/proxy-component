@@ -4,6 +4,7 @@ use crate::Mode;
 use crate::codegen::State;
 use crate::codegen::util::{is_wrapped_module, make_path};
 use crate::codegen::wit::WitType;
+use gamma::Rule;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::Ident;
@@ -12,6 +13,19 @@ use syn::Ident;
 /// `proxy:conversion` functions, as the host side can mock or wrap them.
 pub fn is_host_owned(wit: &WitType) -> bool {
     wit.conversion.is_some()
+}
+
+/// The rule for an occurrence the host sends, own or a `borrow`, which Γ applies at run time:
+/// the generator picks it too, to know what to make.
+pub fn host_rule(wit: &WitType, borrow: bool) -> Rule {
+    let owner = if is_host_owned(wit) {
+        gamma::Owner::Host
+    } else {
+        gamma::Owner::Guest
+    };
+    let ty = gamma::ResourceType::new(owner, wit.qualified_name.clone());
+    // The host has a rule for every occurrence.
+    Rule::of(&ty, borrow, gamma::Sender::Host).unwrap()
 }
 
 /// τ, as a `proxy::util::gamma::ResourceType` value.
@@ -83,66 +97,89 @@ pub fn identity(
     }
 }
 
-/// Elab of a resource the host sends, under `label` (a `&str` expression): an expression of the
-/// resource's Rust type, its reference type for a borrow. Replay, fuzz and dialog only.
+/// Elab of a resource the host sends, under `handle` (a `&str` expression of the handle value,
+/// e.g. `borrow-c`): an expression of the resource's Rust type, its reference type for a borrow.
+/// Γ's `elab` applies the rule, which the generator also picks, to know what to make. Replay,
+/// fuzz and dialog only.
 pub fn elab(
     module_path: &[String],
     resource: &Ident,
     wit: &WitType,
     borrow: bool,
-    label: TokenStream,
+    handle: TokenStream,
 ) -> TokenStream {
     let path = make_path(module_path, &resource.to_string());
     let ty = ty(wit);
     let in_import = module_path[0] != "exports";
-    match (in_import, is_host_owned(wit), borrow) {
+    let rule = host_rule(wit, borrow);
+    // Bind and Lend: the label for the resource to make, `__p`.
+    let pending = quote! {
+        let proxy::util::gamma::Elaborated::New(__p) = proxy::util::gamma::elab(#handle, &#ty, #borrow) else {
+            unreachable!()
+        };
+    };
+    // Move and Borrow: the identity of the resource the label is bound to.
+    let existing = quote! {
+        match proxy::util::gamma::elab(#handle, &#ty, #borrow) {
+            proxy::util::gamma::Elaborated::Existing(id) => id,
+            proxy::util::gamma::Elaborated::New(_) => unreachable!(),
+        }
+    };
+    match (in_import, rule) {
         // Bind: the imports component's own mock, in an import's result.
-        (false, true, false) => quote! {{
+        (false, Rule::Bind) => quote! {{
+            #pending
             let __m = MockedResource::new();
-            proxy::util::gamma::bind(#label, &#ty, __m.id, false);
+            proxy::util::gamma::bind(&__p.label, &#ty, __m.id, __p.scoped);
             #path::new(__m)
         }},
-        // The host can't return a borrow.
-        (false, _, _) => quote! { unreachable!() },
+        // An import's result can't be a borrow, or a guest resource.
+        (false, _) => quote! { unreachable!() },
         // Bind: a mock, in an export's argument.
-        (true, true, false) => {
+        (true, Rule::Bind) => {
             let mock = mock_func(wit);
             let id = id_func(mock);
             quote! {{
+                #pending
                 let __r = proxy::conversion::conversion::#mock();
-                proxy::util::gamma::bind(#label, &#ty, proxy::conversion::conversion::#id(&__r), false);
+                proxy::util::gamma::bind(&__p.label, &#ty, proxy::conversion::conversion::#id(&__r), __p.scoped);
                 __r
             }}
         }
         // Lend: a mock for one export call. Its binding ends at `end-scope`, so its drop, when
         // SCOPED_ALLOC clears, isn't a drop.
-        (true, true, true) => {
+        (true, Rule::Lend) => {
             let mock = mock_func(wit);
             let id = id_func(mock);
             quote! {{
+                #pending
                 let __r = proxy::conversion::conversion::#mock();
-                proxy::util::gamma::bind(#label, &#ty, proxy::conversion::conversion::#id(&__r), true);
+                proxy::util::gamma::bind(&__p.label, &#ty, proxy::conversion::conversion::#id(&__r), __p.scoped);
                 SCOPED_ALLOC.with(|alloc| alloc.borrow_mut().alloc(__r))
             }}
         }
         // Move: a guest resource the host passes back.
-        (true, false, false) => quote! {
-            unsafe { #path::from_handle(proxy::util::gamma::consume(#label, &#ty)) }
+        (true, Rule::Move) => quote! {
+            unsafe { #path::from_handle(#existing) }
         },
         // Borrow: a guest resource the host lends, which it keeps after the call.
-        (true, false, true) => quote! {{
-            let __r = unsafe { #path::from_handle(proxy::util::gamma::lookup(#label, &#ty)) };
+        (true, Rule::Borrow) => quote! {{
+            let __r = unsafe { #path::from_handle(#existing) };
             &**SCOPED_ALLOC.with(|alloc| alloc.borrow_mut().alloc(std::mem::ManuallyDrop::new(__r)))
         }},
     }
 }
 
-/// Bind of a constructor's result in the imports component, whose type is the mock itself.
-pub fn elab_constructor(wit: &WitType, label: TokenStream) -> TokenStream {
+/// Bind of a constructor's result in the imports component, whose type is the mock itself,
+/// under `handle` (a `&str` expression of an own handle value).
+pub fn elab_constructor(wit: &WitType, handle: TokenStream) -> TokenStream {
     let ty = ty(wit);
     quote! {{
+        let proxy::util::gamma::Elaborated::New(__p) = proxy::util::gamma::elab(#handle, &#ty, false) else {
+            unreachable!()
+        };
         let __m = MockedResource::new();
-        proxy::util::gamma::bind(#label, &#ty, __m.id, false);
+        proxy::util::gamma::bind(&__p.label, &#ty, __m.id, __p.scoped);
         __m
     }}
 }

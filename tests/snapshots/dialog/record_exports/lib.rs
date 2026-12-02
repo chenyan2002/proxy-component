@@ -352,20 +352,24 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                         let mut __live: Vec<String> = Vec::new();
                         __live
                             .extend(
-                                proxy::util::gamma::live(
+                                proxy::util::gamma::choices(
                                     &__ty(
                                         proxy::util::gamma::Owner::Guest,
                                         "test:guest/api@0.1.0.session",
                                     ),
+                                    false,
+                                    &[],
                                 ),
                             );
                         __live
                             .extend(
-                                proxy::util::gamma::live(
+                                proxy::util::gamma::choices(
                                     &__ty(
                                         proxy::util::gamma::Owner::Guest,
                                         "test:guest/tally@0.1.0.counter",
                                     ),
+                                    false,
+                                    &[],
                                 ),
                             );
                         if __live.is_empty() {
@@ -387,30 +391,18 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                         );
                         {
                             let (__ty, __id) = proxy::util::gamma::take(&__label);
-                            #[allow(unreachable_patterns)]
                             match __ty.name.as_str() {
-                                "test:guest/api@0.1.0.session" if matches!(
-                                    __ty.owner, proxy::util::gamma::Owner::Guest
-                                ) => {
+                                "test:guest/api@0.1.0.session" => {
                                     drop(unsafe {
                                         test::guest::api::Session::from_handle(__id)
                                     })
                                 }
-                                "test:guest/tally@0.1.0.counter" if matches!(
-                                    __ty.owner, proxy::util::gamma::Owner::Guest
-                                ) => {
+                                "test:guest/tally@0.1.0.counter" => {
                                     drop(unsafe {
                                         test::guest::tally::Counter::from_handle(__id)
                                     })
                                 }
-                                _ => {
-                                    __fail(
-                                        format!(
-                                            "#{} is a {}, which the host can't drop", & __label, __ty
-                                            .name
-                                        ),
-                                    )
-                                }
+                                _ => unreachable!(),
                             }
                         }
                     }
@@ -444,16 +436,19 @@ impl<'a> ToValue for &'a test::guest::api::Session {
 }
 impl ToRust<test::guest::api::Session> for Value {
     fn to_rust(&self) -> test::guest::api::Session {
-        let label = __label(self, false);
         unsafe {
             test::guest::api::Session::from_handle(
-                proxy::util::gamma::consume(
-                    &label,
+                match proxy::util::gamma::elab(
+                    &self.unwrap_handle(),
                     &__ty(
                         proxy::util::gamma::Owner::Guest,
                         "test:guest/api@0.1.0.session",
                     ),
-                ),
+                    false,
+                ) {
+                    proxy::util::gamma::Elaborated::Existing(id) => id,
+                    proxy::util::gamma::Elaborated::New(_) => unreachable!(),
+                },
             )
         }
     }
@@ -461,17 +456,20 @@ impl ToRust<test::guest::api::Session> for Value {
 impl<'a> ToRust<&'a test::guest::api::Session> for Value {
     #[allow(unreachable_code, unused_variables)]
     fn to_rust(&self) -> &'a test::guest::api::Session {
-        let label = __label(self, true);
         {
             let __r = unsafe {
                 test::guest::api::Session::from_handle(
-                    proxy::util::gamma::lookup(
-                        &label,
+                    match proxy::util::gamma::elab(
+                        &self.unwrap_handle(),
                         &__ty(
                             proxy::util::gamma::Owner::Guest,
                             "test:guest/api@0.1.0.session",
                         ),
-                    ),
+                        true,
+                    ) {
+                        proxy::util::gamma::Elaborated::Existing(id) => id,
+                        proxy::util::gamma::Elaborated::New(_) => unreachable!(),
+                    },
                 )
             };
             &**SCOPED_ALLOC
@@ -501,16 +499,19 @@ impl<'a> ToValue for &'a test::guest::tally::Counter {
 }
 impl ToRust<test::guest::tally::Counter> for Value {
     fn to_rust(&self) -> test::guest::tally::Counter {
-        let label = __label(self, false);
         unsafe {
             test::guest::tally::Counter::from_handle(
-                proxy::util::gamma::consume(
-                    &label,
+                match proxy::util::gamma::elab(
+                    &self.unwrap_handle(),
                     &__ty(
                         proxy::util::gamma::Owner::Guest,
                         "test:guest/tally@0.1.0.counter",
                     ),
-                ),
+                    false,
+                ) {
+                    proxy::util::gamma::Elaborated::Existing(id) => id,
+                    proxy::util::gamma::Elaborated::New(_) => unreachable!(),
+                },
             )
         }
     }
@@ -518,17 +519,20 @@ impl ToRust<test::guest::tally::Counter> for Value {
 impl<'a> ToRust<&'a test::guest::tally::Counter> for Value {
     #[allow(unreachable_code, unused_variables)]
     fn to_rust(&self) -> &'a test::guest::tally::Counter {
-        let label = __label(self, true);
         {
             let __r = unsafe {
                 test::guest::tally::Counter::from_handle(
-                    proxy::util::gamma::lookup(
-                        &label,
+                    match proxy::util::gamma::elab(
+                        &self.unwrap_handle(),
                         &__ty(
                             proxy::util::gamma::Owner::Guest,
                             "test:guest/tally@0.1.0.counter",
                         ),
-                    ),
+                        true,
+                    ) {
+                        proxy::util::gamma::Elaborated::Existing(id) => id,
+                        proxy::util::gamma::Elaborated::New(_) => unreachable!(),
+                    },
                 )
             };
             &**SCOPED_ALLOC
@@ -696,14 +700,18 @@ impl<'a> ToValue for &'a test::host::types::Counter {
 }
 impl ToRust<test::host::types::Counter> for Value {
     fn to_rust(&self) -> test::host::types::Counter {
-        let label = __label(self, false);
         {
+            let proxy::util::gamma::Elaborated::New(__p) = proxy::util::gamma::elab(
+                &self.unwrap_handle(),
+                &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+                false,
+            ) else { unreachable!() };
             let __r = proxy::conversion::conversion::get_mock_test_host_types_counter();
             proxy::util::gamma::bind(
-                &label,
+                &__p.label,
                 &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
                 proxy::conversion::conversion::get_id_test_host_types_counter(&__r),
-                false,
+                __p.scoped,
             );
             __r
         }
@@ -712,14 +720,18 @@ impl ToRust<test::host::types::Counter> for Value {
 impl<'a> ToRust<&'a test::host::types::Counter> for Value {
     #[allow(unreachable_code, unused_variables)]
     fn to_rust(&self) -> &'a test::host::types::Counter {
-        let label = __label(self, true);
         {
+            let proxy::util::gamma::Elaborated::New(__p) = proxy::util::gamma::elab(
+                &self.unwrap_handle(),
+                &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+                true,
+            ) else { unreachable!() };
             let __r = proxy::conversion::conversion::get_mock_test_host_types_counter();
             proxy::util::gamma::bind(
-                &label,
+                &__p.label,
                 &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
                 proxy::conversion::conversion::get_id_test_host_types_counter(&__r),
-                true,
+                __p.scoped,
             );
             SCOPED_ALLOC.with(|alloc| alloc.borrow_mut().alloc(__r))
         }
@@ -792,48 +804,66 @@ impl ValueTyped for MockedResource {
 impl Dialog for test::guest::api::Session {
     #[allow(unused_variables)]
     fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
-        __select_live(
+        __select(
             dep,
             used,
-            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/api@0.1.0.session"),
+            proxy::util::gamma::choices(
+                &__ty(proxy::util::gamma::Owner::Guest, "test:guest/api@0.1.0.session"),
+                false,
+                used,
+            ),
             "session",
-            false,
         )
     }
 }
 impl<'a> Dialog for &'a test::guest::api::Session {
     #[allow(unused_variables)]
     fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
-        __select_live(
+        __select(
             dep,
             used,
-            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/api@0.1.0.session"),
+            proxy::util::gamma::choices(
+                &__ty(proxy::util::gamma::Owner::Guest, "test:guest/api@0.1.0.session"),
+                true,
+                used,
+            ),
             "session",
-            true,
         )
     }
 }
 impl Dialog for test::guest::tally::Counter {
     #[allow(unused_variables)]
     fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
-        __select_live(
+        __select(
             dep,
             used,
-            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
+            proxy::util::gamma::choices(
+                &__ty(
+                    proxy::util::gamma::Owner::Guest,
+                    "test:guest/tally@0.1.0.counter",
+                ),
+                false,
+                used,
+            ),
             "counter",
-            false,
         )
     }
 }
 impl<'a> Dialog for &'a test::guest::tally::Counter {
     #[allow(unused_variables)]
     fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
-        __select_live(
+        __select(
             dep,
             used,
-            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
+            proxy::util::gamma::choices(
+                &__ty(
+                    proxy::util::gamma::Owner::Guest,
+                    "test:guest/tally@0.1.0.counter",
+                ),
+                true,
+                used,
+            ),
             "counter",
-            true,
         )
     }
 }
@@ -922,14 +952,17 @@ impl Dialog for test::host::types::Counter {
     #[allow(unused_variables)]
     fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
         Some(
-            __handle_value(
-                false,
-                &proxy::util::gamma::fresh(
-                    &__ty(
-                        proxy::util::gamma::Owner::Host,
-                        "test:host/types@0.1.0.counter",
-                    ),
-                ),
+            Value::make_handle(
+                proxy::util::gamma::choices(
+                        &__ty(
+                            proxy::util::gamma::Owner::Host,
+                            "test:host/types@0.1.0.counter",
+                        ),
+                        false,
+                        used,
+                    )
+                    .remove(0)
+                    .into(),
             ),
         )
     }
@@ -938,49 +971,48 @@ impl<'a> Dialog for &'a test::host::types::Counter {
     #[allow(unused_variables)]
     fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
         Some(
-            __handle_value(
-                true,
-                &proxy::util::gamma::fresh(
-                    &__ty(
-                        proxy::util::gamma::Owner::Host,
-                        "test:host/types@0.1.0.counter",
-                    ),
-                ),
+            Value::make_handle(
+                proxy::util::gamma::choices(
+                        &__ty(
+                            proxy::util::gamma::Owner::Host,
+                            "test:host/types@0.1.0.counter",
+                        ),
+                        true,
+                        used,
+                    )
+                    .remove(0)
+                    .into(),
             ),
         )
     }
 }
 /// Reads a value of the type from the user, in trace form. Its labels are chosen, not
 /// yet bound: Γ changes only when the call elaborates the value. `used` holds the
-/// guest resources the call already uses, so that it doesn't pass one twice. `None`
-/// if a guest resource it needs isn't live: the call is then skipped.
+/// handle values the call already has, so that it doesn't pass a guest resource
+/// twice. `None` if a guest resource it needs isn't live: the call is then skipped.
 trait Dialog: ValueTyped {
     fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value>;
 }
-/// The user picks a live label of the guest's `ty` that the call hasn't used.
+/// The user picks one of Γ's `choices` of handle values for a guest resource `name`,
+/// which the call then uses.
 #[allow(dead_code)]
-fn __select_live(
+fn __select(
     dep: u32,
     used: &mut Vec<String>,
-    ty: &proxy::util::gamma::ResourceType,
+    choices: Vec<String>,
     name: &str,
-    borrow: bool,
 ) -> Option<Value> {
-    let live: Vec<String> = proxy::util::gamma::live(ty)
-        .into_iter()
-        .filter(|label| !used.contains(label))
-        .collect();
-    if live.is_empty() {
+    if choices.is_empty() {
         proxy::util::dialog::print(
             dep,
             &format!("No {name} is live that the call doesn't use already"),
         );
         return None;
     }
-    let i = proxy::util::dialog::read_select(dep, &format!("Select a {name}"), &live)
+    let i = proxy::util::dialog::read_select(dep, &format!("Select a {name}"), &choices)
         as usize;
-    used.push(live[i].clone());
-    Some(__handle_value(borrow, &live[i]))
+    used.push(choices[i].clone());
+    Some(Value::make_handle(choices[i].clone().into()))
 }
 impl<T: Dialog> Dialog for Option<T> {
     fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
@@ -1167,49 +1199,53 @@ impl<
 impl Relate for test::guest::api::Session {
     const HAS: bool = true;
     fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-        __relate_resource(
+        let handle = proxy::util::gamma::relate(
             &__ty(proxy::util::gamma::Owner::Guest, "test:guest/api@0.1.0.session"),
             self.handle(),
             false,
             s,
-            e,
-        )
+            e.map(|e| e.unwrap_handle()).as_deref(),
+        );
+        Value::make_handle(handle.into())
     }
 }
 impl<'a> Relate for &'a test::guest::api::Session {
     const HAS: bool = true;
     fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-        __relate_resource(
+        let handle = proxy::util::gamma::relate(
             &__ty(proxy::util::gamma::Owner::Guest, "test:guest/api@0.1.0.session"),
             self.handle(),
             true,
             s,
-            e,
-        )
+            e.map(|e| e.unwrap_handle()).as_deref(),
+        );
+        Value::make_handle(handle.into())
     }
 }
 impl Relate for test::guest::tally::Counter {
     const HAS: bool = true;
     fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-        __relate_resource(
+        let handle = proxy::util::gamma::relate(
             &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
             self.handle(),
             false,
             s,
-            e,
-        )
+            e.map(|e| e.unwrap_handle()).as_deref(),
+        );
+        Value::make_handle(handle.into())
     }
 }
 impl<'a> Relate for &'a test::guest::tally::Counter {
     const HAS: bool = true;
     fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-        __relate_resource(
+        let handle = proxy::util::gamma::relate(
             &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
             self.handle(),
             true,
             s,
-            e,
-        )
+            e.map(|e| e.unwrap_handle()).as_deref(),
+        );
+        Value::make_handle(handle.into())
     }
 }
 impl Relate for test::host::types::Point {
@@ -1303,34 +1339,32 @@ impl Relate for test::host::types::Perms {}
 impl Relate for test::host::types::Counter {
     const HAS: bool = true;
     fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-        __relate_resource(
+        let handle = proxy::util::gamma::relate(
             &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             proxy::conversion::conversion::get_id_test_host_types_counter(self),
             false,
             s,
-            e,
-        )
+            e.map(|e| e.unwrap_handle()).as_deref(),
+        );
+        Value::make_handle(handle.into())
     }
 }
 impl<'a> Relate for &'a test::host::types::Counter {
     const HAS: bool = true;
     fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-        __relate_resource(
+        let handle = proxy::util::gamma::relate(
             &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             proxy::conversion::conversion::get_id_test_host_types_counter(self),
             true,
             s,
-            e,
-        )
+            e.map(|e| e.unwrap_handle()).as_deref(),
+        );
+        Value::make_handle(handle.into())
     }
 }
 /// The side that sends a value.
-#[allow(dead_code)]
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Sender {
-    Guest,
-    Host,
-}
+#[allow(unused_imports)]
+use proxy::util::gamma::Sender;
 #[allow(dead_code)]
 fn __ty(
     owner: proxy::util::gamma::Owner,
@@ -1353,30 +1387,6 @@ fn __parse(ty: &Type, wave: &str) -> Value {
     wasm_wave::from_str(ty, wave)
         .unwrap_or_else(|err| __fail(format!("invalid value {wave}: {err}")))
 }
-#[allow(dead_code)]
-fn __handle_value(borrow: bool, label: &str) -> Value {
-    let label = if borrow { format!("borrow-{label}") } else { label.to_string() };
-    Value::make_handle(label.into())
-}
-/// The label of a handle value in the trace, which must be own or a borrow.
-#[allow(dead_code)]
-fn __label(e: &Value, borrow: bool) -> String {
-    let label = e.unwrap_handle();
-    let (is_borrow, label) = match label.strip_prefix("borrow-") {
-        Some(label) => (true, label.to_string()),
-        None => (false, label.to_string()),
-    };
-    if is_borrow != borrow {
-        let kind = |b| if b { "a borrow" } else { "an own handle" };
-        __fail(
-            format!(
-                "the trace has {} #{label}, where the guest has {}", kind(is_borrow),
-                kind(borrow)
-            ),
-        );
-    }
-    label
-}
 /// A value without resources: Check requires it to equal the trace's, by WAVE text.
 #[allow(dead_code)]
 fn __leaf(actual: Value, e: Option<&Value>) -> Value {
@@ -1388,52 +1398,6 @@ fn __leaf(actual: Value, e: Option<&Value>) -> Value {
         }
     }
     actual
-}
-/// The resource rules (Bind, Lend, Move, Borrow) for an occurrence of the resource
-/// `id` of type `ty`, sent by `s`. With `e`, the trace's value, the label comes from
-/// it (Check); otherwise from Γ (Synth). Returns the occurrence's handle value.
-#[allow(dead_code)]
-fn __relate_resource(
-    ty: &proxy::util::gamma::ResourceType,
-    id: u32,
-    borrow: bool,
-    s: Sender,
-    e: Option<&Value>,
-) -> Value {
-    use proxy::util::gamma::Owner;
-    let owner_sends = matches!(
-        (ty.owner, s), (Owner::Host, Sender::Host) | (Owner::Guest, Sender::Guest)
-    );
-    let label = match e {
-        Some(e) => __label(e, borrow),
-        None if owner_sends => proxy::util::gamma::fresh(ty),
-        None => {
-            proxy::util::gamma::label_of(ty, id)
-                .unwrap_or_else(|| {
-                    __fail(format!("the guest sent a {} that has no label", ty.name))
-                })
-        }
-    };
-    let check = |found: u32| {
-        if found != id {
-            let sent = proxy::util::gamma::label_of(ty, id)
-                .map(|l| format!("#{l}"))
-                .unwrap_or_else(|| "a resource without a label".to_string());
-            __fail(format!("the trace has #{label}, the guest sent {sent}"));
-        }
-    };
-    match (owner_sends, borrow) {
-        (true, false) => proxy::util::gamma::bind(&label, ty, id, false),
-        (true, true) if s == Sender::Host => {
-            proxy::util::gamma::bind(&label, ty, id, true)
-        }
-        (true, true) => {
-            __fail(format!("the guest lends its own #{label}, which WIT can't express"))
-        }
-        (false, false) => check(proxy::util::gamma::consume(&label, ty)),
-        (false, true) => check(proxy::util::gamma::lookup(&label, ty)),
-    }
-    __handle_value(borrow, &label)
 }
 /// The trace's field `name`, when there is a trace.
 #[allow(dead_code)]
@@ -1799,13 +1763,4 @@ impl<
 #[allow(dead_code)]
 fn __check_ret<T: Relate + ValueTyped>(res: &T, wave: &str) {
     res.check(&__parse(&T::value_type(), wave));
-}
-/// The label of the own handle value a drop has, e.g. `#session-2`.
-#[allow(dead_code)]
-fn __drop_label(handle: &str) -> String {
-    let label = handle.strip_prefix('#').unwrap_or(handle);
-    if label.starts_with("borrow-") {
-        __fail(format!("the trace drops a borrow, {handle}"));
-    }
-    label.to_string()
 }

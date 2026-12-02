@@ -1,7 +1,7 @@
 //! `Generate`: fuzz's values for what the host sends, in trace form (see
-//! `docs/replay-labels.md`). Labels are chosen without touching Γ: a host resource gets a fresh
-//! label, and a guest resource one of the live labels the call hasn't used. The call then
-//! elaborates the values with `ToRust`, as replay does.
+//! `docs/replay-labels.md`). Labels are chosen among Γ's `choices`, without changing Γ: a host
+//! resource gets a fresh label, and a guest resource one of the live labels the call hasn't
+//! used. The call then elaborates the values with `ToRust`, as replay does.
 use crate::codegen::util::make_path;
 use crate::codegen::wit::WitType;
 use crate::traits::{Trait, resource};
@@ -21,11 +21,10 @@ impl Trait for FuzzTrait {
         let ty = resource::ty(wit);
         let in_import = module_path[0] != "exports";
         let gen_label = |borrow: bool| {
-            if resource::is_host_owned(wit) {
-                quote! { Ok(__handle_value(#borrow, &proxy::util::gamma::fresh(&#ty))) }
-            } else {
-                quote! { g.live(&#ty, #borrow) }
-            }
+            quote! {{
+                let __c = proxy::util::gamma::choices(&#ty, #borrow, &g.used);
+                g.choose(__c)
+            }}
         };
         let own = gen_label(false);
         let mut res: Vec<Item> = vec![parse_quote! {
@@ -137,26 +136,22 @@ impl Trait for FuzzTrait {
         let file: syn::File = parse_quote! {
             #[allow(unused_imports)]
             use arbitrary::{Arbitrary, Unstructured, Result};
-            /// The random data a fuzz call's values come from, and the guest resources they
-            /// already use, so that a call doesn't pass one twice.
+            /// The random data a fuzz call's values come from, and the handle values they already
+            /// have, so that a call doesn't pass a guest resource twice.
             struct Generator<'a, 'b> {
                 u: &'b mut Unstructured<'a>,
                 used: Vec<String>,
             }
             impl Generator<'_, '_> {
-                /// A live label of the guest's `ty` the call hasn't used.
+                /// One of Γ's `choices` of handle values, which the call then uses.
                 #[allow(dead_code)]
-                fn live(&mut self, ty: &proxy::util::gamma::ResourceType, borrow: bool) -> Result<Value> {
-                    let live: Vec<String> = proxy::util::gamma::live(ty)
-                        .into_iter()
-                        .filter(|label| !self.used.contains(label))
-                        .collect();
-                    if live.is_empty() {
+                fn choose(&mut self, choices: Vec<String>) -> Result<Value> {
+                    if choices.is_empty() {
                         return Err(arbitrary::Error::NotEnoughData);
                     }
-                    let label = self.u.choose(&live)?.clone();
-                    self.used.push(label.clone());
-                    Ok(__handle_value(borrow, &label))
+                    let handle = self.u.choose(&choices)?.clone();
+                    self.used.push(handle.clone());
+                    Ok(Value::make_handle(handle.into()))
                 }
             }
             /// Generates a value of the type in trace form. Its labels are chosen, not yet bound:
