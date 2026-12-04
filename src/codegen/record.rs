@@ -63,16 +63,21 @@ impl State {
             quote! { mut }
         };
         let display_name = &wit_func.display_name;
+        // Times the call alone, without the value conversions around it.
         let record_ret = if get_return_type(&sig.output).is_none() {
             quote! {
+                let __start = proxy::recorder::record::now();
                 #func(#(#call_args),*);
-                proxy::recorder::record::record_ret(Some(#display_name), None, #is_export);
+                let __time = proxy::recorder::record::now() - __start;
+                proxy::recorder::record::record_ret(Some(#display_name), None, #is_export, Some(__time));
             }
         } else {
             quote! {
+               let __start = proxy::recorder::record::now();
                let res = #func(#(#call_args),*);
+               let __time = proxy::recorder::record::now() - __start;
                let wave_res = wasm_wave::to_string(&Relate::synth(&res, #ret_sender)).unwrap();
-               proxy::recorder::record::record_ret(Some(#display_name), Some(&wave_res), #is_export);
+               proxy::recorder::record::record_ret(Some(#display_name), Some(&wave_res), #is_export, Some(__time));
                #res
             }
         };

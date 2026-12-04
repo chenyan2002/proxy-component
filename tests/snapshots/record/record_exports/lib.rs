@@ -18,13 +18,16 @@ impl exports::test::guest::api::Guest for Stub {
             &params,
             true,
         );
+        let __start = proxy::recorder::record::now();
         let res = wrapped_test::guest::api::run(&p, &c);
+        let __time = proxy::recorder::record::now() - __start;
         let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
             .unwrap();
         proxy::recorder::record::record_ret(
             Some("test:guest/api@0.1.0.run"),
             Some(&wave_res),
             true,
+            Some(__time),
         );
         res.to_proxy()
     }
@@ -39,13 +42,16 @@ impl exports::test::guest::api::Guest for Stub {
             &params,
             true,
         );
+        let __start = proxy::recorder::record::now();
         let res = wrapped_test::guest::api::classify(&s);
+        let __time = proxy::recorder::record::now() - __start;
         let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
             .unwrap();
         proxy::recorder::record::record_ret(
             Some("test:guest/api@0.1.0.classify"),
             Some(&wave_res),
             true,
+            Some(__time),
         );
         res.to_proxy()
     }
@@ -60,13 +66,16 @@ impl exports::test::guest::api::Guest for Stub {
             &params,
             true,
         );
+        let __start = proxy::recorder::record::now();
         let res = wrapped_test::guest::api::begin(c);
+        let __time = proxy::recorder::record::now() - __start;
         let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
             .unwrap();
         proxy::recorder::record::record_ret(
             Some("test:guest/api@0.1.0.begin"),
             Some(&wave_res),
             true,
+            Some(__time),
         );
         res.to_proxy()
     }
@@ -79,13 +88,16 @@ impl exports::test::guest::api::Guest for Stub {
             &params,
             true,
         );
+        let __start = proxy::recorder::record::now();
         let res = wrapped_test::guest::api::end(s);
+        let __time = proxy::recorder::record::now() - __start;
         let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
             .unwrap();
         proxy::recorder::record::record_ret(
             Some("test:guest/api@0.1.0.end"),
             Some(&wave_res),
             true,
+            Some(__time),
         );
         res.to_proxy()
     }
@@ -98,13 +110,16 @@ impl exports::test::guest::api::Guest for Stub {
             &params,
             true,
         );
+        let __start = proxy::recorder::record::now();
         let res = wrapped_test::guest::api::peek(&s);
+        let __time = proxy::recorder::record::now() - __start;
         let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
             .unwrap();
         proxy::recorder::record::record_ret(
             Some("test:guest/api@0.1.0.peek"),
             Some(&wave_res),
             true,
+            Some(__time),
         );
         res.to_proxy()
     }
@@ -119,13 +134,16 @@ impl exports::test::guest::api::GuestSession for wrapped_test::guest::api::Sessi
             &params,
             true,
         );
+        let __start = proxy::recorder::record::now();
         let res = Self::new(&name);
+        let __time = proxy::recorder::record::now() - __start;
         let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
             .unwrap();
         proxy::recorder::record::record_ret(
             Some("new test:guest/api/session@0.1.0"),
             Some(&wave_res),
             true,
+            Some(__time),
         );
         res
     }
@@ -138,13 +156,16 @@ impl exports::test::guest::api::GuestSession for wrapped_test::guest::api::Sessi
             &params,
             true,
         );
+        let __start = proxy::recorder::record::now();
         let res = self.name();
+        let __time = proxy::recorder::record::now() - __start;
         let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
             .unwrap();
         proxy::recorder::record::record_ret(
             Some("test:guest/api/session@0.1.0.name"),
             Some(&wave_res),
             true,
+            Some(__time),
         );
         res.to_proxy()
     }
@@ -170,13 +191,16 @@ impl exports::test::guest::tally::GuestCounter for wrapped_test::guest::tally::C
             &params,
             true,
         );
+        let __start = proxy::recorder::record::now();
         let res = Self::new(start);
+        let __time = proxy::recorder::record::now() - __start;
         let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
             .unwrap();
         proxy::recorder::record::record_ret(
             Some("new test:guest/tally/counter@0.1.0"),
             Some(&wave_res),
             true,
+            Some(__time),
         );
         res
     }
@@ -189,13 +213,16 @@ impl exports::test::guest::tally::GuestCounter for wrapped_test::guest::tally::C
             &params,
             true,
         );
+        let __start = proxy::recorder::record::now();
         let res = self.get();
+        let __time = proxy::recorder::record::now() - __start;
         let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
             .unwrap();
         proxy::recorder::record::record_ret(
             Some("test:guest/tally/counter@0.1.0.get"),
             Some(&wave_res),
             true,
+            Some(__time),
         );
         res.to_proxy()
     }

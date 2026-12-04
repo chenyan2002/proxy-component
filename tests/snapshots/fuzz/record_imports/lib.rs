@@ -43,6 +43,7 @@ impl exports::test::host::types::Guest for Stub {
             Some("test:host/types@0.1.0.make-point"),
             Some(&__ret),
             false,
+            None,
         );
         __w.to_rust()
     }
@@ -79,6 +80,7 @@ impl exports::test::host::types::Guest for Stub {
             Some("test:host/types@0.1.0.check"),
             Some(&__ret),
             false,
+            None,
         );
         __w.to_rust()
     }
@@ -114,6 +116,7 @@ impl exports::test::host::types::Guest for Stub {
             Some("test:host/types@0.1.0.open"),
             Some(&__ret),
             false,
+            None,
         );
         __w.to_rust()
     }
@@ -145,6 +148,7 @@ impl exports::test::host::types::GuestCounter for MockedResource {
             Some("new test:host/types/counter@0.1.0"),
             Some(&__ret),
             false,
+            None,
         );
         {
             let proxy::util::gamma::Elaborated::New(__p) = proxy::util::gamma::elab(
@@ -195,6 +199,7 @@ impl exports::test::host::types::GuestCounter for MockedResource {
             Some("test:host/types/counter@0.1.0.get"),
             Some(&__ret),
             false,
+            None,
         );
         __w.to_rust()
     }
@@ -218,6 +223,7 @@ impl exports::test::host::types::GuestCounter for MockedResource {
             Some("test:host/types/counter@0.1.0.add"),
             None,
             false,
+            None,
         );
     }
     fn merge(
@@ -250,6 +256,7 @@ impl exports::test::host::types::GuestCounter for MockedResource {
             Some("test:host/types/counter@0.1.0.merge"),
             Some(&__ret),
             false,
+            None,
         );
         __w.to_rust()
     }
@@ -294,6 +301,7 @@ impl exports::test::log0_1_0::sink::Guest for Stub {
             Some("test:log/sink@0.1.0.write"),
             None,
             false,
+            None,
         );
     }
 }
@@ -325,6 +333,7 @@ impl exports::test::log0_2_0::sink::Guest for Stub {
             Some("test:log/sink@0.2.0.write"),
             Some(&__ret),
             false,
+            None,
         );
         __w.to_rust()
     }

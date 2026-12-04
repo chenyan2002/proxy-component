@@ -41,6 +41,7 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                             Some("test:guest/api@0.1.0.run"),
                             Some(&__ret),
                             true,
+                            None,
                         );
                     }
                     2usize => {
@@ -71,6 +72,7 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                             Some("test:guest/api@0.1.0.classify"),
                             Some(&__ret),
                             true,
+                            None,
                         );
                     }
                     3usize => {
@@ -101,6 +103,7 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                             Some("test:guest/api@0.1.0.begin"),
                             Some(&__ret),
                             true,
+                            None,
                         );
                         std::mem::forget(res);
                     }
@@ -132,6 +135,7 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                             Some("test:guest/api@0.1.0.end"),
                             Some(&__ret),
                             true,
+                            None,
                         );
                     }
                     5usize => {
@@ -162,6 +166,7 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                             Some("test:guest/api@0.1.0.peek"),
                             Some(&__ret),
                             true,
+                            None,
                         );
                     }
                     6usize => {
@@ -192,6 +197,7 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                             Some("new test:guest/api/session@0.1.0"),
                             Some(&__ret),
                             true,
+                            None,
                         );
                         std::mem::forget(res);
                     }
@@ -223,6 +229,7 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                             Some("test:guest/api/session@0.1.0.name"),
                             Some(&__ret),
                             true,
+                            None,
                         );
                     }
                     8usize => {
@@ -253,6 +260,7 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                             Some("new test:guest/tally/counter@0.1.0"),
                             Some(&__ret),
                             true,
+                            None,
                         );
                         std::mem::forget(res);
                     }
@@ -284,6 +292,7 @@ impl exports::proxy::recorder::start_replay::Guest for Stub {
                             Some("test:guest/tally/counter@0.1.0.get"),
                             Some(&__ret),
                             true,
+                            None,
                         );
                     }
                     10usize => {

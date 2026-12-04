@@ -18,9 +18,9 @@ impl bindings::exports::proxy::recorder::record::Guest for Component {
         let call = logger.record_args(method, args, is_export);
         emit(&call);
     }
-    fn record_ret(method: Option<String>, ret: Option<String>, is_export: bool) {
+    fn record_ret(method: Option<String>, ret: Option<String>, is_export: bool, time: Option<u64>) {
         let mut logger = Logger::new();
-        let call = logger.record_ret(method, ret, is_export);
+        let call = logger.record_ret(method, ret, is_export, time);
         emit(&call);
     }
     fn record_drop(handle: String, is_export: bool) {
@@ -28,6 +28,17 @@ impl bindings::exports::proxy::recorder::record::Guest for Component {
         let call = logger.record_drop(handle, is_export);
         emit(&call);
     }
+    fn now() -> u64 {
+        now_ns()
+    }
+}
+
+/// Nanoseconds since the first call.
+fn now_ns() -> u64 {
+    thread_local! {
+        static START: std::time::Instant = std::time::Instant::now();
+    }
+    START.with(|start| start.elapsed().as_nanos() as u64)
 }
 
 // Γ, for both record and replay. No recorder function applies its rules: the generated

@@ -34,15 +34,26 @@ pub struct State {
     resource_table: ResourceTable,
     logger: Logger,
     exit_called: bool,
+    /// The epoch of `now`.
+    start: std::time::Instant,
 }
 impl bindings::proxy::recorder::record::Host for State {
     fn record_args(&mut self, method: Option<String>, args: Vec<String>, is_export: bool) {
         let call = self.logger.record_args(method, args, is_export);
         println!("call: {}", call.to_string());
     }
-    fn record_ret(&mut self, method: Option<String>, ret: Option<String>, is_export: bool) {
-        let call = self.logger.record_ret(method, ret, is_export);
+    fn record_ret(
+        &mut self,
+        method: Option<String>,
+        ret: Option<String>,
+        is_export: bool,
+        time: Option<u64>,
+    ) {
+        let call = self.logger.record_ret(method, ret, is_export, time);
         println!("ret: {}", call.to_string());
+    }
+    fn now(&mut self) -> u64 {
+        self.start.elapsed().as_nanos() as u64
     }
     fn record_drop(&mut self, handle: String, is_export: bool) {
         let call = self.logger.record_drop(handle, is_export);
@@ -104,6 +115,7 @@ pub fn run(args: RunArgs) -> anyhow::Result<()> {
         resource_table: ResourceTable::new(),
         logger: Logger::new(),
         exit_called: false,
+        start: std::time::Instant::now(),
     };
     dialog_bindings::proxy::util::dialog::add_to_linker::<State, HasSelf<State>>(
         &mut linker,

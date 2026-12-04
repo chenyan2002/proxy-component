@@ -2,7 +2,11 @@ package proxy:recorder@0.1.0;
 
 interface %record {
   record-args: func(method: option<string>, args: list<string>, is-export: bool);
-  record-ret: func(method: option<string>, ret: option<string>, is-export: bool);
+  /// `time` is how long the call took, in nanoseconds of `now`: the call alone, without the
+  /// recording around it. `none` if nothing was called, e.g. a mocked import.
+  record-ret: func(method: option<string>, ret: option<string>, is-export: bool, time: option<u64>);
+  /// A monotonic clock, in nanoseconds, for the generated components to time calls with.
+  now: func() -> u64;
   /// Records a drop by the host (is-export) or by the guest, before the drop happens.
   /// `handle` is the dropped own handle value, e.g. "#session-2".
   record-drop: func(handle: string, is-export: bool);

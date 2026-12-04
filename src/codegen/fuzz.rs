@@ -66,12 +66,12 @@ impl State {
                 quote! {
                     let __w: Value = #gen_w;
                     let __ret = wasm_wave::to_string(&__w).unwrap();
-                    proxy::recorder::record::record_ret(Some(#display_name), Some(&__ret), false);
+                    proxy::recorder::record::record_ret(Some(#display_name), Some(&__ret), false, None);
                     #elab
                 }
             }
             None => quote! {
-                proxy::recorder::record::record_ret(Some(#display_name), None, false);
+                proxy::recorder::record::record_ret(Some(#display_name), None, false, None);
             },
         };
         parse_quote! {
@@ -126,13 +126,13 @@ impl State {
             quote! {
                 let res = #func(#(#call_params),*);
                 let __ret = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap();
-                proxy::recorder::record::record_ret(Some(#display_name), Some(&__ret), true);
+                proxy::recorder::record::record_ret(Some(#display_name), Some(&__ret), true, None);
                 #keep
             }
         } else {
             quote! {
                 #func(#(#call_params),*);
-                proxy::recorder::record::record_ret(Some(#display_name), None, true);
+                proxy::recorder::record::record_ret(Some(#display_name), None, true, None);
             }
         };
         quote! {

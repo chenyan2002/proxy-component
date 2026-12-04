@@ -13,6 +13,9 @@ pub enum FuncCall {
     ExportRet {
         method: Option<String>,
         ret: Option<String>,
+        /// In record mode, how long the export took, in nanoseconds, with the imports it called.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        time: Option<u64>,
     },
     ImportArgs {
         method: Option<String>,
@@ -21,6 +24,9 @@ pub enum FuncCall {
     ImportRet {
         method: Option<String>,
         ret: Option<String>,
+        /// In record mode, how long the host took, in nanoseconds.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        time: Option<u64>,
     },
     /// The host drops a guest resource it holds. `handle` is an own handle value, e.g. `#x-1`.
     ExportDrop { handle: String },
@@ -103,11 +109,12 @@ impl Logger {
         method: Option<String>,
         ret: Option<String>,
         is_export: bool,
+        time: Option<u64>,
     ) -> FuncCall {
         let call = if is_export {
-            FuncCall::ExportRet { method, ret }
+            FuncCall::ExportRet { method, ret, time }
         } else {
-            FuncCall::ImportRet { method, ret }
+            FuncCall::ImportRet { method, ret, time }
         };
         self.trace.push_back(call.clone());
         call
@@ -146,14 +153,14 @@ impl Logger {
     /// Takes the `ExportRet` of `method`.
     pub fn export_ret(&mut self, method: &str) -> Option<String> {
         let call = self.next(&format!("{method} to return"));
-        let FuncCall::ExportRet { method: m, ret } = call else {
+        let FuncCall::ExportRet { method: m, ret, .. } = &call else {
             panic!("{method} returned, but the trace has {call}")
         };
         if let Some(m) = m {
             assert_eq!(m, method, "{method} returned, but the trace has the return of {m}");
         }
-        println!("export ret: {}", ret.as_deref().unwrap_or("()"));
-        ret
+        println!("export ret: {call}");
+        ret.clone()
     }
     /// Takes the `ImportArgs` of `method`.
     pub fn import_args(&mut self, method: &str) -> Vec<String> {
@@ -187,11 +194,11 @@ impl Logger {
         }
         let name = method.as_deref().unwrap_or("an import");
         let call = self.next(&format!("{name} to return"));
-        let FuncCall::ImportRet { ret, .. } = call else {
+        let FuncCall::ImportRet { ret, .. } = &call else {
             panic!("{name} returned, but the trace has {call}")
         };
-        println!("import ret: {}", ret.as_deref().unwrap_or("()"));
-        ImportRet::Ret(ret)
+        println!("import ret: {call}");
+        ImportRet::Ret(ret.clone())
     }
     /// Takes the next `ImportDrop`, and returns its handle value.
     pub fn import_drop(&mut self) -> String {
@@ -220,8 +227,13 @@ impl std::fmt::Display for FuncCall {
                 method.as_deref().unwrap_or("<unknown>"),
                 args,
             )),
-            FuncCall::ExportRet { ret, .. } | FuncCall::ImportRet { ret, .. } => {
-                f.write_str(ret.as_deref().unwrap_or("()"))
+            FuncCall::ExportRet { ret, time, .. } | FuncCall::ImportRet { ret, time, .. } => {
+                f.write_str(ret.as_deref().unwrap_or("()"))?;
+                match time {
+                    // e.g. `ok (1.459708ms)`
+                    Some(ns) => write!(f, " ({:?})", std::time::Duration::from_nanos(*ns)),
+                    None => Ok(()),
+                }
             }
         }
     }
@@ -273,6 +285,7 @@ mod tests {
             FuncCall::ImportRet {
                 method: Some("m".into()),
                 ret: Some("2".into()),
+                time: None,
             },
         ]);
         assert_eq!(l.import_args("m"), vec!["1".to_string()]);
