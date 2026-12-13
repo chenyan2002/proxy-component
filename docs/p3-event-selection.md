@@ -1,51 +1,43 @@
 # Component Model proposal for Canonical ABI virtualization
 
-**Goal.** Let a parent component virtualize a child's interactions with the
-runtime through composition. A parent can already supply implementations of
-the child's WIT imports. It should also be able to supply a policy for the
-Canonical ABI operations that determine when calls, transfers and tasks make
-progress. The child's core modules, bindings and public WIT stay unchanged.
+**Proposal.** Let a parent designate a policy for the Canonical ABI
+operations of one child instance. The runtime consults the policy before
+the guest can observe an outcome, executes the operation in the guest's
+context and reports the actual result. The guest's core modules, bindings
+and public WIT stay unchanged.
 
-This is a design proposal. The [P3 experiments](p3-record-replay.md#experiments)
-use hand-written guest shims on an existing runtime. They test individual
-behaviors, not the proposed dispatch mechanism.
+A WIT provider can supply both answers to two calls to `fetch`. The guest
+can still branch on whether the first call returned immediately, which
+waiter resumed and which answer it received. Interception must cover all
+three decisions, including implicit operations such as callback delivery.
 
-## Two interfaces to the guest
+This extension requires runtime support. The [P3 replay experiments](p3-record-replay.md#evidence-and-reproduction)
+use a guest shim to test individual behaviors. Policy dispatch and
+isolation remain unimplemented.
 
-Suppose a guest calls `fetch` twice and waits for the first answer. A WIT
-provider can choose the two values. The runtime can still return one call
-immediately, allocate a subtask for the other, or choose between two pending
-completions. A policy that only intercepts waits misses the first decision.
+## Scope and assumptions
 
-```text
-                Parent composition
-  ┌──────────────────────────────────────────────┐
-  │ guest ─── typed WIT calls ───► provider      │
-  │   │                              ▲           │
-  │   │ canonical operations         │ private   │
-  │   ▼                              │ work      │
-  │ runtime ◄── decisions ───────► ABI policy    │
-  └──────────────────────────────────────────────┘
-```
+| Participant | Responsibility |
+| --- | --- |
+| Trusted parent | Choose the typed provider and policy, and identify any workers allowed to run privately. |
+| WIT provider | Supply typed values, resources and stream data. Cooperate when publication must be delayed or made immediate. |
+| ABI policy | Observe requests and outcomes. Request legal scheduling and publication decisions for the designated child. |
+| Runtime | Preserve guest authority, validate decisions, isolate policy work and commit real transitions exactly once. |
 
-The provider handles typed values and resources. The policy intercepts
-operations, can perform isolated work, and delegates execution to the runtime
-in the original guest context. The runtime validates the decision and
-commits the operation. No trace format, logical clock or particular scheduler
-is part of the contract.
+The runtime supplies the policy with privileged access to operation
+metadata. The parent must trust it with that information. The policy can
+implement recording, replay, debugging, dialog or fuzzing. Trace formats, logical
+clocks and scheduling strategies belong to the policy.
 
-| Use | Typed provider | ABI policy |
-| --- | --- | --- |
-| Record | Forward calls and capture payloads | Delegate normally and log actual outcomes |
-| Replay | Supply recorded values | Reproduce initial states, transfers, waiter and event order |
-| Fuzz | Generate type-correct values | Explore legal delays and alternate ready events |
-| Dialog | Supply user-selected answers | Pause at selected boundaries and show operation metadata |
-| Debug | Forward unchanged | Observe task lifetimes or stop before a particular operation |
+The scope is cooperative component execution. Arbitrary core memory
+accesses, parallel data races and host preemption are outside it. The
+policy cannot force a guest to produce data without running the guest,
+undo an observable write or turn an illegal transition into a legal one.
 
 ## Opting in through composition
 
-A new optional clause on component instantiation designates one policy for
-the child. This is illustrative component text, not accepted WAT.
+An optional instantiation clause designates the policy. The following
+illustrates the proposed syntax and requires an extension to component text.
 
 ```text
 (instance $app (instantiate $guest
@@ -53,71 +45,22 @@ the child. This is illustrative component text, not accepted WAT.
   (canon policy (instance $policy))))
 ```
 
-The parent may import the policy or compose it from another component.
-The engine supplies the privileged runtime interface to that policy.
-Validate the policy's interface and the identity of its runtime resource
-type at instantiation. A missing designation preserves existing behavior
-and incurs no policy calls. A designation applies to one instance. It does
-not implicitly install the policy on dependencies or on the policy itself.
+The parent may import or compose the policy. At instantiation the engine
+validates its interface and the identity of the runtime's operation resource.
+An instance without a designation retains native behavior and incurs no
+policy calls. The designation applies only to this child. Dependencies
+and the policy's own operations retain their usual behavior.
 
-The engine redirects the designated operations to the policy even when
-the guest never explicitly calls a built-in, as with a callback returning
-WAIT. The policy runs its own canonical operations normally. Delegating the
-intercepted operation bypasses that interception exactly once. Subsequent
-guest operations still pass through the policy.
-
-## Lifting async built-ins into WIT imports
-
-The [Component Model explainer][waitables] gives approximate WIT signatures for
-the waitable built-ins. Here is one way to express them as an actual import.
-The status word retains the ABI encoding for each event kind. Dropping the
-resource represents `waitable-set.drop`. Passing `none` to `join` detaches
-an operation, and `none` from `poll` means no event.
-
-```wit
-package example:waitables;
-
-interface scheduler {
-    type operation = u64;
-    record completion { source: operation, status: u32 }
-    variant event {
-        subtask(completion),
-        stream-read(completion),
-        stream-write(completion),
-        future-read(completion),
-        future-write(completion),
-        task-cancelled,
-    }
-    resource waitable-set {
-        constructor();
-        wait: async func() -> event;
-        poll: func() -> option<event>;
-    }
-    join: func(source: operation, target: option<borrow<waitable-set>>);
-}
-
-world guest { import scheduler; }
-```
-
-This WIT works for a scheduler that owns its operations. Replacing a guest's
-built-ins with these imports requires more. In Component Model terminology,
-`canon lift` exposes a core function as a component function. To call an
-import from core Wasm the guest uses `canon lower`. Neither transfers the
-caller's execution context to the provider.
-
-For example, async lowering creates subtask 42 in the guest. The scheduler's
-own `waitable.join(42, ...)` would look up 42 in the scheduler's table.
-A WIT resource for the set solves only half of this problem. WIT has no
-general value for the caller's pending subtask or writable stream end.
-Likewise a numeric payload pointer designates memory in just one instance.
-A separate async `wait` call can itself produce a subtask that requires
-waiting, and a callback returning WAIT bypasses that import altogether.
+The engine redirects covered operations automatically. Delegating an
+operation bypasses interception for that execution only. Later guest
+operations, including callback instructions and resumptions, still pass
+through the policy.
 
 ## Policy and delegation
 
-This WIT sketch uses existing syntax. The proposed semantics are the runtime
-binding, automatic dispatch and isolation. The policy can have additional
-ordinary imports for its own storage, data providers or diagnostics.
+The WIT sketch expresses the interface using current syntax. Binding the
+runtime import, dispatching hooks and isolating their execution require
+engine support.
 
 ```wit
 package example:canonical-policy;
@@ -181,192 +124,165 @@ world provider {
 
 ### Identity and authority
 
-- `bind` and `retire` bracket a live identity. The caller is the current
-  guest thread, linked to its task by `parent`. An endpoint or subtask is
-  associated with its introducing context. Numeric names are scoped to the
-  policy binding. They cannot be used to dereference guest memory or invoke
-  arbitrary built-ins. [Replay labels](p3-record-replay.md#extending-γ-to-async-operations)
-  are one way to match identities across runs.
-- `serial` correlates one request with its outcome, including a request
-  that suspends while other requests complete. Each copy attempt has its
-  own serial even when several attempts share an endpoint. The integer in
-  `lower-async` identifies the guest import site. Its WIT signature and the
-  endpoint kind determine how to interpret the operation. The
-  `asynchronous` flag describes the original ABI option, independently
-  of the policy hook's ability to suspend.
-- Only `borrow<operation>` grants permission to delegate. The engine retains
-  the original task, arguments, types, memory, canonical options, buffers and
-  handle tables. A policy cannot retain the borrow after the hook returns,
-  redirect a store into different guest memory or invent a live handle.
+- `bind` and `retire` bracket a live identity scoped to this policy binding.
+  The caller is the guest thread. Its parent identifies the task. A subtask
+  or endpoint is associated with its introducing context. IDs grant no
+  access to guest memory or arbitrary built-ins. A replay policy can map
+  them to [logical labels](p3-record-replay.md#extending-γ-to-async-operations).
+- `serial` associates one request with its outcome across suspension and
+  interleaving. Each new copy attempt has its own serial. The integer in
+  `lower-async` identifies an import site. The original WIT signature,
+  endpoint type and ABI options determine how to interpret a request.
+- Only `borrow<operation>` authorizes delegation, and only during the
+  hook. The engine retains the guest's task, arguments, types, canonical
+  options, memory, buffers and handle tables. A policy cannot substitute
+  another memory or invent a live handle.
 
 ### Dispatch and commit
 
-1. **Intercept.** Validate the guest operation's preconditions. Before any
-   irreversible effect, create the request and call `intercept` in isolation.
-   The hook can await private work. Its async lowering never allocates a
-   subtask in the guest.
-2. **Delegate.** The policy calls `op.perform(how)` exactly once. This submits
-   a decision for execution when the hook returns. A second submission, a
-   missing submission, or an invalid decision traps before execution. A
-   trap in the hook discards any unexecuted submission. The
-   policy cannot call the native operation, inspect its side effects and
-   try again.
-3. **Execute.** The runtime checks the decision and executes in the original
-   context. A `defer` decision queues a retry without executing or committing.
-   If the original operation legitimately blocks, end isolation and let
-   eligible guest tasks run. Revalidate any outstanding selection before
-   consuming an event. Hold no policy borrow or global lock across a guest wait.
-4. **Report.** Perform the required memory writes, handle transitions and
-   wakeups exactly once. Invoke `committed` with the actual outcome before
-   resuming the guest. A trap here stops execution without rolling back
-   effects. A native trap propagates directly. A pending call's later
-   completion is a separate observation associated with its live subtask.
+1. **Intercept.** Validate the guest operation's preconditions before any
+   irreversible effect. Run `intercept` in isolation. Its async lowering
+   must never allocate a subtask in the guest.
+2. **Submit.** The policy calls `op.perform(how)` exactly once. This queues
+   a decision until the hook returns. A missing, repeated or invalid
+   submission traps before execution. A hook trap discards the submission.
+3. **Execute.** Validate the decision in the original context. A legal
+   `defer` queues a retry with the same serial and a fresh borrow, without
+   executing the operation. If a genuine guest wait must block, end
+   isolation and allow eligible guest work. Hold no policy borrow or
+   global lock across that wait. Revalidate the selection on resumption.
+4. **Commit.** Apply writes, handle transitions and wakeups once. Call
+   `committed` with the actual outcome before returning control to the
+   guest. A trap here stops execution without rolling back effects. A native
+   trap propagates directly. Later completion of a pending operation is
+   a separate observation associated with its live handle.
 
-Separating submission from execution lets a policy delegate a real wait
-without freezing the guest thread that must satisfy it. A minimal recorder
-can correlate overlapping operations by serial.
-
-```text
-intercept(op, req):
-    outstanding[req.serial] = log.begin(req)
-    op.perform(native)
-
-committed(serial, actual):
-    log.finish(outstanding.remove(serial), actual)
-```
+A recorder submits `native` and correlates the actual result by serial.
+A replay policy checks that result before advancing its cursor. Neither
+can inspect native side effects and then retry the operation.
 
 ## Operations and legal decisions
 
-Every operation accepts `native`, which retains the normal ABI rules.
-Other choices are constrained by the operation and its canonical options.
-A decision requests a real transition. Returning an arbitrary status word
-or a synthetic index would leave the runtime in the wrong state.
+Every operation accepts `native`. Other choices constrain what the runtime
+may execute. If it cannot realize the requested transition legally, it
+must trap before exposing a different result.
 
-| Boundary | What the policy sees or controls |
+| Boundary | Policy authority and required outcome |
 | --- | --- |
-| `canon lower async` | Intercept before exposing the result or allocating a guest subtask. Request `immediate` or `pending`. Report the actual initial state and optional handle. |
-| `stream` and `future` reads and writes | Identify the endpoint, direction and requested count (one for a future). Request `immediate` or `pending` on asynchronous copies. Report progress, closure, cancellation or `blocked`. |
-| Set creation, `waitable.join`, drops | Bind and retire objects, report membership changes and preserve the guest's logical set across temporary filtering. |
-| Poll, wait, callback WAIT | Select a live member with `select(id)`, mask ordinary readiness with `empty` on a poll, or `defer` an eligible waiter. Report the actual event, source and ABI status, including an empty poll. |
-| Subtask and copy cancellation | Intercept the request and report the actual outcome. A request can lose to a normal return or transfer. Preserve cancellation delivery and acknowledgement rules. |
-| Task return, cancellation acknowledgement, backpressure | Observe the transition before publication and delegate it with the original task's authority. |
-| Thread yield or suspension, callback YIELD and resumption | Observe the scheduling point. At admission, allow `defer` only where the runtime could legally choose another eligible continuation. Preserve mandatory handoffs. |
-
-Creation and retirement use lifecycle notifications even for operations with
-no scheduling decision. The table groups related built-ins. A binary proposal
-would need to assign each operation and implicit continuation an exact dispatch
-point, including its error and cancellation paths.
+| `canon lower async` | Request `immediate` or `pending` before publication or subtask allocation. Report the initial state and optional handle. |
+| Stream and future copies | Identify the end, direction and requested count. For async copies allow `immediate` or `pending`. Report `blocked` or the actual status and count. |
+| Creation, `waitable.join` and drops | Report identities and membership changes. Maintain logical membership across temporary filtering. |
+| Wait, poll and callback WAIT | Select a live member with `select(id)`, mask ordinary readiness with `empty` on a poll or `defer` an eligible waiter. Report the actual delivery or empty poll. |
+| Subtask and copy cancellation | Observe the request and actual result, including a competing return or a partial transfer. A blocked cancellation retains the operation until its later event. |
+| Task return, cancellation acknowledgement and backpressure | Observe the transition before publication and delegate it under the task's authority. |
+| Thread yield, suspension, callback YIELD and resumption | Observe the scheduling point. Allow deferral only where another eligible continuation may legally run. Preserve mandatory handoffs. |
 
 ### Immediate and pending calls
 
-A guest might start B only if A returns `STARTED`. An extra suspension
-can therefore introduce a call even when the value of A is identical.
-A policy must act before the guest can branch.
-
-- **Immediate.** Prepare the answer privately where possible. Publish the
-  real result and complete the associated ownership and borrow transitions
-  before returning `RETURNED`. Do not allocate a guest-visible pending handle.
-- **Pending.** Arrange for the provider to withhold publication before the
-  call or copy can complete. Preserve a real pending operation that can be
-  joined, cancelled or dropped according to the ABI. Keep `STARTING` and
-  `STARTED` distinct. A policy requiring a specific one checks the reported
-  outcome.
-
-These decisions are constraints on execution. A provider may need to
-cooperate, for example by staging typed data before writing it. If the
-requested transition cannot be implemented legally, trap instead of
-silently changing the guest's observations. Never rerun a side-effecting
-call to obtain another outcome.
+An immediate call must publish the real result, complete ownership and
+borrow transitions and return `RETURNED` without a pending guest handle.
+For a pending call or copy, withhold publication early enough to preserve
+a real waitable the guest can join or cancel. Keep `STARTING` and `STARTED`
+distinct. A policy requiring one of them checks the actual outcome.
+The provider may need to stage data before either decision takes effect.
 
 ### Waiter and event selection
 
-In the [shared-set experiment](p3-record-replay.md#overlapping-exports-with-identical-arguments),
-two invocations L and R wait on the same set. To let L receive R's fetch,
-`defer` R's wait and submit `select(R-fetch)` for L. Retry deferred
-requests when progress makes them eligible. Each retry gets a fresh borrow
-for the same serial. Advance the replay cursor only when `committed`
-confirms the waiter and event. No other waiter can consume that event.
-
-A wait can suspend until the selected member becomes ready. A poll can
-return `empty` with ordinary events still pending, but cannot defer to another
-guest task. A selected poll may use isolated progress. Neither filtering
-nor deferral may suppress required cancellation or violate set membership.
-A policy that defers every possible producer cannot make progress.
+If L and R share a set and L must receive R's fetch, defer R's wait and
+submit `select(R-fetch)` for L. Protect that selection from other waiters.
+Retry deferred requests when progress makes them eligible. A wait may
+suspend for the selected member. A poll may hide ordinary readiness or
+use isolated progress, but cannot defer to another guest task. Neither
+filtering nor deferral can suppress mandatory cancellation or violate
+set membership.
 
 ## Isolated policy execution
 
-Suppose A polls for B and a provider worker still needs to publish B.
-An ordinary wait could let C run and change memory before A resumes.
-Even if C yields immediately, A's caller might already have seen A suspend.
+**Guarantee.** Waiting for policy work must introduce no guest-visible
+scheduling point. If a policy pauses a poll while preparing an answer,
+the caller must see the same immediate return and a sibling must gain no
+opportunity to change memory merely because the hook suspended.
 
-**Guarantee.** Policy work may take time but must introduce no guest-visible
-scheduling point. This applies to the policy's async hook, including work
-it awaits. An operation that normally returns immediately must remain
-immediate to its caller. The hook's ability to suspend is independent of
-the guest operation's blocking rules.
+- Keep the guest continuation and its caller chain in place. Only the
+  policy and explicitly designated private workers may progress. Exclude
+  guest re-entry and services that can publish unrelated effects.
+- Stage guest-visible writes, temporary handles, notifications and changes
+  to resource lifetimes until publication is legal. Validate membership
+  and cancellation before committing.
+- Fail if private work needs guest execution or would expose a suspension.
+  Detect quiescence or bound the work. When the guest operation itself
+  can block, delegate it and leave isolation before waiting.
 
-1. Keep A's continuation and caller chain in place. Do not admit other
-   guest continuations because the policy suspended.
-2. Allow only the policy and explicitly associated private workers to make
-   progress. The binding identifies the policy. The embedding must also
-   identify permitted dependencies. Calling a component does not automatically
-   grant it this privilege. Exclude guest re-entry and shared services that
-   can publish unrelated effects.
-3. Stage effects until their permitted publication point. This includes
-   buffer writes, temporary handles, notifications and effects on resource
-   lifetimes. Check cancellation and membership before committing.
-4. Fail if the required private progress depends on guest execution or
-   would expose a suspension. Detect quiescence or enforce a work limit
-   to avoid an indefinitely stalled policy. When the guest operation
-   itself may block, delegate it and leave isolation before waiting.
+The [current blocking rules] let eligible threads in a synchronous
+callee's own instance run while its thread is suspended. The call traps
+if it cannot return and no eligible thread remains. Isolated progress
+across designated instances would require a new runtime guarantee.
 
-The [current blocking rules] already let a synchronous function suspend a
-thread and run eligible ready threads in its own component instance. The
-call traps if it cannot return and no eligible thread remains. Progress
-across designated instances without exposing guest scheduling would be a
-new runtime guarantee. The [internal-wait experiment](p3-record-replay.md#early-writes-and-late-polls)
-demonstrates matching observations only for one reader and an independent
-writer. The experiment also shows why hiding events alone is insufficient.
-An early write can change a guest buffer before any event is visible.
+## Limitations and open questions
 
-## What would validate the design?
+- **Dispatch coverage.** The sketch groups related operations. A binary
+  proposal must specify the exact hook for every explicit operation,
+  implicit continuation, trap and cancellation path.
+- **Cancellation timing.** The policy can observe cancellation outcomes.
+  How can it request a [delayed result](p3-record-replay.md#reconcile-cancellation-and-ownership)
+  when the native operation would resolve immediately?
+- **Dependencies and progress.** How does a parent declare eligible
+  private workers when a provider serves multiple guests? Which fairness
+  rules survive deferral? How does an engine distinguish a debugger pause
+  from deadlock?
+- **Cost and cleanup.** An async hook per empty poll and extra payload
+  copies may be expensive. Which deterministic operations can bypass
+  dispatch? When can the engine batch observations or avoid copies while
+  preserving visibility? Who releases staged resources on failure?
 
-Use the existing [P3 fixtures](../tests/fixtures/p3-abi-thread/) as behavioral
-oracles. The proposed mechanism should pass the following tests with the
-guest-side shim removed.
+An implementation should run the [P3 fixtures](../tests/fixtures/p3-abi-thread/)
+without the guest shim. Compare `native` delegation with uninstrumented
+execution, including traps, cancellation and borrow lifetimes. Exercise
+pending and immediate calls under synchronous and async parents, shared
+waiters, callback delivery and early writes. Reject stale or foreign
+targets, duplicate delegation and private work that requires guest re-entry.
 
-- **Pass-through.** Compare no policy with a policy that always submits
-  `native`. Preserve legal outcomes, traps, cancellation and borrow lifetimes,
-  including a genuine wait that needs a sibling guest thread.
-- **Isolation.** Delay a producer inside a policy hook. Check that a sentinel
-  in guest memory stays unchanged until delivery, a sibling cannot run during
-  private work and a parent does not start a fallback call. Repeat with a
-  synchronous parent.
-- **Selection.** Reproduce both waiters' event sequences under different
-  allocation orders. Test direct waits, polls and callback WAIT, including
-  repeated empty polls and a shared set.
-- **Adversarial policies.** Reject a stale or foreign target, a second
-  delegation, an unsupported decision and a private dependency on guest
-  re-entry. Verify that the original operation is never executed twice.
+## Why ordinary WIT imports are insufficient
 
-## Cost and open design questions
+The [Component Model explainer][waitables] gives approximate WIT signatures
+for waitables. A scheduler that owns its operations could expose this
+interface. Dropping the resource drops the set, `join` with `none` detaches
+a member and `poll` returns `none` for an empty set.
 
-An async policy invocation on every empty poll may be expensive. A runtime
-could specialize uninstrumented instances and batch observations only where
-doing so preserves their order and visibility. Staging may require copying
-buffers that would otherwise be shared. Policy metadata also reveals guest
-activity, so policy installation belongs to a trusted composition boundary.
+```wit
+package example:waitables;
 
-- How should a composition declare eligible private workers, especially
-  when a provider instance also serves other guests?
-- Which typed transfers can be staged without extra copies, and how should
-  a failed policy release temporary resources and borrowed values?
-- How should an engine distinguish an intentionally paused debugger from a
-  deadlocked policy? Which fairness guarantees must survive deferral?
-- Which deterministic built-ins can bypass dispatch entirely? The initial
-  scope is component-level scheduling and progress. Payloads remain typed
-  WIT calls. Arbitrary core memory accesses, parallel data races and host
-  preemption are outside this proposal.
+interface scheduler {
+    type operation = u64;
+    record completion { source: operation, status: u32 }
+    variant event {
+        subtask(completion),
+        stream-read(completion),
+        stream-write(completion),
+        future-read(completion),
+        future-write(completion),
+        task-cancelled,
+    }
+    resource waitable-set {
+        constructor();
+        wait: async func() -> event;
+        poll: func() -> option<event>;
+    }
+    join: func(source: operation, target: option<borrow<waitable-set>>);
+}
+
+world guest { import scheduler; }
+```
+
+`canon lift` exposes a core function as a component function. Core Wasm
+calls an imported function through `canon lower`. Neither transfers the
+caller's execution context. If lowering created subtask 42 in the guest,
+a scheduler calling `waitable.join(42, ...)` would look up 42 in its own
+table. WIT cannot pass the caller's pending subtask or writable stream end
+as a general value. A pointer similarly names memory in only one instance.
+An async `wait` import can create another subtask to wait for, and a
+callback returning WAIT bypasses that import entirely. These are the
+reasons for runtime delegation under the original guest's authority.
 
 [waitables]: https://github.com/WebAssembly/component-model/blob/main/design/mvp/Explainer.md#-waitable-setnew
 [current blocking rules]: https://github.com/WebAssembly/component-model/blob/main/design/mvp/Concurrency.md#blocking

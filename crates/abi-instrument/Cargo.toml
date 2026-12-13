@@ -1,0 +1,13 @@
+[package]
+name = "abi-instrument"
+version = "0.1.0"
+edition = "2024"
+description = "Interpose on the Canonical ABI of compiled WebAssembly components"
+
+[dependencies]
+anyhow = "1"
+wasm-encoder = { version = "0.262", features = ["wasmparser"] }
+wasmparser = "0.262"
+
+[dev-dependencies]
+wat = "1.261"

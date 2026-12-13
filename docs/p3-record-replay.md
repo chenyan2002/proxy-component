@@ -1,522 +1,309 @@
-# P3 replay with cooperative threads and a guest ABI shim
+# P3 record and replay
 
-**Proposal.** Let the runtime run background work. Use the sequence of observations
-at the guest's Canonical ABI as the logical clock for replay. The first experiment
-is a race between two futures. The CLI and the [P2 recorder](../assets/recorder.wit)
-keep their existing behavior and trace format.
+**Record what the guest can observe at the Canonical ABI.** Use that sequence
+as the logical clock. On replay, supply typed values from the trace and
+control when the guest can observe each result. Cooperative workers can
+prepare values independently of that clock.
 
-## Why instrument the guest?
+In P2 a proxy can record a poll as a WIT call. In P3 an import can return
+a future, then the guest can observe its readiness without another WIT
+call. Suppose reads of A and B block, a poll returns empty, and a callback later
+delivers B before A. Recording both values and the order in which the
+writers finished cannot tell us whether the poll was empty or which
+completion the callback received. Either choice can change a branch.
 
-In P2 we can record the result of an imported poll. In P3 a synchronous import can
-return a future, and the guest can observe its readiness without another WIT call.
-Two futures can both be ready when the guest waits. The runtime may choose either.
-Recording the values and even the order in which the producers finished leaves
-the guest's choice unknown.
+This is a design backed by [targeted experiments](#evidence-and-reproduction).
+The [trace format](#trace-format) is designed for overlapping operations.
+Compatibility with the P2 trace and recorder interface is outside scope.
+The [Canonical ABI virtualization proposal](p3-event-selection.md) describes
+a possible runtime interface for the same decisions.
 
-For example, the guest might see the following sequence. Each row advances the
-clock by one. A and B are logical names.
+## Assumptions and scope
 
-| Position | Guest operation | Observation |
+| Assumption | Consequence |
+| --- | --- |
+| The driver loads the complete trace before the first guest entry. | The replay component serves imports locally and makes no calls to other components. All replay-side producers and consumers run in that instance. Only recording forwards to live services. |
+| The guest executes cooperatively and is deterministic between observed boundaries for the same inputs. | One ordered cursor suffices if the shim covers every guest switch that can affect behavior. Parallel data races and hidden preemption are outside scope. |
+| The guest treats handles as opaque. | Replay may rename handles consistently. A guest that branches on raw slot numbers needs those numbers preserved or virtualized separately. |
+| The guest waits for an operation to release its buffer before accessing it. | Replay restores transferred data by that boundary. Reproducing intermediate writes to outstanding buffers requires additional tracing and is a lower priority. |
+| A result that must be immediate can be produced locally without running another guest continuation. | A successful poll or immediate return cannot depend on letting a blocked guest run first. A genuine blocking wait can allow other guest work. |
+
+The fixtures cover individual mechanisms. Replayability for every guest
+in this scope remains [an open question](#limitations-and-open-questions).
+
+## Correctness criteria
+
+Fix the guest, inputs, host behavior and runtime configuration. Let **G**
+be the set of possible guest-visible histories without instrumentation and
+**R** the set during recording. Compare histories up to consistent renaming
+of opaque handles. Include termination, traps and loss of progress.
+
+| Property | Requirement | Example failure |
 | --- | --- | --- |
-| 1 | read A | blocked |
-| 2 | read B | blocked |
-| 3 | poll S | empty |
-| 4 | return WAIT(S), then enter callback | B completed with 22 |
-| 5 | poll S | A completed with 11 |
-| 6 | poll S | empty |
+| Replayability | Each trace reproduces the history that produced it. | Replay stalls waiting for a recorded completion. |
+| Soundness | R ⊆ G | A worker turns an immediate result into a pending call and triggers a fallback. |
+| Completeness | G ⊆ R | Always choosing A removes the legal branch where B wins. |
 
-Replaying A first can change a branch even when the final values match. Making
-either value visible at position 3 can also change the program. Time measured by
-the recorder and the number of times a proxy worker ran tell us neither fact.
-
-### What must match?
-
-Compare observations at the guest boundary. Two producers can run at different
-times, and two internal polls can disagree, without causing a replay divergence.
-If the guest sees the same results, effects and subsequent behavior, there is
-no reason to record which producer was early. In particular, replay need not
-reproduce the full set of ready events behind a poll.
-
-| Recorded guest poll | Replay inside the shim | What matters |
-| --- | --- | --- |
-| Empty | B is ready but hidden | The guest sees empty, with no premature visible writes. B remains available for later delivery. |
-| B | A and B are ready | The same waiter receives B with its status and data. A remains pending. |
-| B | First internal poll is empty | Replay can still match if it can obtain B before returning without changing another guest observation. |
-| B | The shim returns empty to the guest | Divergence, even if the guest receives B on its next poll. |
-
-The same event code alone is insufficient. Check the logical source, consumer,
-status, payload and any observable changes to memory or handle state. Internal
-work is free to differ only while the guest cannot tell the difference.
+The goal is **R = G** and faithful replay of every recording. A restriction
+that makes replay easier can still hide a concurrency bug. Even equal sets
+can have different race frequencies. During recording, forward operations
+and log actual outcomes. Reserve turn gating, forced selection and delayed
+publication for replay. Check any extra scheduling point introduced in
+either mode against the guest's observations.
 
 ## Where the work runs
 
-```text
-                          WIT calls
-guest core module  ---------------------->  imports proxy  ---> host or trace
-        |                                         |
-        | core calls and callback returns         | owns ends and payloads
-        v                                         v
-guest ABI shim  <---- logical identities ---->  cooperative workers
-        |                                         |
-        +---------- real canonical built-ins -----+
-                 in each instance separately
-```
-
-**Proxy.** For a host-produced stream or future, create a pair, return its
-readable end and give the writable end and original input to a worker. Reverse
-the direction for guest-produced data. A synchronous function can create a
-thread with `thread.new-indirect` and schedule it with `thread.resume-later`
-before returning. The thread belongs to the originating task and can continue
-after the result has been returned. It can use blocking copies. For a stream
-pump, return the readable end before waiting for its consumer. Transfer
-ownership of buffers and ends to the worker and release all call-scoped
-borrows before return.
-See [threads and tasks] and [returning].
-
-For an async import, forward the call in its own task. Preserve the recorded
-immediate or pending outcome at the guest boundary. Once pending, the task
-can await the underlying operation and publish the result when permitted.
-A dedicated executor that polls all
-proxy jobs should be unnecessary. The embedding still has to drive the runtime
-while work is outstanding. Track live workers, propagate cancellation and peer
-drops, and drain or explicitly cancel workers before tearing down an instance.
-Bound stacks and outstanding work for long-lived instances.
-
-**Guest.** Rewrite core function wiring in the guest component. Wrap the
-canonical operations and both directions of the callback ABI. A callback-based
-guest can return `WAIT(S)` without ever calling `waitable-set.wait`. The shim
-must see the requested set before returning control and the event on re-entry.
-The shim needs the guest's handle table, task context and access to the memory
-selected by each operation. An ordinary imported component receiving a numeric
-handle would look it up in its own table. Keep the actual built-ins local and
-pass only trace data across WIT. This requires binary instrumentation in
-addition to composition, without changing the guest's source or public WIT.
-
-### Mapping the shim to a virtualized Canonical ABI
-
-The [ABI virtualization proposal](p3-event-selection.md) would let a parent
-attach a policy when instantiating the original guest. The experiments here
-use the guest shim and require no runtime changes. Both approaches target
-the same guest observations.
-
-| Replay responsibility | Proposed implementation |
+| Participant | Responsibility |
 | --- | --- |
-| Supply typed answers | Keep the WIT proxy for calls, resources and stream payloads. |
-| Relate local identities to trace labels | Use `bind` and `retire` to maintain Γ for each instance. |
-| Record a runtime operation | In `intercept`, associate the request serial with its trace entry and submit `native`. Capture the outcome in `committed`. |
-| Reproduce an initial call or copy state | Intercept before async lowering or copying publishes anything. Coordinate with the provider and request `immediate` or `pending`. |
-| Reproduce a delivery | Resolve the recorded source and waiter. Defer another eligible waiter or submit `select` or `empty`. Check the real outcome before advancing past the delivery. |
-| Prepare data without introducing a guest suspension | Await explicitly designated workers in [isolated policy execution](p3-event-selection.md#isolated-policy-execution). |
+| Driver | Identify each export invocation, preload replay data and drive the runtime while work remains. |
+| WIT proxy | Record typed arguments, results, resource operations and stream payloads. On replay, prepare local answers and control their publication. |
+| Guest ABI shim | Wrap canonical operations, callback returns and entries, and relevant guest continuations. Resolve local handles and check observations against the trace. |
+| Runtime | Manage handle tables and task state, schedule cooperative threads and execute the real ABI transitions. |
 
-The trace and its cursor belong to the recorder and replay policy. The runtime
-only needs to know the current operation and the legal decisions for it.
-For example, a policy awaiting an independent recorded answer may run privately.
-If the answer requires a guest writer to run, the policy should delegate a
-genuine blocking wait. A recorded successful poll cannot take that path.
+For a host-produced stream or future, the proxy returns the readable end
+and retains the writer. Reverse the roles for guest-produced data. A
+[cooperative worker][threads and tasks] can own the endpoint and buffers
+after the call [returns][returning]. A synchronous import can create the
+worker with `thread.new-indirect` and schedule it with `thread.resume-later`.
+Release call-scoped borrows before returning. Respect backpressure,
+propagate cancellation and closure, and drain or cancel workers before
+teardown.
+
+The design needs no separate executor that polls every proxy job. A
+synchronous helper can submit an async write, retain a blocked writer and
+collect its completion later. This lets the guest return from the helper
+and issue the matching read. The embedding still drives the runtime.
+
+### Installing the shim
+
+[`abi-instrument`](../crates/abi-instrument/src/lib.rs) takes a **compiled
+Wasm component**. It preserves the public WIT and copies the guest's core
+modules byte for byte. It instruments the root component only. Nested
+providers keep their own ABI.
+
+The caller selects sites by canonical declaration, role and core signature.
+Wrapping a built-in or `canon lower` redirects all uses, including indirect
+call fixups. A `canon lift` can wrap entry, callback and post-return
+independently, even when several lifts share a core function. A callback
+can deliver an event without a call to `waitable-set.wait`.
+
+Each selected site gets a core adapter instance. It can import
+`env.original` and the declaration's `env.memory`, when present, and must
+export `wrapped` with the original signature. Identical adapters share the
+module definition. The [example](../crates/abi-instrument/examples/rewire.rs)
+forwards calls and checks delivery paths. Sharing a trace cursor across
+adapters and tracking guest continuations remain open.
+
+[Wirm 6](https://docs.rs/wirm/6.0.0/wirm/ir/component/struct.Component.html)
+handles dependency ordering and index renumbering, which made the poll
+and callback prototype shorter. Its encoder also rebuilds every embedded
+core module. Since the shim only changes component wiring, we prefer
+`ReencodeComponent`. We plan insertions using the guest's validated types,
+remap indices in one rewrite and validate the result. Revisit Wirm if we
+need to instrument instructions inside guest functions.
 
 ## Clock and trace contract
 
-Record external values at the proxy and scheduling observations at the shim.
-Bind a logical call or endpoint to the corresponding guest handle when it
-becomes visible. Follow the [label lifetime rules](replay-labels.md) for moves,
-drops and reuse. Distinguish successive reads on one stream and concurrent
-invocations of one export. A worker finishing its write may log later than the
-guest sees the value. Associate payloads by operation identity, independently
-of the order in which workers append log lines.
+Advance the cursor at each guest observation. Associate typed payloads
+with their logical operation even if workers append them in a different
+order. Private worker steps, wall time and the full set of ready events
+behind a poll need no trace positions of their own.
 
-For a single sequential guest, the cursor in the observation sequence is the
-clock. Each observation carries the operation, logical arguments, result and
-relevant task. The shim needs to cover these boundaries.
+| Boundary | What the trace must distinguish |
+| --- | --- |
+| Export entry, import start and return | Invocation, parent, function, arguments, initial state, any pending handle, terminal state and result |
+| Stream or future operation | End, direction, attempt, requested count, immediate or blocked result, transferred prefix, status and closure |
+| Wait, poll and callback | Consumer, logical set and membership changes, delivery path, event kind, source, status and payload, including empty polls and callback instructions |
+| Cancellation | Request, immediate answer or `BLOCKED`, later acknowledgement or competing completion, and any transferred data |
+| Ownership and scheduling | Binds, borrows, moves, drops, task and thread entry, yields, suspension and relevant continuation switches |
 
-- export entry and return, import start and immediate versus pending outcome
-- stream and future operations, including blocked, transfer count, end and drop
-- wait, poll (including empty), callback return and delivery, yield and cancellation
-- guest thread switches that affect shared state
+Split a blocking request and its delivery into separate positions linked
+by operation identity. Other calls can make observations in between.
+Serialize cursor updates and release any lock before suspension. Check
+each request before starting work and each outcome before exposing it.
+Fail on a mismatched request, impossible transition, extra or missing
+observation, or loss of progress. A progress limit can detect a stalled
+replay but cannot prove that its trace is impossible.
 
-Proxy worker switches alone do not advance this clock. For overlapping guest
-tasks, log a blocking operation's request and delivery separately with a shared
-identifier. Other tasks can make observations between them. Serialize access
-to the cursor and avoid holding a lock across a suspension. A single cursor
-assumes cooperative execution and coverage of all relevant scheduling choices.
-Parallel guest threads and hidden runtime preemption are outside this proposal.
+### Trace format
 
-## Enforcing a recorded observation
+Use **JSON Lines**, one tagged observation per line. File order is the
+clock. Each row names the logical guest task and operation. Give a request
+an `id` when another row needs to refer to it. Keep immediate outcomes
+inline. A blocking wait and its delivery occupy separate rows. Record
+typed WIT values as WAVE strings and use opaque labels for handles.
 
-1. At entry, check the next request and look up its recorded outcome. Authorize
-   any necessary producer **before** suspending. Waiting for the completion to
-   advance the cursor before allowing the write would deadlock.
-2. Control which events the real operation can select. For a wait on a private
-   set, temporarily detach other members with `waitable.join(w, 0)`. Keep the
-   expected member joined through callback delivery. For an empty poll, hide
-   all ordinary members during the poll. Track logical membership separately.
-   For a shared set, admit the recorded waiter before arming the set. An event
-   label alone cannot identify its consumer.
-3. Perform the real operation. Check the event kind, live identity, status and
-   transferred data, restore membership and commit the observation. Fail on
-   divergence. Consuming the wrong event and substituting the recorded handle
-   can release a buffer or complete a subtask prematurely.
+In this excerpt, the stream end `in` already belongs to set `s`. L starts
+a read, finds the set empty and requests cancellation. R receives the
+result of L's read, including one transferred file.
 
-Set filtering addresses **selection**. If the expected event is missing, the
-shim needs another way to obtain it. Staging before the poll is one option.
-An internal wait can also work when suspension is legal and unobservable, as
-in the [single-reader experiment](#early-writes-and-late-polls). It can fail
-if a caller sees STARTED instead of RETURNED, a sibling runs in the gap, or
-producing B requires the polling guest to make progress. Conversely, an early
-write can change a read from blocked to immediate before any set exists.
-The proxy needs publication control for those cases. Stream forwarding must
-also respect backpressure and avoid reading data the guest never requests.
-Task cancellation can be delivered independently of set membership. Concurrent
-waiters, other users of the same endpoints, and guest-visible memory changes
-while events are hidden require additional synchronization or runtime support.
-If an expected event never arrives, replay needs a progress check or timeout.
+```jsonl
+{"task":"L","op":"read","id":"r","end":"in","count":2,"status":"blocked"}
+{"task":"L","op":"poll","set":"s","event":null}
+{"task":"L","op":"cancel","target":"r","status":"blocked"}
+{"task":"R","op":"wait","id":"w","set":"s"}
+{"task":"R","op":"deliver","request":"w","event":{"source":"r","status":"cancelled","count":1,"items":["#file-1"]}}
+{"task":"R","op":"drop","handle":"#file-1"}
+```
 
-### Whose turn is it?
-
-Suppose A records a successful poll for B, then calls `foo` before C calls
-`bar`. During replay A's shim waits internally for B. The trace already says
-that C must not overtake A. Checking that order at `bar` can be too late if
-C has already modified memory that A reads.
-
-A guest-side approach is to check the trace **before executing the next
-guest continuation**. Wrap export entry, callback entry, cooperative thread
-start and resumption after a potentially suspending operation. If C is out
-of turn, yield and recheck, or park C and wake it when the cursor advances.
-Allow B's independent replay worker to run. Record enough scheduling choices
-to identify the next eligible guest continuation, including switches that
-affect shared state before the next import.
-
-The [overlap experiment](#overlapping-exports-with-identical-arguments)
-applies this check to waiters. Generalizing it to every continuation remains
-untested. A check inside guest code cannot undo a suspension already visible
-to the caller. Repeated yields also need fair scheduling, and parking all
-threads that could produce B prevents progress.
-
-### Cooperative work inside a synchronous call
-
-The [blocking rules] distinguish suspending a thread from blocking a task.
-Before a synchronous WIT function returns, its thread can suspend while
-eligible ready threads in the **same component instance** run. For example,
-a worker can decode a buffered answer, store it and wake the original thread,
-which returns the value. If no eligible thread remains before the result is
-returned, the call traps. Spawning a worker that itself waits for the caller
-or for a different component to run does not guarantee progress.
-
-This restriction follows the WIT function type. Calling an async function
-through the synchronous ABI is a separate case. Its caller can suspend while
-waiting for the result, subject to the enclosing task's own blocking rules.
-
-### Preserving an async call's initial result
-
-With the [async import ABI], `RETURNED` means the result is available and
-the guest has no pending handle. `STARTED` gives the guest a live subtask.
-The guest can branch on that distinction immediately. For example, a guest
-that tries A first and starts B only if A is pending can issue an extra
-import, choose B or cancel A. Equal eventual values cannot repair that branch.
-
-The shim could wrap `canon lower async` and compare its initial result with
-the recorded one before returning control to guest code.
-
-| Recorded | Underlying replay call | Required action |
-| --- | --- | --- |
-| `RETURNED` | `STARTED` | If private progress is safe, wait for the real return, consume the completion, check the result buffer and release the internal subtask. Expose `RETURNED` without a guest binding. |
-| `STARTED` | `RETURNED` | Arrange for a proxy task to stay pending before publishing the answer. The guest needs a real waitable it can join or cancel. Changing the status word alone cannot create one. |
-
-Keep other initial states such as `STARTING` distinct when present. The
-first row fails if waiting exposes a suspension to an enclosing caller,
-changes visible handle allocation or produces a different terminal outcome.
-The second requires planning before the call if an immediate return would
-already write guest memory. These are proposed strategies. The spike checks
-initial states and demonstrates an internal wait for a poll, but does not
-translate between initial call states. The proposed [call interception
-point](p3-event-selection.md#immediate-and-pending-calls) would let a policy
-act before the initial state becomes visible.
+The wait request identifies the consumer and set. The source identifies
+the exact copy attempt, which determines the event kind, endpoint and
+payload type. A successful poll carries the same event inline. Use the
+same references for calls and their later results. Preload by indexing
+results by request ID while retaining one cursor for guest order. Reject
+malformed records and unresolved references. A single “last import” slot
+cannot represent overlapping calls.
 
 ## Extending Γ to async operations
 
-The [resource rules](replay-labels.md#the-context-γ) give us a useful test.
-Consistently renaming a live label must preserve behavior. That test rules out
-sorting by label spelling or turning a label into the runtime handle to await.
-It also rules out binding a call by its completion position. Swapping two
-completions would then silently swap their identities.
+Use the [resource binding rules](replay-labels.md#the-context-γ) for live
+identities. Assign opaque labels at introduction. Check each call against
+its parent, method, arguments and occurrence within that parent. Two
+identical calls can finish in either order. Binding by completion order
+would silently exchange their identities.
 
-### Bind at introduction
-
-Give each recorded call an opaque label when it starts. At replay, check the
-method, parent invocation, arguments and occurrence in that parent's sequence.
-Bind the label at that occurrence even if two sibling calls have identical
-inputs. For a host-initiated export the driver supplies the invocation label.
-Concurrent exports need separate scopes for their lent resources. A call can
-return a stream that outlives this scope.
-
-Keep a per-instance map from logical names to local identities, with a reverse
-map for events. A local handle identity is `(instance, kind, slot)`. The
-instance scopes the slot and the kind checks its expected type. At most one
-live binding names that identity. Consume both directions of the binding on
-move or drop before the slot can be reused. No generation counter is needed.
-
-This relies on the same lifetime discipline as resource moves. Complete or
-retire outstanding uses before unbinding, including queued callbacks and
-deferred work. A worker cannot keep an unscoped number and resolve it again
-after reuse. If a later operation needs a historical observation, retain the
-observation itself. Never look it up through a retired binding.
-
-| Object | Introduce | Use | End |
-| --- | --- | --- | --- |
-| Invocation | Checked call occurrence | Associate arguments, results and cancellation | Return or cancellation acknowledgement ends its call scope |
-| Pending subtask | Async lowering produces a handle | Resolve events and cancel requests against its call | Retire the handle on `subtask.drop` after resolution |
-| Waitable set | Set creation in the guest | Track membership, wait, poll and callback requests | Set drop |
-| Stream or future end | Creation or transfer at a known value position | Identify the end across operations | Move or drop ends this local binding |
-| Read or write | Next attempt on an end, including retries | Check readiness, result, count and payload | Completion or acknowledged cancellation |
-
-An immediately returned call has a logical occurrence and no subtask handle.
-A pending call can have several state notifications. A cancellation **request**
-does not retire a binding, since a normal result may win. Preserve a resolved
-subtask's binding until drop even if the call scope has ended. If a trace
-reuses a label, references to a previous occurrence must be retired first.
-
-For example, recording might bind A to handle 2 and B to 3, then reuse 3 for
-a new A after both drops. Replay might instead bind A to 3, B to 4, then reuse
-4. To replay a wait for A, resolve the recorded label in the current map,
-make handle 3 eligible, and check the returned handle by reverse lookup.
-Matching the old number 2 could select an unrelated object.
-
-### What ordering can be recovered?
-
-**Identity and selection are independent.** Γ translates a recorded winner
-to a local handle. It cannot force the runtime to select that handle. If a
-guest may observe either A or B, record the choice and filter membership as
-above. There is no need to reproduce private allocations. If the runtime were
-to offer deterministic tie-breaking, a possible key would be the sequence
-number of the guest's logical introduction, independent of the chosen label
-and of private allocations. This requires matching ready sets and the same
-policy during recording. It cannot reconstruct a past arbitrary choice.
-
-The shim can see a guest subtask handle. It cannot inspect an engine's internal
-task ID or reconstruct a parent call from a handle number. A full implementation
-would propagate the invocation label through export entry, the associated
-callback context and guest thread switches. A single global current call would
-lose the parent on interleaving. The experiments below use fixed-size tables
-and identify each export by entry position. They leave the P2 Γ implementation
-unchanged.
-
-## Experiments
-
-Run `make test-p3-abi-thread` with Python 3, wasm-tools and the Wasmtime CLI.
-This is an opt-in test because it enables experimental component threading.
-The [component](../tests/fixtures/p3-abi-thread/race.wat) is handwritten WAT
-with the shim inlined into the guest. The [driver](../tests/fixtures/p3-abi-thread/run.py)
-runs each recording and replay in a fresh process. The tests use cooperative
-threads, extra async built-ins and stackful async lifting. Measurements below
-are for Wasmtime 51.0.1 and wasm-tools 1.262.0.
-
-### Two pending futures
-
-Two synchronous calls each start a cooperative writer and return a
-`future<u32>`. The guest starts two asynchronous reads. A third future is a
-test barrier that the last writer signals after both writes. During recording
-the guest crosses the barrier after a chosen number of polls. During replay
-it crosses **before the first poll**, so both values are already in guest
-memory. The shim hides both events, counts real empty polls, exposes the
-recorded winner, then restores the other member for an immediate drain poll.
-The guest only inspects each buffer after the corresponding completion.
-
-The WAVE tuple `(1, 1, 2, 22, 1, 11)` encodes the example above. Its fields
-are the delivery path (0 for wait, 1 for callback, 2 for poll), empty poll
-count, first label and value, then second label and value. The two initial
-blocked reads and final empty poll are fixed and checked. The tuple is a
-compressed trace for this one guest. Replay gets different provider inputs
-and must recover both values from the trace.
-
-Reversing the provider's private allocation order reversed the unfiltered
-winner on every staged path. The driver
-checks that the perturbation actually worked, then replays each trace under
-the opposite allocation order. Both directions passed for wait and callback
-after one empty poll and for polling after zero, one and four empty polls.
-The guest rejected duplicate labels, a mismatched path and an invalid probe
-count. The allocation effect is specific to the runtime, outside the ABI
-contract. A runtime with a different tie-break may need another perturbation.
-
-### Futures without a barrier
-
-Paths 3 and 4 omit the barrier entirely. Both reads block, the probe is empty
-and the guest enters an explicit wait or returns WAIT to the runtime. These
-runs also reverse the order of scheduling the two workers. In replay only the
-recorded winner is eligible at the first wait. The other end rejoins for a
-second wait because its worker may still need to run. Both delivery paths
-reproduced either order. This demonstrates progress for independent producers.
-Filtering could deadlock if producing A depends on the guest first consuming B.
-
-### Different providers and reused subtask handles
-
-The driver links the same [guest](../tests/fixtures/p3-abi-thread/tasks.wat)
-separately with a [record provider](../tests/fixtures/p3-abi-thread/record.wat)
-that computes values and a [replay provider](../tests/fixtures/p3-abi-thread/replay.wat)
-that takes values from the trace and delays A by an extra yield. The guest
-also has a switch to allocate an extra private waitable set. This separates
-the effect of changing the guest table from changing the provider. The three
-raw handles in the test output are diagnostics excluded from replay input.
-
-| Provider | Extra guest set | Handles for A, B, later A | Winner without filtering |
-| --- | --- | --- | --- |
-| Record | No | 2, 3, 3 | A |
-| Record | Yes | 3, 4, 4 | A |
-| Replay | No | 2, 3, 3 | B |
-| Replay | Yes | 3, 4, 4 | B |
-
-With identical handles the winner changed. With different handles the same
-winner could be recovered. The test binds the two calls by position, selects
-by forward lookup and checks the actual event by reverse lookup. It repeats
-with labels (93, 17), (0, 4099) and (17, 93). All yield the same logical
-result. The later A runs after the race bindings expire and reuses B's slot.
-The later call has its own result position. Neither lookup direction needs
-the expired race bindings.
-
-Each run checks an immediate return, two STARTED calls and a subsequent call.
-In two more variants either A or B parks on an empty set. The guest cancels
-the loser and checks `CANCELLED_BEFORE_RETURNED` and an untouched result buffer.
-Both providers acknowledge cancellation in a callback. In the late-cancellation
-case the guest detaches the losing handle, yields twice and calls
-`subtask.cancel` before consuming its notification. Cancellation returns
-`RETURNED` with the regular result. The trace needs the outcome as well as
-the request, even though the application always asks to cancel the loser.
-
-A separate attempt using a suspended stackful worker timed out on this
-toolchain. The callback experiments below use a different suspension point.
-
-### Stream readiness, cancellation and EOF
-
-The [stream fixture](../tests/fixtures/p3-abi-thread/stream.wat) writes two
-items, then one, then closes. The driver tries all eight placements of a yield
-before the three possible reads, with and without cancelling a pending first
-read and retrying it. Each replay derives where to yield from the observed
-blocked reads. All 16 runs reproduced values, status and readiness. There
-were five distinct patterns excluding the initial cancellation.
-
-| Blocked reads | Second read | Separate EOF read |
+| Identity | Introduction | Retirement |
 | --- | --- | --- |
-| None | One item | Immediate |
-| First | One item | Immediate |
-| Second | One item and EOF | No |
-| EOF | One item | Blocked |
-| First and EOF | One item | Blocked |
+| Invocation | Driver-supplied export identity or checked import occurrence | Return or cancellation acknowledgement ends this call's borrow scope. |
+| Pending subtask | Async lowering produces a handle | `subtask.drop` after resolution. A return alone leaves the handle live. |
+| Waitable set | Set creation | Set drop |
+| Stream or future end | Creation or receipt at a known value position | Move or drop of this local end |
+| Copy attempt | Each read or write, including retries | Completion or cancellation acknowledgement |
 
-The packed second result was either 16 (one item) or 17 (one item plus
-DROPPED). Another read after 17 traps. Record the status and count together
-for each attempt, including cancellation and retry. Replaying just three
-items in order loses an observable branch. A yield only gives a worker an
-opportunity to run. This small workload does not establish that one yield
-can reproduce readiness with other competing tasks.
+Maintain forward and reverse maps between a label and a local
+`(instance, kind, slot)`. Remove both directions before reuse. **No
+generation counter is needed** if all queued references are retired or
+resolved before unbinding. A deferred worker must retain the observation
+it needs instead of looking up a retired slot. A new attempt on a still-live
+end has its own identity even when the handle and count are unchanged.
 
-### Overlapping exports with identical arguments
+A guest subtask handle does not reveal an engine task ID or a parent.
+Carry invocation context through callback entry and thread switches.
+Scope lent resources per invocation. Returned owned resources and streams
+can outlive the call. Γ identifies the current object. It cannot determine
+which object won a race or which waiter consumed it.
 
-The [overlap fixture](../tests/fixtures/p3-abi-thread/overlap.wat) starts
-two calls to the same export on one instance. Both calls receive identical
-arguments and must report STARTED before the driver collects either result.
-Each starts a fetch and a stream read. The shim assigns entry positions L
-and R, keeps separate buffers and tracks four live operation handles. A
-waiter can only consume a completion once. The test checks the actual event
-kind, handle, status and payload, then drains the remaining stream data.
-Cleanup runs after the fourth delivery because the other call may still need
-handles that the first finisher introduced.
+## Replay decisions
 
-Each call consumes two events. With private sets, each can receive only its
-own events. With a shared set, either can receive any of the four. Each entry
-in the following table names the **consumer** followed by the **source**.
-For example, `L/R-fetch` means L consumed the completion of R's fetch.
+### Preserve the initial state
 
-| Sets | Run | First | Second | Third | Fourth |
-| --- | --- | --- | --- | --- | --- |
-| Either | Record | L/L-fetch | L/L-stream | R/R-fetch | R/R-stream |
-| Private | Replay provider, uncontrolled | L/L-stream | R/R-fetch | R/R-stream | L/L-fetch |
-| Shared | Replay provider, uncontrolled | L/L-stream | L/R-fetch | R/R-stream | R/L-fetch |
+Choose the publication path before async lowering or copying can expose
+a result. A guest may start B only if A is pending. Changing A from
+`RETURNED` to `STARTED` changes the calls the guest makes even if A
+eventually returns the same value.
 
-The two uncontrolled runs have the **same source order**. Recording just
-that order would miss which invocation handled each fetch. Replay uses one
-cursor over pairs of waiter and source. Only the indicated waiter joins the
-selected handle and performs a real wait. Other callers yield until their
-turn. This serializes delivery while producers can still run concurrently.
-The shim checks the actual sequence against the plan in the driver.
+- For [`RETURNED`][async import ABI], publish the value and ownership
+  changes immediately, without a guest-visible pending handle.
+- For `STARTED`, keep a real task pending that the guest can join or cancel.
+  Preserve `STARTING` separately when it occurs. Check the actual state
+  seen by the enclosing caller as well as the inner result.
+- For a blocked copy, retain the endpoint and buffer. Control when the
+  opposing operation starts. An early write can turn a blocked read into
+  an immediate read before a waitable set even exists.
 
-For each set configuration we first replayed the observed recording under
-the different provider. We then supplied synthetic plans covering the other
-permutations. All 24 private-set plans passed. All 144 shared-set plans passed
-(24 source orders times six choices of the two positions consumed by R).
-These are feasible deliveries under the test's admission policy. They are
-not a count of naturally observed schedules. The test rejects duplicate
-sources, incorrect waiter counts and cross-owner private waits before entry.
+Under the [blocking rules], a synchronous WIT call may suspend a thread
+while eligible threads in the same instance run. If none can make progress
+before it returns, the call traps. A sibling that runs during the handoff
+can also change shared state. These rules differ from lowering an async
+function through a synchronous ABI. Preloading removes the need to wait
+on an external trace service during a guest call.
 
-The driver prints a compact hexadecimal sequence, starting with the least
-significant digit. Sources 1 through 4 are L-fetch, L-stream, R-fetch and
-R-stream respectively. Adding 8 denotes consumer R. Thus `cb21` is the
-recording above. Only the delivery order varies in this fixture. Both
-providers receive the same fixed test data.
+### Select the consumer and the event
 
-### Cancellation at the return boundary
+If L and R wait on the same set, L can receive R's completion. Replay
+needs both names. The source alone cannot say which continuation ran.
 
-While the two exports overlap, R also starts two subcalls that have a result
-ready and yield immediately before returning it. R requests cancellation as
-soon as each reports STARTED. Both providers check that the next callback
-actually receives `TASK_CANCELLED`. The fixture deliberately takes each legal
-response once.
+1. **Admit the recorded continuation.** Check the turn before export or
+   callback entry, thread start or resumption. A check at the next import
+   may come after a shared memory write. Park or yield an out-of-turn
+   waiter while allowing independent producers to run.
+2. **Make the selected operation eligible.** Authorize necessary producers
+   before suspending. Track logical membership separately. Temporarily
+   detach competing members with `waitable.join(w, 0)`, retaining the
+   selection through callback delivery. For an empty poll hide ordinary
+   readiness without consuming it. Preserve mandatory task cancellation.
+3. **Check and commit.** Verify the actual consumer, live source, event
+   kind, status, data and ownership effects. Restore membership and advance
+   the cursor. Consuming the wrong event and replacing its handle can
+   already have released a buffer or completed a subtask.
 
-| Callback action | `subtask.cancel` result | Caller result buffer |
-| --- | --- | --- |
-| `task.cancel` | `CANCELLED_BEFORE_RETURNED` | Sentinel 999 retained |
-| `task.return(33)` | `RETURNED` | 33 |
+A late producer is harmless if the guest sees the recorded result and
+all intervening effects match. Filtering cannot make an absent event ready.
+An internal wait during a poll is safe only if no caller observes suspension
+and no other guest observation changes. A turn check cannot undo an
+already visible suspension. Blocking all producers can deadlock replay.
 
-This distinguishes a request delivered to a callee that still returns from
-a late request after the call has already resolved. The trace must retain
-the actual terminal state and any value. The callback choices are scripted,
-so this test measures the two outcomes without estimating their frequency.
+### Reconcile cancellation and ownership
 
-### Early writes and late polls
+A request to cancel a subtask can still end in `RETURNED`. A stream
+operation can report `CANCELLED` or `DROPPED` with a nonzero count.
+Record each end's status and count independently. A reader can observe
+`COMPLETED(1)` while the writer observes `CANCELLED(1)`.
 
-The stream fixture's `probe` starts a blocked two-item read, keeping its
-handle outside the set. The first poll always sees an empty set. The guest
-then reads the first word of its destination, joins the handle and polls
-again. The early case gives the writer one yield before the first poll.
-The staging variant directs the read into reserved scratch space and copies
-both words into the destination only on delivery.
+- **Keep a blocked cancellation live.** If cancellation returned `BLOCKED`,
+  preserve the pending operation and buffer until its event. With a local
+  producer the shim can defer the physical cancel until the recorded
+  delivery, allow the recorded transfer and closure, then check the real
+  result. Forwarding immediately can instead return `CANCELLED(0)` and
+  consume the only notification.
+- **Apply the transferred prefix once.** Bind files as they become
+  available to the guest, before the first use. A zero-count cancellation
+  advances the attempt without advancing the file position. Retry only
+  the unsent suffix. Keep the count for the peer even if the guest drops
+  a file before the peer learns the outcome.
+- **Keep strict drop checks.** Follow the [P2 destructor](../src/codegen/replay.rs).
+  A live binding identifies a guest drop to check and consume. Destruction
+  of an unsent file or one already moved back is private cleanup. Binding
+  at offer creates spurious drops. Binding after guest use misses real ones.
+  The trace checker distinguishes moves from drops and checks trace
+  exhaustion. The [affine rules](replay-labels.md#trace-rules) allow live
+  bindings at exit.
 
-| Writer | Destination of ABI read | Guest word after empty poll | Poll after join |
-| --- | --- | --- | --- |
-| Early | Guest buffer | 12 | STREAM_READ |
-| Early | Scratch | 999 | STREAM_READ |
-| Late | Guest buffer | 999 | Empty |
-| Late | Scratch | 999 | Empty |
+## Limitations and open questions
 
-All four eventually delivered (12, 45). The two early rows have identical
-poll results but different memory observations. The two late rows agree
-with each other. The guest has no reason to distinguish those late rows.
+- **Scheduling coverage.** The fixtures gate selected waiters and identify
+  exports by entry position. General replay must correlate overlapping
+  host requests with guest entry, propagate task-local context and cover
+  all relevant resumptions. Can it preserve enclosing call states under
+  contention, including when the selected completion needs another guest
+  continuation to run?
+- **Concurrent cancellation.** The blocked cancellation fixture collects
+  events sequentially. Two simultaneous waiters, concurrent changes to set
+  membership and transfers of the affected handles still need joint testing.
+- **Buffer visibility.** Hiding an event leaves any earlier writes visible.
+  Supporting guests that inspect outstanding buffers would require tracking
+  changes across turns, including partial copies and guest modifications.
+  Staging during recording can eliminate legal observations.
+- **Wasmtime 51.0.1.** The runtime rejects transfers of owned resources
+  between stream ends in the same component instance. Only the blocked
+  cancellation fixture uses an extra component instance to work around
+  this restriction. We expect lazy lowering to remove it. The corresponding
+  single-instance transfer remains unverified.
+- **Runtime support.** The current shim has no general guarantee of
+  invisible suspension. The [policy proposal](p3-event-selection.md)
+  would move interception, waiter admission and isolated progress into
+  the runtime. It would still require a legal way to produce each result.
 
-One more control compares the early scratch row with a late writer. When
-replay expects STREAM_READ, the shim tries the real poll. If empty, it waits
-on the private set and returns the real event to the guest. The early and
-late runs both produced `(999, 2, 12, 45)` for the word after the first empty
-poll, the second guest poll's event code and the two transferred words. The
-extra internal poll and wait do not advance the guest clock.
+## Evidence and reproduction
 
-This guest has one reader, an independent writer and an async entry point.
-The test checks the listed observations. It does not establish that an extra
-suspension is invisible to a caller or another guest task in general.
+Run `cargo test -p abi-instrument` for the binary rewrite tests.
+Run `make test-p3-abi-thread` with Python 3, wasm-tools, Wasmtime and Rust
+with the `wasm32-unknown-unknown` target. This includes `make test-p3-rewire`
+and the standalone `make test-p3-blocked-cancel` Rust host.
+The [driver](../tests/fixtures/p3-abi-thread/run.py)
+and [host](../tests/fixtures/p3-abi-thread/host/src/main.rs) use fresh
+processes and stores respectively. Results below use Wasmtime 51.0.1
+and wasm-tools 1.262.0. Counts describe the tested schedules only.
 
-### Remaining questions
-
-- Can the shim establish that an internal wait preserves the enclosing
-  caller's initial result? Test a nested async caller that starts a fallback
-  on `STARTED` and a synchronous caller with and without an eligible worker.
-  Compare with the guarantees proposed for [isolated policy execution](p3-event-selection.md#isolated-policy-execution).
-- Scratch storage works for the two numeric words here. General staging
-  needs a policy for allocation, ownership transfer, partial copies and
-  cancellation. If the guest can observe intermediate writes during record,
-  replay must reproduce those writes or stage in both modes.
-- Yielding until a turn arrives relies on runtime progress. The producers
-  here are independent. A selected completion that depends on another
-  blocked guest continuation may require a different admission policy.
-  Arbitrary concurrent joins, moves and drops remain untested.
-- Entry positions distinguish identical invocations when the driver controls
-  entry order. A general recorder still needs to correlate overlapping host
-  requests with guest entry, return and task-local borrow scopes.
+| Design question | Evidence |
+| --- | --- |
+| Can the shim be inserted automatically? | [Rewiring a compiled component](../tests/fixtures/p3-abi-thread/rewire.py) intercepted poll, wait, entry and callback calls and preserved all original core modules, the public WIT and 10 of 10 race results. |
+| Does recording change behavior? | [Forwarding and logging](../tests/fixtures/p3-abi-thread/coverage.wat) preserved six observed histories. Staging lost two. With shared waiters an extra yield lost six orders and added three. |
+| Are delivery events sufficient? | Guests inspecting outstanding buffers diverged in 2 of 8 event-only replays. Recording visible writes closed those two gaps. [Controlled publication](../tests/fixtures/p3-abi-thread/publish.wat) matched 12 of 12 runs. |
+| Can trace loading affect the caller? | [Preloading](../tests/fixtures/p3-abi-thread/prebuffer.wat) matched 16 of 16 runs. On-demand loading changed the enclosing state in six. [Nested calls](../tests/fixtures/p3-abi-thread/nested.wat) exposed sibling interference and synchronous traps. |
+| Can allocation and scheduling differ? | [Futures](../tests/fixtures/p3-abi-thread/race.wat) and [subtasks](../tests/fixtures/p3-abi-thread/tasks.wat) replayed under changed allocation and slot reuse. [Overlapping calls](../tests/fixtures/p3-abi-thread/overlap.wat) reproduced 24 private-set and 144 shared-set delivery plans, including synthetic orders. |
+| Does ownership survive retries and races? | Strict Γ checks passed in 34 [single-transfer and async open](../tests/fixtures/p3-abi-thread/resources.wat) replays, 88 consecutive-write replays and 384 [concurrent replays](../tests/fixtures/p3-abi-thread/resource-race.wat). Controls rejected stale attempts and invalid drops. |
+| Can cancellation finish later? | All 64 [blocked cancellation](../tests/fixtures/p3-abi-thread/host/cancel.wat) replays matched both event order and ownership. Both read-first and write-first orders occurred. |
 
 [threads and tasks]: https://github.com/WebAssembly/component-model/blob/main/design/mvp/Concurrency.md#threads-and-tasks
 [returning]: https://github.com/WebAssembly/component-model/blob/main/design/mvp/Concurrency.md#returning

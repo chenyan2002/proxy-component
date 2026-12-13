@@ -3,6 +3,16 @@
 version = 4
 
 [[package]]
+name = "abi-instrument"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "wasm-encoder 0.262.0",
+ "wasmparser 0.262.0",
+ "wat",
+]
+
+[[package]]
 name = "addr2line"
 version = "0.26.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2217,6 +2227,7 @@ dependencies = [
  "hashbrown 0.17.1",
  "indexmap",
  "semver",
+ "serde",
 ]
 
 [[package]]
