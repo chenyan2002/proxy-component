@@ -85,6 +85,28 @@ impl Site<'_> {
 /// all wasmparser features enabled. A no-op returns the exact input bytes.
 pub fn instrument(
     guest: &[u8],
+    select: impl FnMut(Site<'_>) -> Result<Option<Vec<u8>>>,
+) -> Result<Vec<u8>> {
+    rewrite(guest, None, select)
+}
+
+/// Like [`instrument`], with one private core instance shared by all adapters.
+///
+/// Supply a self-contained core module. Each selected adapter can import
+/// any of its exports under the module name `shim`. The shim is instantiated
+/// once per root component instance, before the guest's own core instances.
+/// If no site is selected the shim is omitted entirely.
+pub fn instrument_with_shim(
+    guest: &[u8],
+    shim: &[u8],
+    select: impl FnMut(Site<'_>) -> Result<Option<Vec<u8>>>,
+) -> Result<Vec<u8>> {
+    rewrite(guest, Some(shim), select)
+}
+
+fn rewrite(
+    guest: &[u8],
+    shim: Option<&[u8]>,
     mut select: impl FnMut(Site<'_>) -> Result<Option<Vec<u8>>>,
 ) -> Result<Vec<u8>> {
     ensure!(
@@ -96,6 +118,16 @@ pub fn instrument(
     // references in name sections that precede the definitions they name.
     let mut wire = Wire::default();
     let mut out = Component::new();
+    if let Some(data) = shim {
+        ensure!(Parser::is_core_wasm(data), "expected a core Wasm shim");
+        out.section(&RawSection {
+            id: ComponentSectionId::CoreModule.into(),
+            data,
+        });
+        out.section(InstanceSection::new().instantiate(0, [] as [(&str, ModuleArg); 0]));
+        wire.modules = 1;
+        wire.has_shim = true;
+    }
     let mut modules = HashMap::new();
     visit_sites(guest, |site, next_func, next_instance| {
         let Some(bytes) = select(site).with_context(|| format!("selecting {site:?}"))? else {
@@ -128,7 +160,7 @@ pub fn instrument(
         wire.instance_shifts.push(next_instance);
         Ok(())
     })?;
-    let result = if wire.modules == 0 {
+    let result = if wire.hooks.is_empty() {
         guest.to_vec()
     } else {
         wire.parse_component(&mut out, Parser::new(0), guest)?;
@@ -221,6 +253,7 @@ struct Wrapper {
 struct Wire {
     depth: u32,
     modules: u32,
+    has_shim: bool,
     // Each wrapper adds one function alias and two core instances.
     // Store the first affected input index, in order, for each insertion.
     func_shifts: Vec<u32>,
@@ -237,7 +270,11 @@ impl Wire {
             env.push(("memory", ExportKind::Memory, memory));
         }
         instances.export_items(env);
-        instances.instantiate(w.module, [("env", ModuleArg::Instance(w.instance))]);
+        let mut args = vec![("env", ModuleArg::Instance(w.instance))];
+        if self.has_shim {
+            args.push(("shim", ModuleArg::Instance(0)));
+        }
+        instances.instantiate(w.module, args);
         out.section(&instances);
         out.section(
             ComponentAliasSection::new().alias(Alias::CoreInstanceExport {
@@ -323,7 +360,8 @@ impl ReencodeComponent for Wire {
 
     fn instance_index(&mut self, i: u32) -> u32 {
         if self.depth == 0 {
-            i + 2 * self.instance_shifts.partition_point(|&start| start <= i) as u32
+            i + u32::from(self.has_shim)
+                + 2 * self.instance_shifts.partition_point(|&start| start <= i) as u32
         } else {
             i
         }

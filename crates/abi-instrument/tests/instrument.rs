@@ -1,4 +1,4 @@
-use abi_instrument::{CanonicalFunction, Kind, ValType, instrument};
+use abi_instrument::{CanonicalFunction, Kind, ValType, instrument, instrument_with_shim};
 use anyhow::Result;
 use wasmparser::{Instance, Parser, Payload};
 
@@ -37,6 +37,66 @@ fn rejects_invalid_adapters_even_on_unused_builtins() {
     }
     let err = instrument(&guest, |_| anyhow::bail!("unsupported")).unwrap_err();
     assert_eq!(err.root_cause().to_string(), "unsupported");
+}
+
+#[test]
+fn one_private_instance_supplies_all_selected_adapters() -> Result<()> {
+    let guest = wasm(
+        r#"(component
+        (core module $m (func (export "get") (result i32) i32.const 1))
+        (core instance $i (instantiate $m))
+        (canon waitable-set.new (core func))
+        (func (export "get") (result u32) (canon lift (core func $i "get"))))"#,
+    );
+    let shim = wasm(r#"(module (global (export "count") (mut i32) (i32.const 0)))"#);
+    let adapter = wasm(
+        r#"(module
+        (import "shim" "count" (global $count (mut i32)))
+        (import "env" "original" (func $f (result i32)))
+        (func (export "wrapped") (result i32)
+            (global.set $count (i32.add (global.get $count) (i32.const 1)))
+            (call $f)))"#,
+    );
+    assert_eq!(instrument_with_shim(&guest, &shim, |_| Ok(None))?, guest);
+    let result = instrument_with_shim(&guest, &shim, |_| Ok(Some(adapter.clone())))?;
+    let mut shim_instances = 0;
+    let mut uses = Vec::new();
+    for item in Parser::new(0).parse_all(&result) {
+        if let Payload::InstanceSection(instances) = item? {
+            for instance in instances {
+                if let Instance::Instantiate { module_index, args } = instance? {
+                    if module_index == 0 {
+                        shim_instances += 1;
+                    }
+                    uses.extend(args.iter().filter(|a| a.name == "shim").map(|a| a.index));
+                }
+            }
+        }
+    }
+    assert_eq!(shim_instances, 1);
+    assert_eq!(uses, [0, 0]);
+    Ok(())
+}
+
+#[test]
+fn rejects_incompatible_shims() {
+    let guest = wasm("(component (canon waitable-set.new (core func)))");
+    let adapter = wasm(
+        r#"(module
+        (import "shim" "get" (func $get (result i32)))
+        (export "wrapped" (func $get)))"#,
+    );
+    for bad in [
+        "(component)",
+        "(module)",
+        r#"(module (func (export "get") (result i64) i64.const 0))"#,
+        r#"(module (import "host" "get" (func $f (result i32))) (export "get" (func $f)))"#,
+    ] {
+        assert!(
+            instrument_with_shim(&guest, &wasm(bad), |_| Ok(Some(adapter.clone()))).is_err(),
+            "{bad}"
+        );
+    }
 }
 
 #[test]
