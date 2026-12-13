@@ -94,19 +94,27 @@ module definition. `instrument_with_shim` also instantiates a self-contained
 core module once per root component instance. Every adapter can import
 its exports under `shim`. The shim owns the shared cursor.
 
-The [recording example](../crates/abi-instrument/examples/rewire.rs)
-appends entry, poll, wait, delivery, callback and scheduling instructions
-to a [private buffer](../crates/abi-instrument/examples/trace.wat).
-Appending never suspends. A wait saves the request's row number across
-the blocking call and records it with the delivery. Empty polls ignore
-the destination buffer, which may still hold an earlier event.
+The [race example](../crates/abi-instrument/examples/rewire.rs) uses the
+same [shim](../crates/abi-instrument/examples/trace.wat) to record and
+verify. It appends or compares one observation without suspending. A wait
+saves its request's row number across the blocking call and records it
+with the delivery. Empty polls ignore the destination buffer, which may
+still hold an earlier event.
 
 The [test host](../tests/fixtures/p3-abi-thread/host/examples/record.rs)
-uses Wasmtime guest debugging after the call to print JSON Lines without
-changing the public WIT. This experiment covers one invocation per instance
-and traps on overflow of its fixed 64 KiB buffer. Its rows contain raw
-handles and function indices. Producing the replay trace below still
-requires task context, logical labels and typed payloads.
+uses Wasmtime guest debugging to read the recording or preload JSON Lines
+before entry. Verification still runs the real operations. The shim traps
+at the first mismatch and the host reports the expected and observed
+rows. The host also checks trace exhaustion on return.
+
+The example implements a subset of Γ for one invocation per instance.
+Zero-based introduction rows label sets and async future reads. A blocked
+read stays bound until poll, wait or callback delivers it. A set stays
+bound until drop, including when packed into a `WAIT` instruction.
+Submission order identifies the two reads because the fixture always
+submits A before B. The first 64 KiB page holds up to 3,276 rows. The
+second holds live bindings. The example still needs task context, typed
+payloads and control over which event the runtime delivers for full replay.
 
 [Wirm 6](https://docs.rs/wirm/6.0.0/wirm/ir/component/struct.Component.html)
 handles dependency ordering and index renumbering, which made the poll
@@ -301,14 +309,17 @@ Record each end's status and count independently. A reader can observe
 ## Evidence and reproduction
 
 Run `cargo test -p abi-instrument` for the binary rewrite tests.
-To inspect a recording of the callback followed by a wait, run these
-commands from the workspace root.
+To record and verify a callback followed by a wait, run these commands
+from the workspace root. Change `false` to `true` in the final invocation
+to see the verifier reject a different winner.
 
 ```sh
 wasm-tools parse tests/fixtures/p3-abi-thread/race.wat -o target/race.wasm
 cargo run -p abi-instrument --example rewire -- target/race.wasm target/record.wasm
-cargo run --manifest-path tests/fixtures/p3-abi-thread/host/Cargo.toml \
-  --target-dir target --example record -- target/record.wasm 4 false 1
+cargo build --manifest-path tests/fixtures/p3-abi-thread/host/Cargo.toml \
+  --target-dir target --example record
+target/debug/examples/record target/record.wasm 4 false 1 > target/race.jsonl
+target/debug/examples/record target/record.wasm 4 false 1 target/race.jsonl
 ```
 
 Run `make test-p3-abi-thread` with Python 3, wasm-tools, Wasmtime and Rust
@@ -321,7 +332,8 @@ and wasm-tools 1.262.0. Counts describe the tested schedules only.
 
 | Design question | Evidence |
 | --- | --- |
-| Can the shim be inserted automatically? | [Rewiring a compiled component](../tests/fixtures/p3-abi-thread/rewire.py) verified 12 ordered traces across poll, wait, entry and callback adapters and preserved all original core modules, the public WIT and 10 of 10 race results. |
+| Can the shim be inserted automatically? | [Rewiring a compiled component](../tests/fixtures/p3-abi-thread/rewire.py) preserved all original core modules, the public WIT and 10 of 10 race results. |
+| Can verification distinguish renaming from a changed winner? | All 12 traces verified with original slots and with an extra live set shifting allocation. Reversing the winner diverged at the first changed delivery in 12 of 12 runs. Twelve malformed or inconsistent traces were rejected. |
 | Does recording change behavior? | [Forwarding and logging](../tests/fixtures/p3-abi-thread/coverage.wat) preserved six observed histories. Staging lost two. With shared waiters an extra yield lost six orders and added three. |
 | Are delivery events sufficient? | Guests inspecting outstanding buffers diverged in 2 of 8 event-only replays. Recording visible writes closed those two gaps. [Controlled publication](../tests/fixtures/p3-abi-thread/publish.wat) matched 12 of 12 runs. |
 | Can trace loading affect the caller? | [Preloading](../tests/fixtures/p3-abi-thread/prebuffer.wat) matched 16 of 16 runs. On-demand loading changed the enclosing state in six. [Nested calls](../tests/fixtures/p3-abi-thread/nested.wat) exposed sibling interference and synchronous traps. |

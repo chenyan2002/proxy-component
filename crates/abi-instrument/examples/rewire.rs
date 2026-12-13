@@ -1,5 +1,5 @@
-//! Record the race fixture's Canonical ABI observations in private shim memory.
-//! An optional third argument traps at a named wrapper for negative controls.
+//! Record or verify the race fixture's Canonical ABI observations.
+//! For controls, pass a wrapper name to trap or `shift` to reserve a set.
 use abi_instrument::{CanonicalFunction, CanonicalOption, Kind, Site, instrument_with_shim};
 use std::{env, fs};
 
@@ -68,30 +68,89 @@ fn wait(trap: &str) -> String {
     )
 }
 
+// Keep a spare set live across the race to move the runtime's allocation
+// order without changing the guest's sequence of ABI requests.
+fn set_adapter(create: bool, shift: bool) -> String {
+    let (sig, body) = if create {
+        let reserve = if shift {
+            "(global.set $spare (call $original))"
+        } else {
+            ""
+        };
+        (
+            "(result i32)",
+            format!(
+                r#"(local $set i32)
+          {reserve}
+          (local.set $set (call $original))
+          (drop (call $append (i32.const 7) (local.get $set) (i32.const 0) (i32.const 0) (i32.const 0)))
+          (local.get $set)"#
+            ),
+        )
+    } else {
+        let release = if shift {
+            "(call $original (global.get $spare))"
+        } else {
+            ""
+        };
+        (
+            "(param i32)",
+            format!(
+                r#"
+          (drop (call $append (i32.const 9) (local.get 0) (i32.const 0) (i32.const 0) (i32.const 0)))
+          (call $original (local.get 0))
+          {release}"#
+            ),
+        )
+    };
+    format!(
+        r#"(module
+        (import "env" "original" (func $original {sig}))
+        (import "shim" "append" (func $append (param i32 i32 i32 i32 i32) (result i32)))
+        (import "shim" "spare" (global $spare (mut i32)))
+        (func (export "wrapped") {sig} {body}))"#
+    )
+}
+
+const READ: &str = r#"(module
+    (import "env" "original" (func $read (param i32 i32) (result i32)))
+    (import "shim" "append" (func $append (param i32 i32 i32 i32 i32) (result i32)))
+    (func (export "wrapped") (param $end i32) (param $dst i32) (result i32)
+      (local $status i32)
+      (local.set $status (call $read (local.get $end) (local.get $dst)))
+      (drop (call $append (i32.const 8) (local.get $end) (local.get $status)
+        (i32.const 0) (i32.const 0)))
+      (local.get $status)))"#;
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = env::args().skip(1);
     let input = args.next().ok_or("missing component path")?;
     let output = args.next().ok_or("missing output path")?;
-    let trap = args.next();
-    let shim = wat::parse_str(include_str!("trace.wat"))?;
-    let poll = wat::parse_str(include_str!("poll-adapter.wat"))?;
-    let result = instrument_with_shim(&fs::read(input)?, &shim, |site| {
-        let name = match (site.kind, site.op) {
-            (_, CanonicalFunction::WaitableSetPoll { .. }) => return Ok(Some(poll.clone())),
-            (_, CanonicalFunction::WaitableSetWait { .. }) => "wait",
-            (Kind::Entry, _) => "entry",
-            (Kind::Callback, _) => "callback",
-            _ => return Ok(None),
-        };
-        let check = if trap.as_deref() == Some(name) {
+    let control = args.next();
+    let shift = control.as_deref() == Some("shift");
+    let trap = |name| {
+        if control.as_deref() == Some(name) {
             "unreachable"
         } else {
             ""
-        };
-        let adapter = if name == "wait" {
-            wait(check)
-        } else {
-            lift(site, name, check)
+        }
+    };
+    let shim = wat::parse_str(include_str!("trace.wat"))?;
+    let poll = wat::parse_str(include_str!("poll-adapter.wat"))?;
+    let result = instrument_with_shim(&fs::read(input)?, &shim, |site| {
+        let adapter = match (site.kind, site.op) {
+            (_, CanonicalFunction::WaitableSetPoll { .. }) => return Ok(Some(poll.clone())),
+            (_, CanonicalFunction::WaitableSetWait { .. }) => wait(trap("wait")),
+            (_, CanonicalFunction::WaitableSetNew) => set_adapter(true, shift),
+            (_, CanonicalFunction::WaitableSetDrop) => set_adapter(false, shift),
+            (_, CanonicalFunction::FutureRead { options, .. })
+                if options.contains(&CanonicalOption::Async) =>
+            {
+                READ.to_owned()
+            }
+            (Kind::Entry, _) => lift(site, "entry", trap("entry")),
+            (Kind::Callback, _) => lift(site, "callback", trap("callback")),
+            _ => return Ok(None),
         };
         Ok(Some(wat::parse_str(adapter)?))
     })?;
