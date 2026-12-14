@@ -13,6 +13,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "abi-shim"
+version = "0.1.0"
+dependencies = [
+ "trace",
+]
+
+[[package]]
 name = "addr2line"
 version = "0.26.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

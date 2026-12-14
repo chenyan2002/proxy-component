@@ -1,0 +1,11 @@
+[package]
+name = "abi-shim"
+version = "0.1.0"
+edition = "2024"
+description = "Record, verify and select Canonical ABI observations inside a component"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+trace = { path = "../trace" }

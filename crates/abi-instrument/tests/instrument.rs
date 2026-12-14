@@ -241,3 +241,35 @@ fn uses_the_selected_memory_for_builtins_and_options() -> Result<()> {
     instrument(&guest, |_| Ok(Some(adapter.clone())))?;
     Ok(())
 }
+
+#[test]
+fn private_join_bypasses_the_guest_join_adapter() -> Result<()> {
+    // Both functions have the same type. Validation alone cannot tell
+    // whether the shim accidentally calls back through its own adapter.
+    let guest = wasm(
+        r#"(component
+        (canon waitable.join (core func $join))
+        (core instance (export "guest-join" (func $join))))"#,
+    );
+    let shim = wasm(
+        r#"(module
+        (import "canon" "waitable-join" (func $private (param i32 i32)))
+        (func (export "joined") (param i32 i32)))"#,
+    );
+    let output = abi_instrument::p3::instrument(&guest, &shim)?;
+    let mut exports = Vec::new();
+    for item in Parser::new(0).parse_all(&output) {
+        if let Payload::InstanceSection(instances) = item? {
+            for instance in instances {
+                if let Instance::FromExports(items) = instance? {
+                    exports.extend(items.iter().map(|e| (e.name, e.index)));
+                }
+            }
+        }
+    }
+    assert_eq!(
+        exports,
+        [("waitable-join", 0), ("original", 1), ("guest-join", 2)]
+    );
+    Ok(())
+}

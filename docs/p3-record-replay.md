@@ -94,16 +94,25 @@ module definition. `instrument_with_shim` also instantiates a self-contained
 core module once per root component instance. Every adapter can import
 its exports under `shim`. The shim owns the shared cursor.
 
-The [race example](../crates/abi-instrument/examples/rewire.rs) uses the
-same [shim](../crates/abi-instrument/examples/trace.wat) to record and
-verify. It appends or compares one observation without suspending. A wait
-saves its request's row number across the blocking call and records it
-with the delivery. Empty polls ignore the destination buffer, which may
+[`abi_instrument::p3::instrument`](../crates/abi-instrument/src/p3.rs)
+generates forwarding adapters with `wasm-encoder` and links the
+[Rust shim](../crates/abi-shim/src/lib.rs) compiled to core Wasm. It
+supplies the shim with a private `canon waitable.join` in the guest's
+handle table. The adapters marshal arguments and read event payloads
+from guest memory. Empty polls ignore the destination buffer, which may
 still hold an earlier event.
 
+The shim records, verifies and selects events. It appends or compares
+one observation without suspending. A wait saves its request's row number
+across the blocking call and records it with the delivery. Each adapter
+call into Rust ends before the adapter calls the original guest function
+or blocking operation.
+
 The [test host](../tests/fixtures/p3-abi-thread/host/examples/record.rs)
-uses Wasmtime guest debugging to read the recording or preload JSON Lines
-before entry. Verification still runs the real operations. The shim traps
+uses Wasmtime guest debugging to locate the buffer through the shim's
+`abi_trace` core export. [`trace::abi`](../crates/trace/src/abi.rs) converts
+between typed JSON Lines and the fixed-width rows in that buffer.
+Verification still runs the real operations. The shim traps
 at the first mismatch and the host reports the expected and observed
 rows. The host also checks trace exhaustion on return.
 
@@ -112,9 +121,10 @@ Zero-based introduction rows label sets and async future reads. A blocked
 read stays bound until poll, wait or callback delivers it. A set stays
 bound until drop, including when packed into a `WAIT` instruction.
 Submission order identifies the two reads because the fixture always
-submits A before B. The first 64 KiB page holds up to 3,276 rows. The
-second holds live bindings. The example still needs task context, typed
-payloads and control over which event the runtime delivers for full replay.
+submits A before B. The 64 KiB buffer holds up to 3,276 rows. Rust keeps
+live bindings and set membership outside the buffer. The example still uses
+the fixture's real producers and inputs. Full replay needs task context,
+typed payloads and control over when producers make results available.
 
 [Wirm 6](https://docs.rs/wirm/6.0.0/wirm/ir/component/struct.Component.html)
 handles dependency ordering and index renumbering, which made the poll
@@ -255,6 +265,17 @@ An internal wait during a poll is safe only if no caller observes suspension
 and no other guest observation changes. A turn check cannot undo an
 already visible suspension. Blocking all producers can deadlock replay.
 
+The Rust shim implements selection for **one consumer of blocked future
+reads**. The join adapter records guest joins. With `--select`, the shim looks
+ahead one row before a poll, a blocking wait or returning `WAIT`. It
+checks that the requested source is live and belongs to the set, then
+detaches competitors through its private join. An empty poll detaches every
+tracked member. After checking the real result it restores surviving
+members before guest code resumes. These private joins consume no rows.
+This assumes the next observation is the delivery itself. Interleaved
+waiters would need independent reservations and a way to admit the
+recorded continuation.
+
 ### Reconcile cancellation and ownership
 
 A request to cancel a subtask can still end in `RETURNED`. A stream
@@ -308,18 +329,23 @@ Record each end's status and count independently. A reader can observe
 
 ## Evidence and reproduction
 
-Run `cargo test -p abi-instrument` for the binary rewrite tests.
-To record and verify a callback followed by a wait, run these commands
-from the workspace root. Change `false` to `true` in the final invocation
-to see the verifier reject a different winner.
+Run `cargo test -p abi-instrument -p abi-shim -p trace` for the binary
+rewrite, policy and trace tests.
+To record a callback followed by a wait, verify it and then reproduce the
+result under reversed allocation, run these commands from the workspace
+root. Omitting `--select` on the last line demonstrates the divergence.
+The host passes no replay plan to the guest in any of these calls.
 
 ```sh
+make build-abi-shim
 wasm-tools parse tests/fixtures/p3-abi-thread/race.wat -o target/race.wasm
-cargo run -p abi-instrument --example rewire -- target/race.wasm target/record.wasm
+cargo run -p abi-instrument --example rewire -- target/race.wasm target/record.wasm \
+  target/wasm32-unknown-unknown/release/abi_shim.wasm
 cargo build --manifest-path tests/fixtures/p3-abi-thread/host/Cargo.toml \
   --target-dir target --example record
 target/debug/examples/record target/record.wasm 4 false 1 > target/race.jsonl
 target/debug/examples/record target/record.wasm 4 false 1 target/race.jsonl
+target/debug/examples/record target/record.wasm 4 true 1 target/race.jsonl --select
 ```
 
 Run `make test-p3-abi-thread` with Python 3, wasm-tools, Wasmtime and Rust
@@ -333,7 +359,8 @@ and wasm-tools 1.262.0. Counts describe the tested schedules only.
 | Design question | Evidence |
 | --- | --- |
 | Can the shim be inserted automatically? | [Rewiring a compiled component](../tests/fixtures/p3-abi-thread/rewire.py) preserved all original core modules, the public WIT and 10 of 10 race results. |
-| Can verification distinguish renaming from a changed winner? | All 12 traces verified with original slots and with an extra live set shifting allocation. Reversing the winner diverged at the first changed delivery in 12 of 12 runs. Twelve malformed or inconsistent traces were rejected. |
+| Can verification distinguish renaming from a changed winner? | All 12 traces verified with original slots and with the set allocated after acquiring the futures. Reversing the winner diverged at the first changed delivery in 12 of 12 runs. |
+| Can the injected shim select the winner? | All 12 reversed races matched the original guest result with both original and shifted slots. Seven early-producer runs preserved empty polls. A late producer failed at the required successful poll. The tests rejected 18 malformed or inconsistent traces. |
 | Does recording change behavior? | [Forwarding and logging](../tests/fixtures/p3-abi-thread/coverage.wat) preserved six observed histories. Staging lost two. With shared waiters an extra yield lost six orders and added three. |
 | Are delivery events sufficient? | Guests inspecting outstanding buffers diverged in 2 of 8 event-only replays. Recording visible writes closed those two gaps. [Controlled publication](../tests/fixtures/p3-abi-thread/publish.wat) matched 12 of 12 runs. |
 | Can trace loading affect the caller? | [Preloading](../tests/fixtures/p3-abi-thread/prebuffer.wat) matched 16 of 16 runs. On-demand loading changed the enclosing state in six. [Nested calls](../tests/fixtures/p3-abi-thread/nested.wat) exposed sibling interference and synchronous traps. |

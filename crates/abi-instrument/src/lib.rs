@@ -14,6 +14,8 @@
 //! # }
 //! ```
 
+pub mod p3;
+
 use std::collections::HashMap;
 use std::convert::Infallible;
 
@@ -101,12 +103,17 @@ pub fn instrument_with_shim(
     shim: &[u8],
     select: impl FnMut(Site<'_>) -> Result<Option<Vec<u8>>>,
 ) -> Result<Vec<u8>> {
-    rewrite(guest, Some(shim), select)
+    rewrite(guest, Some(Shim::Standalone(shim)), select)
+}
+
+enum Shim<'a> {
+    Standalone(&'a [u8]),
+    P3(&'a [u8]),
 }
 
 fn rewrite(
     guest: &[u8],
-    shim: Option<&[u8]>,
+    shim: Option<Shim<'_>>,
     mut select: impl FnMut(Site<'_>) -> Result<Option<Vec<u8>>>,
 ) -> Result<Vec<u8>> {
     ensure!(
@@ -118,15 +125,27 @@ fn rewrite(
     // references in name sections that precede the definitions they name.
     let mut wire = Wire::default();
     let mut out = Component::new();
-    if let Some(data) = shim {
+    if let Some(shim) = shim {
+        let mut instances = InstanceSection::new();
+        let (data, args) = match shim {
+            Shim::Standalone(data) => (data, vec![]),
+            Shim::P3(data) => {
+                // Give the shim its own unwrapped join in the guest's
+                // handle table. Private joins never reenter the adapters.
+                out.section(CanonicalFunctionSection::new().waitable_join());
+                wire.func_shifts.push(0);
+                instances.export_items([("waitable-join", ExportKind::Func, 0)]);
+                (data, vec![("canon", ModuleArg::Instance(0))])
+            }
+        };
         ensure!(Parser::is_core_wasm(data), "expected a core Wasm shim");
         out.section(&RawSection {
             id: ComponentSectionId::CoreModule.into(),
             data,
         });
-        out.section(InstanceSection::new().instantiate(0, [] as [(&str, ModuleArg); 0]));
+        wire.shim = Some(instances.len());
+        out.section(instances.instantiate(0, args));
         wire.modules = 1;
-        wire.has_shim = true;
     }
     let mut modules = HashMap::new();
     visit_sites(guest, |site, next_func, next_instance| {
@@ -253,7 +272,7 @@ struct Wrapper {
 struct Wire {
     depth: u32,
     modules: u32,
-    has_shim: bool,
+    shim: Option<u32>,
     // Each wrapper adds one function alias and two core instances.
     // Store the first affected input index, in order, for each insertion.
     func_shifts: Vec<u32>,
@@ -271,8 +290,8 @@ impl Wire {
         }
         instances.export_items(env);
         let mut args = vec![("env", ModuleArg::Instance(w.instance))];
-        if self.has_shim {
-            args.push(("shim", ModuleArg::Instance(0)));
+        if let Some(shim) = self.shim {
+            args.push(("shim", ModuleArg::Instance(shim)));
         }
         instances.instantiate(w.module, args);
         out.section(&instances);
@@ -360,7 +379,7 @@ impl ReencodeComponent for Wire {
 
     fn instance_index(&mut self, i: u32) -> u32 {
         if self.depth == 0 {
-            i + u32::from(self.has_shim)
+            i + self.shim.map_or(0, |index| index + 1)
                 + 2 * self.instance_shifts.partition_point(|&start| start <= i) as u32
         } else {
             i

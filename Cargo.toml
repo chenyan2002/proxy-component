@@ -4,6 +4,7 @@ members = [
   "components/gamma",
   "components/recorder",
   "crates/abi-instrument",
+  "crates/abi-shim",
   "crates/dialog",
   "crates/gamma",
   "crates/libc-alloc",
