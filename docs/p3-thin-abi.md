@@ -151,6 +151,46 @@ reports the new index through `after`. The start function never passes through p
 Checking the start function's type would need `ref.test` from the GC proposal, so a wrong type
 traps at the thread's start instead of at creation.
 
+### Nested components
+
+Toolchain output nests its code: componentize-py and wac put every canonical definition inside
+nested components. Each nested definition is rewritten like the root. Its sites go through the
+same adapter template, and the same `proxy:abi/hooks` instance reaches it as an import.
+
+Site ids stay global, so the hook signatures do not change. A definition numbers its own sites
+from 0. One instance's site id is its **base** plus the local id. A nested definition also
+imports `proxy:abi/instance`, which exports `base: func() -> u32`, and caches the base on first
+use. A definition that takes hooks (it has sites, or instantiates one that does) gets them at
+each `instantiate`. The parent passes its own hooks, and an instance of a small generated
+wrapper component that returns the parent's base plus a constant. Instances are numbered depth
+first in binary order, root 0. A definition with `n` sites takes `n` ids plus the ids of all it
+instantiates. The rewriter lists every instance's sites in id order, each with its `instance`
+and `definition`, so a definition instantiated twice reports two disjoint id ranges.
+
+**Internal and external calls.** A lowering inside the guest can call another of its own
+instances, and a lift can be called only by one. No WIT proxy sees those calls, so the trace
+holds no entry for them, but their hooks still mark turn boundaries. The rewriter evaluates the
+guest's wiring once per instance, through every instantiation argument, alias and export. Each
+`HookSite` then carries `functions`:
+- for a lowering, the root import it reaches;
+- for a lift and its callback, the root exports that reach it, including through
+  wit-component's re-export shim;
+- nothing if the call stays inside the guest.
+
+This is per instance: one definition instantiated with a host import and again with a sibling's
+export gets an external lowering in the first instance and an internal one in the second. A
+hooked lift that both the host and a sibling call is rejected. For an async lowering the
+caller's only hook is `after`, so the callee's `before` comes first and looks like a host call.
+The proxy would bind the wrong task, or record an export call that never happened. Lifts of
+synchronous functions are not hooked, so a guest may call those from both sides. The fix, if
+a composition needs it, is a second `canon lift` of the same core function for the internal
+callers, so the two paths enter different sites.
+
+A definition that takes hooks may only be instantiated: exporting it or passing it as a
+component argument is rejected, because its imports changed. Instantiating an imported
+component is also rejected, because that code cannot be observed. Outer aliases resolve to the
+enclosing definition.
+
 ## The proxy side
 
 ### Clock: turns
@@ -350,13 +390,15 @@ hook and collected by another, and a typed observer over guest memory.
 ## Implementation plan
 
 **1. Thin rewriter.** *Done* in [`crates/abi-instrument`](../crates/abi-instrument):
-`hooks::instrument` returns the rewritten guest and its site list. `rewrite`, `visit_sites` and
-`plan.rs` come from p3-abi-thread, with the shim and embedded proxy replaced by a prefix of
-root definitions. `abi-shim`, `p3/future.rs` and `trace::abi` were never brought over. The
-tests run `future.wat` and `stream.wat` from p3-abi-thread and a new `call.wat` on Wasmtime
-51 with hooks that only log. Each log is checked line by line, the results equal the
-uninstrumented runs, and every core module is kept. Not yet exercised: a capture request,
-which needs the typed observers of step 3.
+`instrument` returns the rewritten guest and its site list. One validating pass collects every
+definition's sites and wiring, then the rewriter places a prefix at the start of each
+definition that takes hooks. The shim and embedded proxy of p3-abi-thread are gone, and
+`abi-shim`, `p3/future.rs` and `trace::abi` were never brought over. The tests run
+`future.wat` and `stream.wat` from p3-abi-thread, a new `call.wat` and nesting variants of it
+on Wasmtime 51 with hooks that only log. Each log is checked line by line, the results equal
+the uninstrumented runs, and every core module is kept. `tests/wasi_http_p3.wasm`, a Rust
+wasi:http@0.3 service, serves requests on Wasmtime's own P3 host the same way instrumented or
+not. Not yet exercised: a capture request, which needs the typed observers of step 3.
 
 **2. Proxy runtime and calls.** Add the runtime module: cursor, slot Γ, turn bookkeeping.
 Generate the hook exports and the embedded plan. Record and replay async imports, parked calls
