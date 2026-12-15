@@ -103,6 +103,8 @@ pub fn run(args: RunArgs) -> anyhow::Result<()> {
     config
         .consume_fuel(true)
         .wasm_custom_page_sizes(true)
+        // Instrumented guests read thread.index to name the task of each hook.
+        .wasm_component_model_threading(true)
         //.debug_info(true)
         .wasm_backtrace_details(WasmBacktraceDetails::Enable);
     let engine = Engine::new(&config)?;

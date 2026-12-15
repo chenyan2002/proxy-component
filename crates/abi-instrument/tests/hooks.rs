@@ -276,30 +276,30 @@ fn stream_with_cancel_and_retry() -> Result<()> {
     check(
         &lines,
         "
-        lift before t0 0 0 0
+        lift before t1 0 0 0
         stream.new@1 after t1 0 0 0 -> 0x200000001
         thread.new-indirect@1 after t1 0 2 0 -> 0x2
-        stream.read before t0 1 0 2
-        stream.read after t0 1 0 2 -> 0xffffffff
-        stream.cancel-read before t0 1 0 0
-        stream.cancel-read after t0 1 0 0 -> 0x2
-        thread.yield before t0 0 0 0
+        stream.read before t1 1 0 2
+        stream.read after t1 1 0 2 -> 0xffffffff
+        stream.cancel-read before t1 1 0 0
+        stream.cancel-read after t1 1 0 0 -> 0x2
+        thread.yield before t1 0 0 0
         thread-start@1 before t2 2 0 0
         stream.write@1 before t2 2 0 2
-        thread.yield after t0 0 0 0 -> 0x0
-        stream.read before t0 1 0 2
-        stream.read after t0 1 0 2 -> 0x20
-        stream.read before t0 1 8 1
-        stream.read after t0 1 8 1 -> 0xffffffff
-        waitable-set.wait before t0 2 16 0
+        thread.yield after t1 0 0 0 -> 0x0
+        stream.read before t1 1 0 2
+        stream.read after t1 1 0 2 -> 0x20
+        stream.read before t1 1 8 1
+        stream.read after t1 1 8 1 -> 0xffffffff
+        waitable-set.wait before t1 2 16 0
         stream.write@1 after t2 2 0 2 -> 0x20
         stream.write@1 before t2 2 8 1
         stream.write@1 after t2 2 8 1 -> 0x10
         stream.drop-writable@1 before t2 2 0 0
         thread-start@1 after t2 2 0 0 -> 0x0
-        waitable-set.wait event t0 set=2 code=2 1 17
-        stream.drop-readable before t0 1 0 0
-        lift after t0 0 0 0 -> 0x0
+        waitable-set.wait event t1 set=2 code=2 1 17
+        stream.drop-readable before t1 1 0 0
+        lift after t1 0 0 0 -> 0x0
         ",
     );
     Ok(())
@@ -307,16 +307,16 @@ fn stream_with_cancel_and_retry() -> Result<()> {
 
 // The callee yields, so its callback runs while the caller waits.
 const CALL_LOG: &str = "
-    lift before t0 0 0 0
-    lift@1 before t0 0 0 0
-    lift@1 after t0 0 0 0 -> 0x1
-    lower after t0 0 0 0 -> 0x11
-    waitable-set.wait before t0 2 16 0
-    callback@1 before t0 0 0 0
-    callback@1 after t0 0 0 0 -> 0x0
-    waitable-set.wait event t0 set=2 code=1 1 2
-    subtask.drop before t0 1 0 0
-    lift after t0 0 0 0 -> 0x0
+    lift before t1 0 0 0
+    lift@1 before t1 0 0 0
+    lift@1 after t1 0 0 0 -> 0x1
+    lower after t1 0 0 0 -> 0x11
+    waitable-set.wait before t1 2 16 0
+    callback@1 before t1 0 0 0
+    callback@1 after t1 0 0 0 -> 0x0
+    waitable-set.wait event t1 set=2 code=1 1 2
+    subtask.drop before t1 1 0 0
+    lift after t1 0 0 0 -> 0x0
 ";
 
 #[test]

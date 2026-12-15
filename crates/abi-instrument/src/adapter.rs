@@ -90,12 +90,12 @@ pub(crate) fn site_id(code: &mut InstructionSink<'_>, base: Option<u32>, id: u32
 }
 
 /// The one template: `before`, drain for a callback, the original, `after`, `event`, drain.
-pub(crate) fn adapter(site: &Site, id: u32, row: Row, threads: bool, nested: bool) -> Vec<u8> {
+pub(crate) fn adapter(site: &Site, id: u32, row: Row, nested: bool) -> Vec<u8> {
     let params = site.signature.params();
     let results = site.signature.results();
     let mut m = Imports::default();
     let original = m.func("env", "original", params, results);
-    let thread = threads.then(|| m.func("hooks", "thread-index", &[], &[I32]));
+    let thread = m.func("hooks", "thread-index", &[], &[I32]);
     let before = row
         .before
         .then(|| m.func("hooks", "before", &BEFORE_TY, &[]));
@@ -118,10 +118,7 @@ pub(crate) fn adapter(site: &Site, id: u32, row: Row, threads: bool, nested: boo
     );
     let mut body = Function::new(locals);
     let mut code = body.instructions();
-    match thread {
-        Some(f) => code.call(f),
-        None => code.i32_const(0),
-    };
+    code.call(thread);
     code.local_set(t);
     site_id(&mut code, base, id);
     code.local_set(s);

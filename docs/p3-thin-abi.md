@@ -352,9 +352,10 @@ A turn is a maximal run of lines with the same task and thread. `Export`, `Deliv
 and a thread's `Start` begin one.
 
 The task of a hook comes from the current thread index, bound to the task's label at entry.
-`thread.index` belongs to the threads feature. For a guest that declares no thread built-in,
-either the runtime accepts `thread.index` anyway (spike S7) or the task is inferred: an entry
-starts a task, and a callback belongs to the task that returned `WAIT` on the event's set.
+Every hooked definition reads it through `thread.index`, which belongs to the threads feature.
+Stock Wasmtime leaves that off (spike S7), so hosts of an instrumented guest must enable
+`component-model-threading`, e.g. `wasmtime serve -W component-model-threading`. Our embedding
+and the Makefile's `wasmtime` do.
 
 ## Limits
 
@@ -383,6 +384,16 @@ Each is a small fixture on Wasmtime 51 and decides a design point before code de
 | S5 | Raw vtable operations from a non-async export of a wit-bindgen proxy, with a completion collected by a later call. | Generate the endpoint intrinsics ourselves from the plan. |
 | S6 | Can a relay run with no async import or export task alive? | The export wrapper keeps one pump call into the imports proxy open while an async export runs. |
 | S7 | Does stock Wasmtime accept `thread.index` in a guest that uses no other thread built-in? | Infer the task from entries and waited sets, and reject guests whose tasks share a set. |
+
+**S7 result** (`crates/abi-instrument/tests/spike_s7.rs`, Wasmtime 51.0.1). Stock Wasmtime,
+as configured by `wasmtime serve -W component-model-async`, rejects `thread.index` at compile
+time: it requires `component-model-threading`, which is off by default. It is the only
+obstacle; the same guest compiles with a constant in its place. With the feature on, each
+callback-lifted task runs on its own implicit thread: two overlapping tasks got indices 1 and
+2, each the same at entry and at all three callbacks. Indices are reused after exit: a later
+third task got 2. So the index names a live task only, and the label binding must be redone at
+every entry. **Decision:** hosts always enable `component-model-threading`, and every hooked
+definition lowers `thread.index`. The inference fallback is not built.
 
 The scalar future prototype already shows the pieces S5 builds on: a write left pending by one
 hook and collected by another, and a typed observer over guest memory.

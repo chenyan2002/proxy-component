@@ -107,7 +107,9 @@ struct Served {
 
 async fn serve(hooked: bool, method: &str, path: &str, body: &'static str) -> Result<Served> {
     let mut config = Config::new();
-    config.wasm_component_model_async(true);
+    config
+        .wasm_component_model_async(true)
+        .wasm_component_model_threading(true);
     let engine = Engine::new(&config)?;
     let guest = std::fs::read(GUEST)?;
     let mut sites = Vec::new();

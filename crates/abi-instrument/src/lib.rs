@@ -75,7 +75,6 @@ struct Hooks {
     sites: Vec<HookSite>,
     /// By index into the definition's [`guest::Def::sites`].
     hooks: Vec<(usize, Hook)>,
-    threads: bool,
     slots: u32,
 }
 
@@ -83,7 +82,6 @@ impl Hooks {
     fn new(definition: usize, sites: &[Site]) -> Result<Self> {
         let mut out = Hooks::default();
         for (i, site) in sites.iter().enumerate() {
-            out.threads |= table::uses_threads(&site.op);
             let mut add = |op| {
                 out.sites.push(HookSite {
                     offset: site.offset,
@@ -135,7 +133,7 @@ impl Hooks {
                     "no memory to lower the event hook with at {:#x}",
                     site.offset
                 );
-                let module = adapter::adapter(site, id, row, self.threads, nested);
+                let module = adapter::adapter(site, id, row, nested);
                 (module, memory.filter(|_| row.event), None)
             }
             Hook::Spawn { site: id, slot } => {
@@ -203,7 +201,7 @@ pub fn instrument(bytes: &[u8]) -> Result<Instrumented> {
                 ..*child
             });
         }
-        let own = (!hooks.sites.is_empty()).then_some((hooks.threads, hooks.slots));
+        let own = (!hooks.sites.is_empty()).then_some(hooks.slots);
         let adapters = hooks
             .hooks
             .iter()

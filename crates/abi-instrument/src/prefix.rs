@@ -142,9 +142,9 @@ fn wrapper(parent: bool, offset: u32) -> Component {
 
 /// The start of one component definition. Import the hooks and, if nested, the instance's
 /// base. Define a [`wrapper`] for each child instantiation, at `bases`. If the definition
-/// has sites (`own`: whether it uses threads, and its trampoline slots), lower the scalar
-/// hooks and build the core instance `hooks` that every adapter imports from.
-pub(crate) fn prefix(nested: bool, own: Option<(bool, u32)>, bases: &[u32]) -> Prefix {
+/// has sites (`own`: its trampoline slots), lower the scalar hooks and `thread.index`, and
+/// build the core instance `hooks` that every adapter imports from.
+pub(crate) fn prefix(nested: bool, own: Option<u32>, bases: &[u32]) -> Prefix {
     let mut c = Component::new();
     let mut types = ComponentTypeSection::new();
     types.instance(&hook_type());
@@ -175,7 +175,7 @@ pub(crate) fn prefix(nested: bool, own: Option<(bool, u32)>, bases: &[u32]) -> P
         hooks: None,
         nested,
     };
-    if let Some((threads, slots)) = own {
+    if let Some(slots) = own {
         let mut aliases = ComponentAliasSection::new();
         for name in HOOKS {
             aliases.alias(Alias::InstanceExport {
@@ -200,12 +200,11 @@ pub(crate) fn prefix(nested: bool, own: Option<(bool, u32)>, bases: &[u32]) -> P
         if nested {
             canon.lower(HOOKS.len() as u32, []);
         }
+        // The host must enable component-model-threading for this.
         let thread_index = 4 + n;
-        if threads {
-            canon.thread_index();
-        }
+        canon.thread_index();
         c.section(&canon);
-        let mut core_funcs = thread_index + u32::from(threads);
+        let mut core_funcs = thread_index + 1;
         module(&mut c, &support(nested));
         if slots > 0 {
             module(&mut c, &trampoline_table(slots));
@@ -254,9 +253,7 @@ pub(crate) fn prefix(nested: bool, own: Option<(bool, u32)>, bases: &[u32]) -> P
             items.push(("trampolines", ExportKind::Table, 0));
         }
         c.section(&aliases);
-        if threads {
-            items.push(("thread-index", ExportKind::Func, thread_index));
-        }
+        items.push(("thread-index", ExportKind::Func, thread_index));
         let mut hooks = InstanceSection::new();
         hooks.export_items(items);
         c.section(&hooks);

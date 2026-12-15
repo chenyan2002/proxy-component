@@ -154,18 +154,3 @@ pub(crate) fn name(site: &Site) -> &'static str {
         _ => "other",
     }
 }
-
-// The 🧵 built-ins. Only a guest that declares one may call `thread.index`.
-pub(crate) fn uses_threads(op: &Op) -> bool {
-    matches!(
-        op,
-        Op::ThreadIndex
-            | Op::ThreadNewIndirect { .. }
-            | Op::ThreadResumeLater
-            | Op::ThreadSuspend
-            | Op::ThreadSuspendThenResume
-            | Op::ThreadYieldThenResume
-            | Op::ThreadSuspendThenPromote
-            | Op::ThreadYieldThenPromote
-    )
-}

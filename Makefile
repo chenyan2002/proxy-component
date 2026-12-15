@@ -3,7 +3,7 @@
 # `make test ONE_BYTE_PAGE=1` tests with 1-byte-page memories
 ifeq ($(ONE_BYTE_PAGE),1)
 INSTRUMENT_FLAGS = --one-byte-page-size
-WASMTIME_FLAGS = -W custom-page-sizes=y
+WASMTIME_FLAGS = -W custom-page-sizes=y -W component-model-threading=y
 endif
 INSTRUMENT = target/release/proxy-component instrument $(INSTRUMENT_FLAGS)
 WASMTIME = wasmtime $(WASMTIME_FLAGS)
