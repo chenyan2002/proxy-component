@@ -1,0 +1,19 @@
+package proxy:abi;
+
+/// What a rewritten guest imports. Every hook is synchronous: it ignores backpressure and
+/// returns before any other guest code runs. `site` indexes the site list the rewriter
+/// returns. `thread` is the current thread index, or 0 if the guest uses no thread built-in.
+/// `a`, `b` and `c` are the built-in's first core parameters, 0 where absent.
+interface hooks {
+  /// Before the operation, or at a thread's start.
+  before: func(site: u32, thread: u32, a: u32, b: u32, c: u32);
+  /// After the operation, with its core result, zero-extended. Also a thread's exit.
+  after: func(site: u32, thread: u32, a: u32, b: u32, c: u32, result: u64);
+  /// After `waitable-set.wait` or `poll`: the returned event code and the two payload words,
+  /// lifted from guest memory. A poll that returns no event leaves stale words.
+  event: func(site: u32, thread: u32, set: u32, code: u32, payload: list<tuple<u32, u32>>);
+  /// Buffers to observe now: an observer index + 1, or 0 when there are none left.
+  next-capture: func() -> u32;
+  /// The buffer of the last `next-capture`: `ptr | count << 32`.
+  capture-region: func() -> u64;
+}

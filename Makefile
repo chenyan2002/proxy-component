@@ -31,7 +31,7 @@ test: test-cargo test-fuzz test-record test-fixture test-dialog
 # Snapshot tests of the generated sources
 test-cargo:
 	cargo test
-	cargo test -p gamma -p trace
+	cargo test -p gamma -p trace -p abi-instrument
 
 test-fuzz:
 	$(MAKE) run-fuzz WASM=tests/calculator.wasm

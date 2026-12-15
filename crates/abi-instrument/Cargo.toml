@@ -1,0 +1,15 @@
+[package]
+name = "abi-instrument"
+version = "0.1.0"
+edition = "2024"
+description = "Interpose on the Canonical ABI of compiled WebAssembly components"
+
+[dependencies]
+anyhow = "1"
+wasm-encoder.workspace = true
+wasmparser.workspace = true
+
+[dev-dependencies]
+wat.workspace = true
+wasmtime = { workspace = true, features = ["component-model-async", "cranelift", "std"] }
+futures = "0.3"

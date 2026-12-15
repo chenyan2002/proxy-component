@@ -142,11 +142,14 @@ receives.
 ### Thread trampoline
 
 `thread.new-indirect` is the only site the template cannot express, because the hook must run
-inside the new thread. Keep one fixed module, simpler than the current `threads.rs`: copy the
-start `funcref` into a private table **indexed by the new thread's index** (the guest may
-overwrite its own table slot before the thread runs), and create the thread on a trampoline
-that calls `before(start)`, the saved function, then `after(exit)`. The start function no
-longer passes through proxy state.
+inside the new thread. One fixed core module per site does it: create the thread on a
+trampoline in that site's slot of a shared table, then copy the start `funcref`, read from the
+guest's table at creation as the spec does, into a private table **indexed by the new thread's
+index**. The guest may overwrite its own slot before the thread runs. The trampoline calls
+`before`, the saved function, then `after`, under a second site id, `thread-start`. Creation
+reports the new index through `after`. The start function never passes through proxy state.
+Checking the start function's type would need `ref.test` from the GC proposal, so a wrong type
+traps at the thread's start instead of at creation.
 
 ## The proxy side
 
@@ -346,12 +349,14 @@ hook and collected by another, and a typed observer over guest memory.
 
 ## Implementation plan
 
-**1. Thin rewriter.** Keep `rewrite`, `visit_sites` and `plan.rs`. Replace `p3.rs` with the
-template, the drain helper and the trampoline. Make the rewritten guest *import* `proxy:abi`
-instead of embedding a proxy. Delete `abi-shim`, `p3/future.rs` and `trace::abi`.
-*Done when* any async guest composes with a proxy whose hooks only print, its core modules are
-unchanged, and the printed turns match a hand-written expectation for the existing `.wat`
-fixtures.
+**1. Thin rewriter.** *Done* in [`crates/abi-instrument`](../crates/abi-instrument):
+`hooks::instrument` returns the rewritten guest and its site list. `rewrite`, `visit_sites` and
+`plan.rs` come from p3-abi-thread, with the shim and embedded proxy replaced by a prefix of
+root definitions. `abi-shim`, `p3/future.rs` and `trace::abi` were never brought over. The
+tests run `future.wat` and `stream.wat` from p3-abi-thread and a new `call.wat` on Wasmtime
+51 with hooks that only log. Each log is checked line by line, the results equal the
+uninstrumented runs, and every core module is kept. Not yet exercised: a capture request,
+which needs the typed observers of step 3.
 
 **2. Proxy runtime and calls.** Add the runtime module: cursor, slot Γ, turn bookkeeping.
 Generate the hook exports and the embedded plan. Record and replay async imports, parked calls
