@@ -1,0 +1,377 @@
+# P3 record and replay with a thin ABI layer
+
+**Status: draft design and plan.** It starts from the
+[p3-abi-thread design](https://github.com/chenyan2002/proxy-component/blob/p3-abi-thread/docs/p3-record-replay.md)
+and keeps its core decisions: record the guest's observations in order, keep the guest's core
+modules byte-for-byte, use real runtime tasks and endpoints, no executor. It changes where the
+code lives.
+
+**Thesis.** The ABI rewriter only *wires*. Every hooked canonical site gets the same stateless
+forwarding adapter, which never reads memory, holds no state and knows no types. Everything
+else (the clock, Γ, pending operations, typed values, publication) lives in the generated
+imports proxy, written in Rust on top of `gamma`, `trace` and the existing traits.
+
+Nothing here has been run. The spec claims were checked against the current
+[Concurrency.md](https://github.com/WebAssembly/component-model/blob/main/design/mvp/Concurrency.md)
+and [CanonicalABI.md](https://github.com/WebAssembly/component-model/blob/main/design/mvp/CanonicalABI.md).
+Wasmtime's behavior where the spec allows a choice is listed under [Spikes](#spikes).
+
+## What changes from p3-abi-thread
+
+| p3-abi-thread | This design |
+| --- | --- |
+| Per-operation adapter bodies in `p3.rs`, with memory loads and control flow | One adapter template driven by a table. One fixed thread trampoline. |
+| `abi-shim` core module holding the cursor, bindings and selection | Removed. State lives in the imports proxy, as ordinary Rust. |
+| Proxy component assembled by hand with `ComponentBuilder` (`p3/future.rs`) | The wit-bindgen proxy we already generate, plus a hook interface it exports. |
+| Fixed-width rows in Wasm memory (`trace::abi`) | The JSON Lines trace only. |
+| Hooks on sets and joins, and filtering live producers with `waitable.join` | No set hooks. Replay always owns the peer, so it publishes exactly one event. |
+| Adapter loads the event and the future's value from guest memory | The runtime lifts them: hooks are WIT functions lowered with the guest's memory. |
+| Record and replay rewrite the guest differently | One rewritten guest. The mode is the proxy it is composed with. |
+
+## Architecture
+
+```text
+              exports proxy ──calls──▶ guest (rewritten wiring, same core modules)
+                   │                     │  WIT imports        │  proxy:abi hooks
+                   │ next-export         ▼                     ▼
+                   └──────────────▶ imports proxy  (clock, Γ, endpoints, trace cursor)
+                                         │ record: live host      │ recorder / stdin, stdout
+```
+
+The guest's WIT imports and its hook imports are bound to the **same imports proxy instance**
+by the outer composition, as the p3-abi-thread plan already intends.
+
+The guest can only call what is instantiated before it, so hooks cannot reach the exports
+proxy. The exports proxy still makes every export call. What it cannot know is *when*: the
+position in the trace is only known inside a hook. So it asks the component that receives the
+hooks, through one function, `next-export` (see [Replay](#replay)).
+
+Three spec rules make a WIT function a safe hook:
+
+- **A non-`async` function ignores backpressure, explicit and implicit.** A hook enters the
+  proxy at once, even while a proxy task holds the instance lock.
+- **A non-`async` function cannot block the caller.** A hook returns before any other guest
+  code runs, so it adds no schedule of its own.
+- **When both ends belong to components, read, write, cancel and drop are deterministic.**
+  A write made inside a hook completes the guest's pending read before the hook returns.
+
+## The ABI layer
+
+### One adapter template
+
+```wat
+(func $wrapped (param ...) (result ...)
+  call $before        ;; optional
+  call $original
+  call $after         ;; optional
+  call $drain)        ;; optional, a shared helper
+```
+
+A row of the site table says which steps a site has and how each hook argument is built. An
+argument is one of: parameter *i*, the result, a constant, or the current thread index. That is
+the entire code generator. It has no branch on the operation.
+
+Two details remove the memory accesses the current adapters have:
+
+- **Event payload.** `waitable-set.wait` and `poll` write two words at `ptr`. The hook takes
+  `payload: list<tuple<u32, u32>>` and the adapter passes `(ptr, 1)`. The runtime lifts it.
+- **Typed buffers.** A typed observer takes `list<T′>` and the adapter passes `(ptr, count)`,
+  as in the current design.
+
+### Hook interface
+
+```wit
+package proxy:abi;
+
+interface hooks {
+  /// `site` indexes the plan. `thread` is 0 if the guest declares no thread built-in.
+  before: func(site: u32, thread: u32, a: u32, b: u32, c: u32);
+  after:  func(site: u32, thread: u32, a: u32, b: u32, c: u32, result: u64);
+  /// After wait and poll. Callback entry has its event in core parameters and uses `before`.
+  event:  func(site: u32, thread: u32, set: u32, code: u32, payload: list<tuple<u32, u32>>);
+  /// Buffers to observe now: an observer index + 1, or 0 when there are none left.
+  next-capture: func() -> u32;
+  capture-region: func() -> u64;      // ptr | count << 32
+}
+```
+
+No built-in has more than three `i32` operands, and only `stream.new` and `future.new` return
+an `i64`, so two scalar functions cover them all. The proxy looks the site up in the plan to
+know what the operands mean. The plan is data shared by the rewriter and by codegen, which
+embeds it in the proxy as a constant table.
+
+**Deferred capture** is the one place a hook steers the adapter. A blocked read's buffer is
+known at the read and filled at a later delivery. So after any site that can complete an
+operation, the adapter calls a shared helper of about ten instructions:
+
+```text
+drain:  while (k = next-capture()) != 0:
+            (ptr, n) = capture-region()
+            call_indirect observers[k - 1] (ptr, n)
+```
+
+This replaces `destination` / `future_value` and works for any payload type and any number of
+outstanding buffers. Async import results use the same path: the proxy saves `retptr` at the
+call and asks for a capture when the subtask returns.
+
+### Sites
+
+| Site | Hooks | Why |
+| --- | --- | --- |
+| Lift entry, callback | before, after | Turn start. The returned `EXIT` / `YIELD` / `WAIT` code is the turn's end. |
+| `waitable-set.wait`, `poll` | before, event, drain | The delivery points. |
+| `thread.yield`, `suspend`, `*-then-resume`, `*-then-promote` | before, after | Turn end and turn start. |
+| `thread.new-indirect` | trampoline | Sees a thread's first and last instruction, even if it calls nothing. |
+| `canon lower`, async | after, drain | Binds the subtask slot. Captures results now or at delivery. |
+| `canon lower`, sync, of an `async` function | before, after | The call can suspend the caller: a turn boundary. |
+| `{stream,future}.{read,write}` and `cancel-*` | before, after, drain | Status and count. Replay arms the peer in `before`. |
+| `subtask.cancel` | before, after | Its result is nondeterministic. |
+| `{stream,future}.new` | after | Pairs the guest's two slots. |
+| `*.drop-readable`, `drop-writable`, `subtask.drop` | before | Retires a slot before it can be reused. |
+| Lower, lift or `task.return` whose signature carries a stream or future | a view call | Binds guest slots to labels (see [Views](#views-and-slot-binding)). |
+
+**Not hooked:** `waitable-set.new` / `drop`, `waitable.join`, `thread.resume-later`,
+`thread.index`, `backpressure.*`, `context.*`, `resource.*`, `error-context.*`, `task.cancel`,
+and sync lowerings of plain synchronous functions. These are either deterministic guest
+actions that replay never has to answer, or already visible to the WIT proxy.
+
+Dropping the set hooks is safe because replay never needs set membership. It makes at most one
+event pending, the one the trace delivers next, and checks the source of what the guest then
+receives.
+
+### Thread trampoline
+
+`thread.new-indirect` is the only site the template cannot express, because the hook must run
+inside the new thread. Keep one fixed module, simpler than the current `threads.rs`: copy the
+start `funcref` into a private table **indexed by the new thread's index** (the guest may
+overwrite its own table slot before the thread runs), and create the thread on a trampoline
+that calls `before(start)`, the saved function, then `after(exit)`. The start function no
+longer passes through proxy state.
+
+## The proxy side
+
+### Clock: turns
+
+A **turn** is guest execution between two points where the runtime may switch: it starts at an
+entry, a callback, a thread start or the return of a blocking built-in, and ends at the next
+such built-in or return. Inside a turn the guest is deterministic given what its operations
+return. The trace is the sequence of turns, each with the operations it performed, in order.
+The cursor is a position in that sequence, as before.
+
+The proxy runtime (a Rust module linked into the generated imports proxy) holds:
+
+- the cursor over the preloaded trace, or the recorder sink;
+- **Γ, with both sides of each binding**: a label maps to the proxy's handle and to the
+  guest's `(kind, slot)`, for calls, stream and future ends, tasks and threads. Resources keep
+  their proxy-side identity only;
+- **pending operations**: per label, the buffer `(ptr, capacity, observer)` and the attempt;
+- **endpoints** (replay): the proxy's own end of every stream and future, type-erased;
+- **parked calls** (replay): async imports the trace says are still pending.
+
+### Views and slot binding
+
+The WIT proxy sees a stream as a handle in *its* table. The guest's hooks name the same stream
+by the *guest's* slot. One value must be seen from both sides.
+
+The existing [`observation.rs`](https://github.com/chenyan2002/proxy-component/blob/p3-abi-thread/src/traits/observation.rs)
+projection gives the second view: replace each `stream` and `future` leaf with a one-field
+record, keeping the layout. Extend it from payloads to **signatures**. A view has the same
+flattening as the original, so the adapter passes its own core parameters to the lowered view
+function unchanged. A result in memory is passed as `(retptr, 1)` to a `list<R′>` parameter.
+
+Γ holds both sides of a binding, and each side is filled where it is visible:
+
+1. In the forwarding code, `Relate` on the real value binds each end's label to the proxy's
+   handle, as today, and notes the call that introduced it.
+2. In the view hook, `Relate` on the view reaches the same ends in the same order. The slot
+   record's leaf attaches the guest slot to that call's next binding that has none.
+
+There is no separate trait and no queue: the half-filled bindings in Γ are the queue. Keying
+them by call keeps overlapping calls apart. A resource leaf in a view is a no-op, because Γ
+knows resources by the proxy side alone. For a pending async import the second step runs at
+delivery, through the capture path.
+
+### Traits
+
+| Trait | Status | Role |
+| --- | --- | --- |
+| `ToValue`, `ValueTyped`, `ToRust` | existing | WAVE in the trace, both directions. |
+| `Relate` (Synth, Check, Elab) | existing | Labels for every value that crosses, including observed payloads. Its leaf for a view's slot record attaches the guest slot. |
+| `ToProxy` | existing | Record forwarding. Its identity case decides the payload path below. |
+| `Endpoint` | new, one generic impl | A type-erased proxy end: start a read or write, drain, cancel, drop. |
+
+`Endpoint` is implemented once, over wit-bindgen's `StreamVtable<T>` / `FutureVtable<T>` raw
+intrinsics plus `ToRust` / `ToValue`. It must not use wit-bindgen's `async` read and write,
+which need a task to await in. A hook starts an operation; if it blocks, the completion is
+taken from a private waitable set by a later hook, as `finish_write` does today.
+
+### Recording
+
+Nothing is controlled. Hooks only append observations.
+
+- **Calls.** The WIT proxy records arguments and results as on `main`. An async import is
+  forwarded by an async export of the proxy. The `after` hook of the guest's lowering records
+  whether the guest saw `RETURNED` or `STARTED` and binds the subtask slot.
+- **Deliveries.** `event` and callback `before` record the consumer thread, the source label
+  and the status, then request a capture of the completed buffer.
+- **Payloads whose `ToProxy` is the identity** (no resource inside): the end is passed through
+  untouched and the typed observer records what the guest read or wrote. The producer and
+  consumer stay directly connected.
+- **Payloads that need conversion** (a resource inside, e.g. `future<result<option<trailers>>>`):
+  the guest and the host disagree on the resource type, so direct connection is impossible.
+  The proxy relays: it reads, converts with `ToProxy`, relates, logs the values per label, and
+  writes to its own pair. The guest-side hooks still record status and count; the values are
+  the next *n* in that label's log. The relay runs as ordinary wit-bindgen async work with no
+  clock. It makes some schedules less likely but never records a history that did not happen.
+
+### Replay
+
+The imports proxy owns the peer of every end and answers every call. Two rules place results:
+
+1. **Arm immediate outcomes.** When the trace says the guest's next operation on an end
+   completes at once, the proxy starts the matching operation on its end beforehand. It stays
+   pending and is invisible until the guest acts. The `after` hook of the guest's operation
+   checks the count and arms the next one.
+2. **Publish at the end of a turn.** In the `before` hook of a wait, poll, yield, suspend, or
+   in the `after` hook of an entry or callback return, look at the next turn in the trace.
+   If it is a delivery, complete exactly that operation now. If it is another thread's turn,
+   publish nothing. That thread's turn end will publish.
+
+Rule 2 reproduces the sibling example of the current design without set filtering: the wait
+publishes nothing, the sibling runs, and the sibling's exit publishes B.
+
+**Pending async imports** need a subtask the guest can wait on, and resolving it takes a
+`task.return` from the proxy task that owns it. That task parks. The hook that publishes wakes
+it and hands it the thread: `thread.yield-then-promote`. The parked task returns its value and
+exits, and the spec then resumes the hook's thread before the hook's caller. The guest's event
+is pending when the hook returns, which a `poll` requires. This is spike S1.
+
+**Exports.** The exports proxy's `start` keeps `main`'s loop: take the next export entry,
+call the export, check its result. The one change is that `replay-export` becomes
+`next-export: async func() -> option<export-event>`, served by the imports proxy. It is a
+parked call like any other, released by the hook that finds an export entry next in the trace.
+The task's label is bound by the guest's entry hook, which fires as soon as the driver calls,
+so no id is passed between the proxies. Stream ends in export arguments come from typed
+functions generated next to the resource functions of `proxy:conversion`, so that all peers
+live where the hooks are.
+
+**Checks.** Every hook compares the guest's actual operation and outcome with the cursor
+before the guest continues. A mismatch reports the turn, thread, operation, expected and
+actual values.
+
+**Fuzz and dialog** use the same two rules with chosen values instead of a trace. Rule 2
+becomes a choice among the guest's pending operations, which gives schedule exploration.
+
+## Trace format
+
+JSON Lines, one observation per line, in guest observation order. The format is new; it does
+not stay compatible with `main`'s.
+
+Two kinds of label name Component Model objects:
+
+| Label | Component Model object | Bound at | Consumed at |
+| --- | --- | --- | --- |
+| `task` field, `#task-N` | The guest's **task**, created by `canon lift` for one export call | `Export` | `ExportRet`, or cancellation |
+| `subtask` field, `#subtask-N` | The **subtask** of one import call, the caller's side of it | `Call` | `Ret` or `Deliver` |
+
+A `Call` line's `task` is the subtask's supertask, the relation the spec fixes when an import
+is called. So the trace records the async call stack and needs no parent field. When the
+callee is another component, its own task is the callee's business and is not in this trace.
+
+- **Every line names the task it runs in**, and its thread as `#thread-N` when that is not the
+  task's implicit thread.
+- **Labels are Γ's**, bound and consumed like a resource's, and can be rebound after. They are
+  not the runtime's handle indices, which the guest and the proxies number differently.
+- **Every import call gets a subtask label, even one that returns at once.** The spec creates
+  a subtask for every import call; only a guest handle is skipped when it returns at once. The
+  result cites the label wherever it appears. `Ret` is a result the guest got at the call site.
+  `Deliver` is one it got from a wait, a poll or a callback.
+- **An end names its own operation.** An end has at most one read or write in flight, so a
+  delivery cites the end.
+
+```jsonl
+{"task":"#task-1","Export":{"method":"wasi:http/handler.handle","args":["#request-1"]}}
+{"task":"#task-1","Call":{"subtask":"#subtask-1","method":"wasi:clocks/monotonic-clock.wait-for","args":["250000000"]}}
+{"task":"#task-1","Call":{"subtask":"#subtask-2","method":"wasi:http/types/request.consume-body","args":["#request-1","#future-1"]}}
+{"task":"#task-1","Ret":{"subtask":"#subtask-2","ret":"(#stream-1, #future-2)"}}
+{"task":"#task-1","Read":{"end":"#stream-1","blocked":true}}
+{"task":"#task-1","Wait":{}}
+{"task":"#task-2","Export":{"method":"wasi:http/handler.handle","args":["#request-2"]}}
+{"task":"#task-2","Wait":{}}
+{"task":"#task-1","Deliver":{"source":"#stream-1","items":"[104, 105]"}}
+{"task":"#task-1","Poll":{"source":null}}
+{"task":"#task-1","Wait":{}}
+{"task":"#task-1","Deliver":{"source":"#subtask-1","ret":"()"}}
+{"task":"#task-1","ExportRet":{"ret":"ok(#response-1)"}}
+```
+
+A turn is a maximal run of lines with the same task and thread. `Export`, `Deliver`, `Resume`
+and a thread's `Start` begin one.
+
+The task of a hook comes from the current thread index, bound to the task's label at entry.
+`thread.index` belongs to the threads feature. For a guest that declares no thread built-in,
+either the runtime accepts `thread.index` anyway (spike S7) or the task is inferred: an entry
+starts a task, and a callback belongs to the task that returned `WAIT` on the event's set.
+
+## Limits
+
+- **Several ready guest continuations.** When two guest threads are ready, or a ready thread
+  competes with an export arrival or with waiters sharing a set, the runtime chooses. Replay
+  detects a wrong choice at the next turn start and stops with a specific diagnostic. It does
+  not force the order. A possible extension is a gate at yield sites that yields again until
+  its turn; it needs a loop in the adapter and is left out of the minimal layer.
+- **A wait with an event already pending** may still switch threads according to the spec.
+  Rule 2 relies on the runtime not doing so when the trace has no intervening turn (spike S4).
+- **Relayed payloads** lose some recordable schedules (see [Recording](#recording)).
+- **Trace output** through blocking stdout can still perturb timing. Unchanged.
+- **Scope.** Root canonical sites only, 32-bit memories, opaque handles, cooperative
+  execution, as in the current design.
+
+## Spikes
+
+Each is a small fixture on Wasmtime 51 and decides a design point before code depends on it.
+
+| | Question | If it fails |
+| --- | --- | --- |
+| S1 | Can a sync hook resolve a parked call before returning, by `yield-then-promote` to a callback-lifted task? Does a plain `thread.yield` loop also work, without the threads feature? | Lift parked calls stackfully with raw built-ins. Last resort: resolve after the hook, and reject polls and races that need it. |
+| S2 | Flat view call: a typed hook lowered in the guest, called with a lowering's own core parameters, moves no handle. | Spill to memory and reuse the list form, which the observer test already covers. |
+| S3 | Are async results in the caller's memory by the time the `RETURNED` event is delivered? | Bind at first use by checking against the trace. |
+| S4 | Does `waitable-set.wait` return at once when the event is already pending? | Publish from the previous turn end only when no other guest thread is ready; diagnose otherwise. |
+| S5 | Raw vtable operations from a non-async export of a wit-bindgen proxy, with a completion collected by a later call. | Generate the endpoint intrinsics ourselves from the plan. |
+| S6 | Can a relay run with no async import or export task alive? | The export wrapper keeps one pump call into the imports proxy open while an async export runs. |
+| S7 | Does stock Wasmtime accept `thread.index` in a guest that uses no other thread built-in? | Infer the task from entries and waited sets, and reject guests whose tasks share a set. |
+
+The scalar future prototype already shows the pieces S5 builds on: a write left pending by one
+hook and collected by another, and a typed observer over guest memory.
+
+## Implementation plan
+
+**1. Thin rewriter.** Keep `rewrite`, `visit_sites` and `plan.rs`. Replace `p3.rs` with the
+template, the drain helper and the trampoline. Make the rewritten guest *import* `proxy:abi`
+instead of embedding a proxy. Delete `abi-shim`, `p3/future.rs` and `trace::abi`.
+*Done when* any async guest composes with a proxy whose hooks only print, its core modules are
+unchanged, and the printed turns match a hand-written expectation for the existing `.wat`
+fixtures.
+
+**2. Proxy runtime and calls.** Add the runtime module: cursor, slot Γ, turn bookkeeping.
+Generate the hook exports and the embedded plan. Record and replay async imports, parked calls
+and the export driver. Extend the trace schema with turns and deliveries.
+*Done when* a guest with overlapping async imports and exports, and no streams, round-trips
+under stock Wasmtime with immediate and pending results, waits, polls and callbacks.
+
+**3. Streams and futures with identity payloads.** Signature views, the slot side of Γ, typed
+observers, deferred capture, `Endpoint`, the arm and publish rules, nested ends.
+*Done when* the scalar future test, the stream tests and the nested observer test pass through
+the general path, and `instrument_future` is gone.
+
+**4. Converting payloads, cancellation, drops.** The relay, per-label value logs, cancel
+outcomes with partial transfers, end and subtask drops, strict Γ checks on slot reuse.
+*Done when* `wasi:http` p3 bodies and trailers round-trip, and the blocked-cancel and
+resource-race fixtures pass.
+
+**5. Concurrency and modes.** Overlapping exports with identical arguments, sibling threads,
+diagnostics for unsupported schedules, the optional yield gate. Move fuzz and dialog onto the
+same runtime. Add the stock-Wasmtime tests to `make test` and CI.
+
+Step 1 has no dependency on the spikes and can start now. S1 and S4 gate step 2. S2, S3 and S5
+gate step 3. S6 gates step 4.
