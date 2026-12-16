@@ -125,7 +125,9 @@ pub(crate) fn name(site: &Site) -> &'static str {
         (Kind::Entry, _) => "lift",
         (Kind::Callback, _) => "callback",
         (Kind::PostReturn, _) => "post-return",
-        (_, Op::Lower { .. }) => "lower",
+        (_, Op::Lower { options, .. }) if is_async(options) => "lower",
+        // Only a synchronous call of an async function is hooked.
+        (_, Op::Lower { .. }) => "lower-sync",
         (_, Op::WaitableSetWait { .. }) => "waitable-set.wait",
         (_, Op::WaitableSetPoll { .. }) => "waitable-set.poll",
         (_, Op::ThreadYield) => "thread.yield",

@@ -2,7 +2,10 @@ package proxy:abi;
 
 /// What a rewritten guest imports. Every hook is synchronous: it ignores backpressure and
 /// returns before any other guest code runs. `site` indexes the site list the rewriter
-/// returns. `thread` is the current thread index, or 0 if the guest uses no thread built-in.
+/// returns. That list covers every component instance, so `site` also names the calling
+/// instance. `thread` is `thread.index` in the calling instance, so the host must enable
+/// the component model threading feature. A thread keeps its index for its whole life, and
+/// the index is reused after it exits.
 /// `a`, `b` and `c` are the built-in's first core parameters, 0 where absent.
 interface hooks {
   /// Before the operation, or at a thread's start.

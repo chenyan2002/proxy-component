@@ -47,7 +47,8 @@ pub struct HookSite {
     pub offset: u64,
     pub kind: Kind,
     /// The built-in, e.g. `waitable-set.wait`. `lift` and `callback` for a lift's entry and
-    /// callback. `thread-start` for the body of a thread made by the preceding
+    /// callback. `lower` for an async lowering, `lower-sync` for a synchronous one of an async
+    /// function. `thread-start` for the body of a thread made by the preceding
     /// `thread.new-indirect` site: `before` at its start, `after` at its exit.
     pub op: &'static str,
     /// For a lowering, the root import it calls. For a lift and its callback, the root

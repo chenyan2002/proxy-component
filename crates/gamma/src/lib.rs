@@ -1,20 +1,35 @@
-//! Γ, the context that binds trace labels to resources (see `docs/replay-labels.md`).
+//! Γ, the context that binds trace labels (see `docs/replay-labels.md`).
 //!
-//! A label is bound when a resource first crosses the boundary between the guest and the host,
-//! and the binding is consumed when the resource moves back to its owner or is dropped. While
-//! it is bound, every use of the label refers to the same resource, named by its identity: a
-//! `u32` that is distinct among the live resources of the same owner.
+//! A label names one thing that crosses the boundary between the guest and the host, from when
+//! it first crosses until it is consumed: a resource, or one of the guest's Component Model
+//! objects, a task, subtask or thread (see [`object`]). After that the label is free again.
 //!
-//! [`Gamma`] keeps the bindings and checks each operation's premises. [`Rule::of`] picks the
-//! rule for an occurrence, and [`Gamma::relate`] and [`Gamma::elab`] apply it in the three
-//! modes (Check, Synth, Elab), so that every tool that plays the host applies the same rules.
-//! What stays with each tool is the walk over a value, which visits its occurrences in WAVE
-//! print order.
+//! Every binding has the same shape, a [`Binding`]: its [`Kind`] τ, its identity on each side that
+//! numbers it, and the task it belongs to. A side is filled where it becomes visible, so a
+//! binding can be made before its identities are known:
+//!
+//! | τ | Proxy side | Guest side | Scope |
+//! | --- | --- | --- | --- |
+//! | resource | its identity, once made | none | lent: the task it is lent to |
+//! | task, subtask, thread | none | its slot in the guest's tables | subtask, thread: its task |
+//!
+//! Stream and future ends will have both sides. A guest slot is unique among live bindings, as
+//! the guest reuses a slot only after its object is gone. A proxy identity is not: a host that
+//! sends one resource twice binds two labels to it.
+//!
+//! On top of the bindings, resources follow rules. [`Rule::of`] picks the rule for an
+//! occurrence, and [`Gamma::relate`] and [`Gamma::elab`] apply it in the three modes (Check,
+//! Synth, Elab), so that every tool that plays the host applies the same rules. What stays with
+//! each tool is the walk over a value, which visits its occurrences in WAVE print order. Objects
+//! never occur in values; the proxy runtime binds them directly.
 //!
 //! Handle values are WAVE handle labels without the `#`: `L` for an own handle, `borrow-L` for
 //! a borrow (see [`handle`] and [`split_handle`]).
 use std::collections::BTreeMap;
 use std::fmt;
+
+pub mod object;
+use object::{Place, Slot};
 
 /// Whose resource it is: `Host` for a type in an interface the guest imports, `Guest` for one
 /// in an interface it exports. The owner creates and destroys the resources of its types.
@@ -24,8 +39,8 @@ pub enum Owner {
     Guest,
 }
 
-/// τ: a resource type of the guest's world. Both fields matter: a guest that imports and
-/// exports the same interface has two types with each name.
+/// A resource type of the guest's world. Both fields matter: a guest that imports and exports
+/// the same interface has two types with each name.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct ResourceType {
     pub owner: Owner,
@@ -52,6 +67,51 @@ impl fmt::Display for ResourceType {
     }
 }
 
+/// τ: what a label is bound to, a resource or one of the guest's Component Model objects (see
+/// [`object`]).
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Kind {
+    Resource(ResourceType),
+    /// The callee's side of one export call, created by `canon lift`.
+    Task,
+    /// The caller's side of one import call, created by `canon lower`.
+    Subtask,
+    /// A thread a task spawned with `thread.new-indirect`. The task's implicit thread is the
+    /// task itself.
+    Thread,
+}
+
+impl Kind {
+    /// The prefix of its fresh labels, e.g. `counter` for `counter-3`, `task` for `task-1`.
+    pub fn prefix(&self) -> &str {
+        match self {
+            Kind::Resource(ty) => ty.short_name(),
+            _ => self.name(),
+        }
+    }
+    /// Its full name, e.g. `test:host/types@0.1.0.counter`, or `task`.
+    pub fn name(&self) -> &str {
+        match self {
+            Kind::Resource(ty) => &ty.name,
+            Kind::Task => "task",
+            Kind::Subtask => "subtask",
+            Kind::Thread => "thread",
+        }
+    }
+}
+
+impl From<ResourceType> for Kind {
+    fn from(ty: ResourceType) -> Self {
+        Kind::Resource(ty)
+    }
+}
+
+impl fmt::Display for Kind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.prefix())
+    }
+}
+
 /// The side that sends a value: the guest for import arguments, export results and the
 /// guest's drops, the host for import results, export arguments and the host's drops.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -74,7 +134,7 @@ impl fmt::Display for Sender {
 pub enum Rule {
     /// The owner sends its own resource: `Γ, L : τ = id`.
     Bind,
-    /// The host lends its own resource for the current export call: `Γ, L : &τ = id`.
+    /// The host lends its own resource to a task: `Γ, L : &τ = id`, until the task returns.
     Lend,
     /// The other side gives the resource back to its owner: removes `L : τ = id`.
     Move,
@@ -124,35 +184,76 @@ pub fn split_handle(handle: &str) -> (bool, &str) {
 /// What Elab makes of an occurrence the host sends.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Elaborated {
-    /// Bind or Lend: `label` is free. The caller makes the resource, and then calls
-    /// [`Gamma::bind`] with its identity.
+    /// Bind or Lend: `label` is now bound, with no identity yet. The caller makes the resource,
+    /// and then gives its identity with [`Gamma::attach_proxy`].
     New { label: String, scoped: bool },
     /// Move or Borrow: the identity of the resource bound to the label, which Move unbound.
     Existing(u32),
 }
 
-/// `L : τ = id`, or `L : &τ = id` when `scoped`.
+/// `L : τ`, with its identities so far.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Binding {
-    pub ty: ResourceType,
-    pub id: u32,
-    /// Lent by the host for the current export call.
-    pub scoped: bool,
+    pub kind: Kind,
+    /// The proxy's identity: a resource's, once made.
+    pub proxy: Option<u32>,
+    /// The guest's slot: an object's, once a hook has seen it.
+    pub guest: Option<Slot>,
+    /// The task it belongs to: the one a resource is lent to, or the one a subtask or thread
+    /// runs in.
+    pub scope: Option<String>,
 }
+
+impl Binding {
+    fn new(kind: Kind, scope: Option<&str>) -> Self {
+        Binding {
+            kind,
+            proxy: None,
+            guest: None,
+            scope: scope.map(str::to_string),
+        }
+    }
+    /// A resource lent for its scope, `L : &τ`.
+    pub fn lent(&self) -> bool {
+        matches!(self.kind, Kind::Resource(_)) && self.scope.is_some()
+    }
+}
+
+/// One side of a binding, for errors.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Side {
+    Proxy(u32),
+    Guest(Place),
+}
+
+impl fmt::Display for Side {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Side::Proxy(id) => write!(f, "the proxy's identity {id}"),
+            Side::Guest(place) => write!(f, "{place}"),
+        }
+    }
+}
+
+/// The scope of the lends made through the `proxy:util/gamma` interface, which names no task:
+/// a run that makes one export call at a time lends for that call.
+pub const CALL: &str = "";
 
 /// An operation whose premises don't hold.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Error {
-    /// The label is used before it is bound, or after a move or drop.
+    /// The label is used before it is bound, or after it was consumed.
     NotBound { label: String },
     /// The label is bound again while live.
     AlreadyBound { label: String },
     /// The label is bound at one type and used at another.
     WrongType {
         label: String,
-        bound: ResourceType,
-        used: ResourceType,
+        bound: Kind,
+        used: Kind,
     },
+    /// The label is bound, but its identity is not known yet.
+    Unmade { label: String },
     /// A lent label is moved or dropped.
     Lent { label: String },
     /// The guest lends its own resource, which has no rule.
@@ -173,11 +274,20 @@ pub enum Error {
     },
     /// Synth: the sender gives back or lends back a resource that has no label.
     Unlabeled { ty: ResourceType, sender: Sender },
-    /// The sender drops a resource of its own, which the other side holds.
+    /// The sender drops what it can't: a resource of its own, which the other side holds, or
+    /// something that is not a resource.
     CantDrop {
         label: String,
-        ty: ResourceType,
+        kind: Kind,
         sender: Sender,
+    },
+    /// A side of the binding is given twice.
+    Attached { label: String, side: Side },
+    /// The binding is given a guest slot that another live binding has.
+    Taken {
+        label: String,
+        side: Side,
+        by: String,
     },
 }
 
@@ -186,24 +296,33 @@ impl fmt::Display for Error {
         match self {
             Error::NotBound { label } => write!(f, "#{label} is not bound"),
             Error::AlreadyBound { label } => write!(f, "#{label} is already bound"),
-            // With the same short name, say which is which.
-            Error::WrongType { label, bound, used } if bound.short_name() == used.short_name() => {
-                let whose = |ty: &ResourceType| match ty.owner {
-                    Owner::Host => "the host's",
-                    Owner::Guest => "the guest's",
-                };
-                write!(
+            Error::WrongType { label, bound, used } => match (bound, used) {
+                // With the same short name, say which is which.
+                (Kind::Resource(b), Kind::Resource(u)) if b.short_name() == u.short_name() => {
+                    let whose = |ty: &ResourceType| match ty.owner {
+                        Owner::Host => "the host's",
+                        Owner::Guest => "the guest's",
+                    };
+                    write!(
+                        f,
+                        "#{label} is bound at {} ({}), used at {} ({})",
+                        b.name,
+                        whose(b),
+                        u.name,
+                        whose(u)
+                    )
+                }
+                (Kind::Resource(_), Kind::Resource(_)) => {
+                    write!(f, "#{label} is bound at {bound}, used at {used}")
+                }
+                _ => write!(
                     f,
-                    "#{label} is bound at {} ({}), used at {} ({})",
-                    bound.name,
-                    whose(bound),
-                    used.name,
-                    whose(used)
-                )
-            }
-            Error::WrongType { label, bound, used } => {
-                write!(f, "#{label} is bound at {bound}, used at {used}")
-            }
+                    "#{label} is a {}, used as a {}",
+                    bound.name(),
+                    used.name()
+                ),
+            },
+            Error::Unmade { label } => write!(f, "#{label} is bound, but not made yet"),
             Error::Lent { label } => write!(f, "#{label} is lent; it can't be moved or dropped"),
             Error::GuestLends { ty } => {
                 write!(f, "the guest lends its own {ty}, which WIT can't express")
@@ -235,8 +354,22 @@ impl fmt::Display for Error {
             Error::Unlabeled { ty, sender } => {
                 write!(f, "{sender} sent a {} that has no label", ty.name)
             }
-            Error::CantDrop { label, ty, sender } => {
-                write!(f, "#{label} is a {}, which {sender} can't drop", ty.name)
+            Error::CantDrop {
+                label,
+                kind,
+                sender,
+            } => {
+                write!(
+                    f,
+                    "#{label} is a {}, which {sender} can't drop",
+                    kind.name()
+                )
+            }
+            Error::Attached { label, side } => {
+                write!(f, "#{label} already has its side, and is given {side}")
+            }
+            Error::Taken { label, side, by } => {
+                write!(f, "#{label} is given {side}, which is #{by}'s")
             }
         }
     }
@@ -244,13 +377,14 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// Γ: the live bindings of a run, and the counter of fresh labels.
+/// Γ: the live bindings of a run, and the counters of fresh labels.
 #[derive(Default, Debug)]
 pub struct Gamma {
-    // A `BTreeMap`, so that `live` lists labels in a deterministic order.
+    // A `BTreeMap`, so that lookups and `live` go in a deterministic order.
     bindings: BTreeMap<String, Binding>,
-    /// The highest number of a fresh label, or of a bound label of that form. Never reused.
-    last: u32,
+    /// Per prefix, the highest number of a fresh label, or of a bound label of that form.
+    /// Never reused.
+    last: BTreeMap<String, u32>,
 }
 
 impl Gamma {
@@ -258,40 +392,130 @@ impl Gamma {
         Self::default()
     }
 
-    /// Bind (`scoped = false`) or Lend (`scoped = true`): `Γ, L : τ = id` or `Γ, L : &τ = id`.
-    /// A label of the fresh form, e.g. `counter-3`, advances the counter past its number, so
-    /// that a run binding the labels of a recording, and going on past it, counts on as the
-    /// recorded run did.
-    pub fn bind(&mut self, label: &str, ty: &ResourceType, id: u32, scoped: bool) -> Result<(), Error> {
+    // The bindings, whatever their type.
+
+    /// Binds `label`, which must be free. A label of the fresh form for its type, e.g.
+    /// `counter-3`, advances that counter past its number, so that a run binding the labels of
+    /// a recording, and going on past it, counts on as the recorded run did.
+    fn insert(&mut self, label: &str, binding: Binding) -> Result<(), Error> {
         if self.bindings.contains_key(label) {
             return Err(Error::AlreadyBound {
                 label: label.to_string(),
             });
         }
-        if let Some(n) = fresh_number(label, ty) {
-            self.last = self.last.max(n);
+        let prefix = binding.kind.prefix();
+        if let Some(n) = fresh_number(label, prefix) {
+            let last = self.last.entry(prefix.to_string()).or_default();
+            *last = (*last).max(n);
         }
-        self.bindings.insert(
-            label.to_string(),
-            Binding {
-                ty: ty.clone(),
-                id,
-                scoped,
-            },
-        );
+        self.bindings.insert(label.to_string(), binding);
         Ok(())
+    }
+
+    /// A label not in `dom(Γ)`: τ's prefix and the next value of its counter, which is never
+    /// reused, e.g. `counter-3`. Numbers whose label is bound are skipped, for a run that binds
+    /// labels from a trace and then keeps going past its end. It only returns a name; the
+    /// binding that follows claims it.
+    fn fresh(&mut self, kind: &Kind) -> String {
+        let prefix = kind.prefix();
+        loop {
+            let last = self.last.entry(prefix.to_string()).or_default();
+            *last += 1;
+            let label = format!("{prefix}-{last}");
+            if !self.bindings.contains_key(&label) {
+                return label;
+            }
+        }
+    }
+
+    /// The live binding of `label`, which must be at `ty`.
+    fn get(&self, label: &str, kind: &Kind) -> Result<&Binding, Error> {
+        let binding = self.bindings.get(label).ok_or_else(|| Error::NotBound {
+            label: label.to_string(),
+        })?;
+        if binding.kind != *kind {
+            return Err(Error::WrongType {
+                label: label.to_string(),
+                bound: binding.kind.clone(),
+                used: kind.clone(),
+            });
+        }
+        Ok(binding)
+    }
+
+    /// The first live binding, in label order, that `f` accepts.
+    fn find(&self, f: impl Fn(&Binding) -> bool) -> Option<&str> {
+        self.bindings
+            .iter()
+            .find(|(_, binding)| f(binding))
+            .map(|(label, _)| label.as_str())
+    }
+
+    /// The binding of `label`, if live.
+    pub fn binding(&self, label: &str) -> Option<&Binding> {
+        self.bindings.get(label)
+    }
+
+    /// The bindings, in label order.
+    pub fn bindings(&self) -> impl Iterator<Item = (&str, &Binding)> {
+        self.bindings
+            .iter()
+            .map(|(label, binding)| (label.as_str(), binding))
+    }
+
+    /// Ends `task`'s lends: removes the resources lent to it, `Γ ∖ lent(Γ)`. Its subtasks and
+    /// threads stay: the task may run on after it returns.
+    pub fn end_lends(&mut self, task: &str) {
+        self.bindings
+            .retain(|_, binding| !(binding.lent() && binding.scope.as_deref() == Some(task)));
+    }
+
+    // Resources.
+
+    /// Bind (`scope` is `None`) or Lend to the task `scope`: `Γ, L : τ = id` or
+    /// `Γ, L : &τ = id`.
+    pub fn bind(
+        &mut self,
+        label: &str,
+        ty: &ResourceType,
+        id: u32,
+        scope: Option<&str>,
+    ) -> Result<(), Error> {
+        let mut binding = Binding::new(Kind::Resource(ty.clone()), scope);
+        binding.proxy = Some(id);
+        self.insert(label, binding)
+    }
+
+    /// The identity `id` of the resource that Elab bound `label` to, once the caller made it.
+    pub fn attach_proxy(&mut self, label: &str, ty: &ResourceType, id: u32) -> Result<(), Error> {
+        let binding = self.get(label, &Kind::Resource(ty.clone()))?;
+        if binding.proxy.is_some() {
+            return Err(Error::Attached {
+                label: label.to_string(),
+                side: Side::Proxy(id),
+            });
+        }
+        self.bindings.get_mut(label).unwrap().proxy = Some(id);
+        Ok(())
+    }
+
+    /// The identity of a resource binding.
+    fn made(label: &str, binding: &Binding) -> Result<u32, Error> {
+        binding.proxy.ok_or_else(|| Error::Unmade {
+            label: label.to_string(),
+        })
     }
 
     /// Move: removes `L : τ = id`, which must not be lent, and returns `id`. Private, so that
     /// every Move goes through `relate` or `elab`, which pick the rule.
     fn consume(&mut self, label: &str, ty: &ResourceType) -> Result<u32, Error> {
-        let binding = self.get(label, ty)?;
-        if binding.scoped {
+        let binding = self.get(label, &Kind::Resource(ty.clone()))?;
+        if binding.lent() {
             return Err(Error::Lent {
                 label: label.to_string(),
             });
         }
-        let id = binding.id;
+        let id = Self::made(label, binding)?;
         self.bindings.remove(label);
         Ok(id)
     }
@@ -299,7 +523,7 @@ impl Gamma {
     /// Borrow: requires `L : τ = id` or `L : &τ = id`, and returns `id`. Γ is unchanged.
     /// Private, as `consume`.
     fn lookup(&self, label: &str, ty: &ResourceType) -> Result<u32, Error> {
-        Ok(self.get(label, ty)?.id)
+        Self::made(label, self.get(label, &Kind::Resource(ty.clone()))?)
     }
 
     /// The host's drop of the own handle value `handle`, e.g. `session-2`: a Move whose type is
@@ -310,55 +534,33 @@ impl Gamma {
         let binding = self.bindings.get(label).ok_or_else(|| Error::NotBound {
             label: label.to_string(),
         })?;
-        if Rule::of(&binding.ty, false, Sender::Host)? != Rule::Move {
-            return Err(Error::CantDrop {
-                label: label.to_string(),
-                ty: binding.ty.clone(),
-                sender: Sender::Host,
-            });
+        let cant_drop = || Error::CantDrop {
+            label: label.to_string(),
+            kind: binding.kind.clone(),
+            sender: Sender::Host,
+        };
+        let Kind::Resource(ty) = &binding.kind else {
+            return Err(cant_drop());
+        };
+        if Rule::of(ty, false, Sender::Host)? != Rule::Move {
+            return Err(cant_drop());
         }
-        if binding.scoped {
-            return Err(Error::Lent {
-                label: label.to_string(),
-            });
-        }
-        let binding = self.bindings.remove(label).unwrap();
-        Ok((binding.ty, binding.id))
+        let ty = ty.clone();
+        let id = self.consume(label, &ty)?;
+        Ok((ty, id))
     }
 
-    /// Ends the current export call: removes its lent bindings, `Γ ∖ lent(Γ)`.
-    pub fn end_scope(&mut self) {
-        self.bindings.retain(|_, binding| !binding.scoped);
-    }
-
-    /// Γ⁻¹: the label bound to `(τ, id)`, lent or not. Unique, because identities are distinct
-    /// among the live resources of the same owner. A host that sends the same resource twice
-    /// binds two labels to one identity; the first label, in order, is returned. The two
+    /// Γ⁻¹: the label bound to `(τ, id)`, lent or not. A host that sends the same resource
+    /// twice binds two labels to one identity; the first label, in order, is returned. The two
     /// handles are indistinguishable to the host, so either is right.
     pub fn label_of(&self, ty: &ResourceType, id: u32) -> Option<&str> {
-        self.bindings
-            .iter()
-            .find(|(_, binding)| binding.ty == *ty && binding.id == id)
-            .map(|(label, _)| label.as_str())
-    }
-
-    /// A label not in `dom(Γ)`: τ's short name and the next value of a counter that is never
-    /// reused, e.g. `counter-3`. Numbers whose label is bound are skipped, for a run that binds
-    /// labels from a trace and then keeps going past its end. It only returns a name; the
-    /// `bind` that follows claims it.
-    fn fresh(&mut self, ty: &ResourceType) -> String {
-        loop {
-            self.last += 1;
-            let label = format!("{}-{}", ty.short_name(), self.last);
-            if !self.bindings.contains_key(&label) {
-                return label;
-            }
-        }
+        self.find(|b| b.proxy == Some(id) && matches!(&b.kind, Kind::Resource(t) if t == ty))
     }
 
     /// Check (`expected`, the trace's handle value) or Synth (`None`) of an occurrence that
-    /// `sender` sends: the resource `id` of `ty`, own or `borrow`. Applies its rule, and
-    /// returns the occurrence's handle value, e.g. `borrow-c`.
+    /// `sender` sends in the task `scope`: the resource `id` of `ty`, own or `borrow`. Applies
+    /// its rule, and returns the occurrence's handle value, e.g. `borrow-c`. A Lend lasts until
+    /// `scope` returns.
     ///
     /// Synth takes the label from Γ: a fresh one for Bind and Lend, the resource's own for
     /// Move and Borrow. Check takes it from the trace, and requires Move and Borrow to find
@@ -371,12 +573,13 @@ impl Gamma {
         borrow: bool,
         sender: Sender,
         expected: Option<&str>,
+        scope: &str,
     ) -> Result<String, Error> {
         let rule = Rule::of(ty, borrow, sender)?;
         let label = match expected {
             Some(expected) => checked_label(expected, borrow, sender)?.to_string(),
             None => match rule {
-                Rule::Bind | Rule::Lend => self.fresh(ty),
+                Rule::Bind | Rule::Lend => self.fresh(&Kind::Resource(ty.clone())),
                 Rule::Move | Rule::Borrow => self
                     .label_of(ty, id)
                     .ok_or_else(|| Error::Unlabeled {
@@ -387,13 +590,15 @@ impl Gamma {
             },
         };
         match rule {
-            Rule::Bind | Rule::Lend => self.bind(&label, ty, id, rule == Rule::Lend)?,
+            Rule::Bind | Rule::Lend => {
+                self.bind(&label, ty, id, (rule == Rule::Lend).then_some(scope))?
+            }
             Rule::Move | Rule::Borrow => {
-                let binding = self.get(&label, ty)?;
-                if rule == Rule::Move && binding.scoped {
+                let binding = self.get(&label, &Kind::Resource(ty.clone()))?;
+                if rule == Rule::Move && binding.lent() {
                     return Err(Error::Lent { label });
                 }
-                if binding.id != id {
+                if Self::made(&label, binding)? != id {
                     return Err(Error::Mismatch {
                         sent: self.label_of(ty, id).map(str::to_string),
                         label,
@@ -408,24 +613,28 @@ impl Gamma {
         Ok(handle(&label, borrow))
     }
 
-    /// Elab of an occurrence the host sends, under the handle value `handle`, e.g. `c` or
-    /// `borrow-c`, from the trace or chosen by the tool. Move and Borrow return the identity
-    /// bound to the label, and Move unbinds it. Bind and Lend check that the label is free and
-    /// return it, for the caller to make the resource and `bind` it. On an error, Γ is
-    /// unchanged.
-    pub fn elab(&mut self, handle: &str, ty: &ResourceType, borrow: bool) -> Result<Elaborated, Error> {
+    /// Elab of an occurrence the host sends in the task `scope`, under the handle value
+    /// `handle`, e.g. `c` or `borrow-c`, from the trace or chosen by the tool. Move and Borrow
+    /// return the identity bound to the label, and Move unbinds it. Bind and Lend bind the
+    /// label, which must be free, with no identity yet: the caller makes the resource and
+    /// gives its identity to [`Gamma::attach_proxy`]. On an error, Γ is unchanged.
+    pub fn elab(
+        &mut self,
+        handle: &str,
+        ty: &ResourceType,
+        borrow: bool,
+        scope: &str,
+    ) -> Result<Elaborated, Error> {
         let rule = Rule::of(ty, borrow, Sender::Host)?;
         let label = checked_label(handle, borrow, Sender::Host)?;
         match rule {
             Rule::Bind | Rule::Lend => {
-                if self.bindings.contains_key(label) {
-                    return Err(Error::AlreadyBound {
-                        label: label.to_string(),
-                    });
-                }
+                let lend = rule == Rule::Lend;
+                let binding = Binding::new(Kind::Resource(ty.clone()), lend.then_some(scope));
+                self.insert(label, binding)?;
                 Ok(Elaborated::New {
                     label: label.to_string(),
-                    scoped: rule == Rule::Lend,
+                    scoped: lend,
                 })
             }
             Rule::Move => Ok(Elaborated::Existing(self.consume(label, ty)?)),
@@ -438,10 +647,18 @@ impl Gamma {
     /// the labels bound, not lent, at τ, except those in `used`, the handle values the same
     /// value already has, so that it doesn't pass a resource twice. Γ is unchanged; Elab of the
     /// chosen value applies the rules.
-    pub fn choices(&mut self, ty: &ResourceType, borrow: bool, used: &[impl AsRef<str>]) -> Vec<String> {
-        let rule = Rule::of(ty, borrow, Sender::Host).expect("the host has a rule for each occurrence");
+    pub fn choices(
+        &mut self,
+        ty: &ResourceType,
+        borrow: bool,
+        used: &[impl AsRef<str>],
+    ) -> Vec<String> {
+        let rule =
+            Rule::of(ty, borrow, Sender::Host).expect("the host has a rule for each occurrence");
         match rule {
-            Rule::Bind | Rule::Lend => vec![handle(&self.fresh(ty), borrow)],
+            Rule::Bind | Rule::Lend => {
+                vec![handle(&self.fresh(&Kind::Resource(ty.clone())), borrow)]
+            }
             Rule::Move | Rule::Borrow => {
                 let used: Vec<&str> = used.iter().map(|h| split_handle(h.as_ref()).1).collect();
                 self.live(ty)
@@ -453,40 +670,21 @@ impl Gamma {
         }
     }
 
-    /// The bindings, lent ones included, in label order.
-    pub fn bindings(&self) -> impl Iterator<Item = (&str, &Binding)> {
-        self.bindings
-            .iter()
-            .map(|(label, binding)| (label.as_str(), binding))
-    }
-
-    /// The labels bound, not lent, at τ, in order.
+    /// The labels bound, made and not lent, at τ, in order.
     fn live(&self, ty: &ResourceType) -> Vec<&str> {
         self.bindings
             .iter()
-            .filter(|(_, binding)| binding.ty == *ty && !binding.scoped)
+            .filter(|(_, b)| {
+                matches!(&b.kind, Kind::Resource(t) if t == ty) && !b.lent() && b.proxy.is_some()
+            })
             .map(|(label, _)| label.as_str())
             .collect()
     }
-
-    fn get(&self, label: &str, ty: &ResourceType) -> Result<&Binding, Error> {
-        let binding = self.bindings.get(label).ok_or_else(|| Error::NotBound {
-            label: label.to_string(),
-        })?;
-        if binding.ty != *ty {
-            return Err(Error::WrongType {
-                label: label.to_string(),
-                bound: binding.ty.clone(),
-                used: ty.clone(),
-            });
-        }
-        Ok(binding)
-    }
 }
 
-/// The number of a label of the fresh form for τ, e.g. 3 for `counter-3`.
-fn fresh_number(label: &str, ty: &ResourceType) -> Option<u32> {
-    let n = label.strip_prefix(ty.short_name())?.strip_prefix('-')?;
+/// The number of a label of the fresh form for `prefix`, e.g. 3 for `counter-3`.
+fn fresh_number(label: &str, prefix: &str) -> Option<u32> {
+    let n = label.strip_prefix(prefix)?.strip_prefix('-')?;
     if n.starts_with('0') {
         return None;
     }
@@ -510,6 +708,9 @@ fn checked_label(handle: &str, borrow: bool, sender: Sender) -> Result<&str, Err
 mod tests {
     use super::*;
 
+    /// The task the tests' lends are scoped to.
+    const T: &str = "task-1";
+
     fn counter() -> ResourceType {
         ResourceType::new(Owner::Host, "test:host/types@0.1.0.counter")
     }
@@ -520,7 +721,7 @@ mod tests {
     #[test]
     fn bind_then_move() {
         let mut g = Gamma::new();
-        g.bind("c", &counter(), 7, false).unwrap();
+        g.bind("c", &counter(), 7, None).unwrap();
         assert_eq!(g.lookup("c", &counter()), Ok(7));
         assert_eq!(g.consume("c", &counter()), Ok(7));
         assert_eq!(
@@ -532,19 +733,19 @@ mod tests {
     #[test]
     fn label_reused_after_its_lifetime() {
         let mut g = Gamma::new();
-        g.bind("c", &counter(), 1, false).unwrap();
+        g.bind("c", &counter(), 1, None).unwrap();
         g.consume("c", &counter()).unwrap();
         // The same label now names another resource, even of another type.
-        g.bind("c", &session(), 2, false).unwrap();
+        g.bind("c", &session(), 2, None).unwrap();
         assert_eq!(g.lookup("c", &session()), Ok(2));
     }
 
     #[test]
     fn no_shadowing() {
         let mut g = Gamma::new();
-        g.bind("c", &counter(), 1, false).unwrap();
+        g.bind("c", &counter(), 1, None).unwrap();
         assert_eq!(
-            g.bind("c", &session(), 1, false),
+            g.bind("c", &session(), 1, None),
             Err(Error::AlreadyBound { label: "c".into() })
         );
     }
@@ -552,7 +753,7 @@ mod tests {
     #[test]
     fn wrong_type() {
         let mut g = Gamma::new();
-        g.bind("s", &session(), 1, false).unwrap();
+        g.bind("s", &session(), 1, None).unwrap();
         let err = g.consume("s", &counter()).unwrap_err();
         assert_eq!(err.to_string(), "#s is bound at session, used at counter");
         // A failed operation leaves Γ unchanged.
@@ -563,7 +764,7 @@ mod tests {
     fn wrong_type_with_the_same_short_name() {
         let mut g = Gamma::new();
         let tally = ResourceType::new(Owner::Guest, "test:guest/tally@0.1.0.counter");
-        g.bind("c", &counter(), 1, false).unwrap();
+        g.bind("c", &counter(), 1, None).unwrap();
         let err = g.lookup("c", &tally).unwrap_err();
         assert_eq!(
             err.to_string(),
@@ -577,22 +778,23 @@ mod tests {
         let imported = ResourceType::new(Owner::Host, "foo:bar/x.r");
         let exported = ResourceType::new(Owner::Guest, "foo:bar/x.r");
         let mut g = Gamma::new();
-        g.bind("r", &imported, 3, false).unwrap();
+        g.bind("r", &imported, 3, None).unwrap();
         assert!(matches!(
             g.lookup("r", &exported),
             Err(Error::WrongType { .. })
         ));
         // Equal identities in the two spaces don't meet.
-        g.bind("s", &exported, 3, false).unwrap();
+        g.bind("s", &exported, 3, None).unwrap();
         assert_eq!(g.label_of(&imported, 3), Some("r"));
         assert_eq!(g.label_of(&exported, 3), Some("s"));
     }
 
     #[test]
-    fn lend_is_scoped() {
+    fn a_lend_ends_with_its_task() {
         let mut g = Gamma::new();
-        g.bind("a", &counter(), 2, false).unwrap();
-        g.bind("c", &counter(), 1, true).unwrap();
+        g.bind("a", &counter(), 2, None).unwrap();
+        g.bind("c", &counter(), 1, Some(T)).unwrap();
+        g.bind("d", &counter(), 3, Some("task-2")).unwrap();
         assert_eq!(g.lookup("c", &counter()), Ok(1));
         assert_eq!(
             g.consume("c", &counter()),
@@ -600,55 +802,56 @@ mod tests {
         );
         assert!(matches!(g.take("c"), Err(Error::CantDrop { .. })));
         assert_eq!(g.live(&counter()), vec!["a"]);
-        // The end of the call removes only the lent binding.
-        g.end_scope();
+        // The task's return removes only its lends: not another task's, nor the bindings.
+        g.end_lends(T);
         assert_eq!(
             g.lookup("c", &counter()),
             Err(Error::NotBound { label: "c".into() })
         );
         assert_eq!(g.lookup("a", &counter()), Ok(2));
+        assert_eq!(g.lookup("d", &counter()), Ok(3));
     }
 
     #[test]
     fn take_returns_the_type() {
         let mut g = Gamma::new();
-        g.bind("s", &session(), 4, false).unwrap();
+        g.bind("s", &session(), 4, None).unwrap();
         assert_eq!(g.take("s"), Ok((session(), 4)));
         assert_eq!(g.take("s"), Err(Error::NotBound { label: "s".into() }));
     }
 
     #[test]
-    fn fresh_labels() {
+    fn fresh_labels_count_per_prefix() {
         let mut g = Gamma::new();
-        let a = g.fresh(&counter());
-        g.bind(&a, &counter(), 1, false).unwrap();
-        let b = g.fresh(&session());
+        let a = g.fresh(&counter().into());
+        g.bind(&a, &counter(), 1, None).unwrap();
+        let b = g.fresh(&session().into());
         assert_eq!(a, "counter-1");
-        assert_eq!(b, "session-2");
+        assert_eq!(b, "session-1");
         // Skipped when nobody binds it, and never reused.
-        let c = g.fresh(&counter());
-        assert_eq!(c, "counter-3");
+        let c = g.fresh(&counter().into());
+        assert_eq!(c, "counter-2");
         g.consume("counter-1", &counter()).unwrap();
-        assert_eq!(g.fresh(&counter()), "counter-4");
+        assert_eq!(g.fresh(&counter().into()), "counter-3");
     }
 
     #[test]
-    fn fresh_is_unique_across_same_short_names() {
+    fn same_short_names_share_a_counter() {
         let v1 = ResourceType::new(Owner::Host, "wasi:io/streams@0.2.0.output-stream");
         let v2 = ResourceType::new(Owner::Host, "wasi:io/streams@0.2.6.output-stream");
         let mut g = Gamma::new();
-        let a = g.fresh(&v1);
-        g.bind(&a, &v1, 1, false).unwrap();
-        let b = g.fresh(&v2);
+        let a = g.fresh(&v1.clone().into());
+        g.bind(&a, &v1, 1, None).unwrap();
+        let b = g.fresh(&v2.into());
         assert_ne!(a, b);
     }
 
     #[test]
     fn live_and_label_of() {
         let mut g = Gamma::new();
-        g.bind("b", &session(), 2, false).unwrap();
-        g.bind("a", &session(), 1, false).unwrap();
-        g.bind("c", &counter(), 1, false).unwrap();
+        g.bind("b", &session(), 2, None).unwrap();
+        g.bind("a", &session(), 1, None).unwrap();
+        g.bind("c", &counter(), 1, None).unwrap();
         assert_eq!(g.live(&session()), vec!["a", "b"]);
         assert_eq!(g.label_of(&session(), 2), Some("b"));
         assert_eq!(g.label_of(&counter(), 2), None);
@@ -658,22 +861,30 @@ mod tests {
     fn fresh_skips_bound_labels() {
         let mut g = Gamma::new();
         // As a trace would bind it.
-        g.bind("counter-1", &counter(), 1, false).unwrap();
-        assert_eq!(g.fresh(&counter()), "counter-2");
+        g.bind("counter-1", &counter(), 1, None).unwrap();
+        assert_eq!(g.fresh(&counter().into()), "counter-2");
     }
 
     #[test]
-    fn binding_a_fresh_form_label_advances_the_counter() {
+    fn binding_a_fresh_form_label_advances_its_counter() {
         let mut g = Gamma::new();
         // A recording's labels, bound as a replay binds them, even once they are gone.
-        g.bind("session-3", &session(), 1, false).unwrap();
-        g.consume("session-3", &session()).unwrap();
-        assert_eq!(g.fresh(&counter()), "counter-4");
-        // Not other labels, nor numbers of another form, nor smaller ones.
-        for label in ["c", "counter", "counter-x", "counter-07", "session-9", "counter-2"] {
-            g.bind(label, &counter(), 2, false).unwrap();
+        g.bind("counter-3", &counter(), 1, None).unwrap();
+        g.consume("counter-3", &counter()).unwrap();
+        assert_eq!(g.fresh(&counter().into()), "counter-4");
+        // Not other labels, nor numbers of another form or prefix, nor smaller ones.
+        for label in [
+            "c",
+            "counter",
+            "counter-x",
+            "counter-07",
+            "session-9",
+            "counter-2",
+        ] {
+            g.bind(label, &counter(), 2, None).unwrap();
         }
-        assert_eq!(g.fresh(&counter()), "counter-5");
+        assert_eq!(g.fresh(&counter().into()), "counter-5");
+        assert_eq!(g.fresh(&session().into()), "session-1");
     }
 
     #[test]
@@ -706,19 +917,23 @@ mod tests {
     fn synth() {
         let mut g = Gamma::new();
         // The host returns a counter, which the guest borrows, then gives back.
-        let c = g.relate(&counter(), 7, false, Sender::Host, None).unwrap();
+        let c = g
+            .relate(&counter(), 7, false, Sender::Host, None, T)
+            .unwrap();
         assert_eq!(c, "counter-1");
         assert_eq!(
-            g.relate(&counter(), 7, true, Sender::Guest, None),
+            g.relate(&counter(), 7, true, Sender::Guest, None, T),
             Ok("borrow-counter-1".to_string())
         );
         assert_eq!(
-            g.relate(&counter(), 7, false, Sender::Guest, None),
+            g.relate(&counter(), 7, false, Sender::Guest, None, T),
             Ok("counter-1".to_string())
         );
         assert_eq!(g.bindings().count(), 0);
         // A resource that has no label.
-        let err = g.relate(&counter(), 7, false, Sender::Guest, None).unwrap_err();
+        let err = g
+            .relate(&counter(), 7, false, Sender::Guest, None, T)
+            .unwrap_err();
         assert_eq!(
             err.to_string(),
             "the guest sent a test:host/types@0.1.0.counter that has no label"
@@ -726,29 +941,34 @@ mod tests {
     }
 
     #[test]
-    fn synth_lend_ends_with_the_scope() {
+    fn synth_lend_ends_with_its_task() {
         let mut g = Gamma::new();
-        let c = g.relate(&counter(), 1, true, Sender::Host, None).unwrap();
+        let c = g
+            .relate(&counter(), 1, true, Sender::Host, None, T)
+            .unwrap();
         assert_eq!(c, "borrow-counter-1");
+        assert_eq!(g.binding("counter-1").unwrap().scope.as_deref(), Some(T));
         assert_eq!(
-            g.relate(&counter(), 1, false, Sender::Guest, None),
+            g.relate(&counter(), 1, false, Sender::Guest, None, T),
             Err(Error::Lent {
                 label: "counter-1".into()
             })
         );
-        g.end_scope();
+        g.end_lends(T);
         assert_eq!(g.bindings().count(), 0);
     }
 
     #[test]
     fn guest_lending_takes_no_label() {
         let mut g = Gamma::new();
-        let err = g.relate(&session(), 1, true, Sender::Guest, None).unwrap_err();
+        let err = g
+            .relate(&session(), 1, true, Sender::Guest, None, T)
+            .unwrap_err();
         assert_eq!(
             err.to_string(),
             "the guest lends its own session, which WIT can't express"
         );
-        assert_eq!(g.fresh(&session()), "session-1");
+        assert_eq!(g.fresh(&session().into()), "session-1");
     }
 
     #[test]
@@ -756,25 +976,25 @@ mod tests {
         let mut g = Gamma::new();
         // The guest returns a session; the trace names it `s`.
         assert_eq!(
-            g.relate(&session(), 3, false, Sender::Guest, Some("s")),
+            g.relate(&session(), 3, false, Sender::Guest, Some("s"), T),
             Ok("s".to_string())
         );
         assert_eq!(g.lookup("s", &session()), Ok(3));
         // A borrow the guest sends must find the resource the trace names.
-        g.bind("c", &counter(), 1, false).unwrap();
-        g.bind("d", &counter(), 2, false).unwrap();
+        g.bind("c", &counter(), 1, None).unwrap();
+        g.bind("d", &counter(), 2, None).unwrap();
         assert_eq!(
-            g.relate(&counter(), 1, true, Sender::Guest, Some("borrow-c")),
+            g.relate(&counter(), 1, true, Sender::Guest, Some("borrow-c"), T),
             Ok("borrow-c".to_string())
         );
         let err = g
-            .relate(&counter(), 2, false, Sender::Guest, Some("c"))
+            .relate(&counter(), 2, false, Sender::Guest, Some("c"), T)
             .unwrap_err();
         assert_eq!(err.to_string(), "the trace has #c, the guest sent #d");
         // A failed Move leaves Γ unchanged.
         assert_eq!(g.lookup("c", &counter()), Ok(1));
         let err = g
-            .relate(&counter(), 9, true, Sender::Guest, Some("borrow-c"))
+            .relate(&counter(), 9, true, Sender::Guest, Some("borrow-c"), T)
             .unwrap_err();
         assert_eq!(
             err.to_string(),
@@ -785,9 +1005,9 @@ mod tests {
     #[test]
     fn check_handle_kind() {
         let mut g = Gamma::new();
-        g.bind("c", &counter(), 1, false).unwrap();
+        g.bind("c", &counter(), 1, None).unwrap();
         let err = g
-            .relate(&counter(), 1, false, Sender::Guest, Some("borrow-c"))
+            .relate(&counter(), 1, false, Sender::Guest, Some("borrow-c"), T)
             .unwrap_err();
         assert_eq!(
             err.to_string(),
@@ -801,7 +1021,7 @@ mod tests {
         // A resource the host made itself, e.g. a WASI stream, under the trace's label.
         let mut g = Gamma::new();
         assert_eq!(
-            g.relate(&counter(), 5, false, Sender::Host, Some("out")),
+            g.relate(&counter(), 5, false, Sender::Host, Some("out"), T),
             Ok("out".to_string())
         );
         assert_eq!(g.lookup("out", &counter()), Ok(5));
@@ -810,41 +1030,57 @@ mod tests {
     #[test]
     fn elab() {
         let mut g = Gamma::new();
-        // Bind: a host resource under a free label, which the caller then binds.
+        // Bind: a host resource under a free label, bound before the caller makes it.
         assert_eq!(
-            g.elab("c", &counter(), false),
+            g.elab("c", &counter(), false, T),
             Ok(Elaborated::New {
                 label: "c".into(),
                 scoped: false
             })
         );
-        g.bind("c", &counter(), 1, false).unwrap();
         assert_eq!(
-            g.elab("c", &counter(), false),
+            g.elab("c", &counter(), false, T),
             Err(Error::AlreadyBound { label: "c".into() })
         );
-        // Lend.
         assert_eq!(
-            g.elab("borrow-d", &counter(), true),
+            g.lookup("c", &counter()),
+            Err(Error::Unmade { label: "c".into() })
+        );
+        g.attach_proxy("c", &counter(), 1).unwrap();
+        assert_eq!(g.lookup("c", &counter()), Ok(1));
+        assert!(matches!(
+            g.attach_proxy("c", &counter(), 2),
+            Err(Error::Attached { .. })
+        ));
+        // Lend, for the task.
+        assert_eq!(
+            g.elab("borrow-d", &counter(), true, T),
             Ok(Elaborated::New {
                 label: "d".into(),
                 scoped: true
             })
         );
+        assert!(g.binding("d").unwrap().lent());
         // Borrow and Move: a guest resource the host holds.
-        g.bind("s", &session(), 4, false).unwrap();
-        assert_eq!(g.elab("borrow-s", &session(), true), Ok(Elaborated::Existing(4)));
-        assert_eq!(g.elab("s", &session(), false), Ok(Elaborated::Existing(4)));
+        g.bind("s", &session(), 4, None).unwrap();
         assert_eq!(
-            g.elab("s", &session(), false),
+            g.elab("borrow-s", &session(), true, T),
+            Ok(Elaborated::Existing(4))
+        );
+        assert_eq!(
+            g.elab("s", &session(), false, T),
+            Ok(Elaborated::Existing(4))
+        );
+        assert_eq!(
+            g.elab("s", &session(), false, T),
             Err(Error::NotBound { label: "s".into() })
         );
         assert!(matches!(
-            g.elab("c", &session(), false),
+            g.elab("c", &session(), false, T),
             Err(Error::WrongType { .. })
         ));
         assert!(matches!(
-            g.elab("s", &session(), true),
+            g.elab("s", &session(), true, T),
             Err(Error::HandleKind { .. })
         ));
     }
@@ -852,8 +1088,8 @@ mod tests {
     #[test]
     fn take_is_the_hosts_drop() {
         let mut g = Gamma::new();
-        g.bind("c", &counter(), 1, false).unwrap();
-        g.bind("s", &session(), 2, false).unwrap();
+        g.bind("c", &counter(), 1, None).unwrap();
+        g.bind("s", &session(), 2, None).unwrap();
         assert_eq!(
             g.take("c").unwrap_err().to_string(),
             "#c is a test:host/types@0.1.0.counter, which the host can't drop"
@@ -862,8 +1098,14 @@ mod tests {
             g.take("borrow-s").unwrap_err().to_string(),
             "the trace has a borrow #s, where the host has an own handle"
         );
+        // Not a resource.
+        g.open(Kind::Task, Some("t"), None).unwrap();
+        assert_eq!(
+            g.take("t").unwrap_err().to_string(),
+            "#t is a task, which the host can't drop"
+        );
         // Failed drops leave Γ unchanged.
-        assert_eq!(g.bindings().count(), 2);
+        assert_eq!(g.bindings().count(), 3);
         assert_eq!(g.take("s"), Ok((session(), 2)));
     }
 
@@ -875,22 +1117,32 @@ mod tests {
         assert_eq!(g.choices(&counter(), false, none), vec!["counter-1"]);
         assert_eq!(g.choices(&counter(), true, none), vec!["borrow-counter-2"]);
         assert_eq!(g.bindings().count(), 0);
-        // Move and Borrow: the live labels at τ the value doesn't use already.
-        g.bind("a", &session(), 1, false).unwrap();
-        g.bind("b", &session(), 2, false).unwrap();
-        g.bind("c", &counter(), 3, false).unwrap();
+        // Move and Borrow: the live labels at τ the value doesn't use already, and that are
+        // made.
+        g.bind("a", &session(), 1, None).unwrap();
+        g.bind("b", &session(), 2, None).unwrap();
+        g.bind("c", &counter(), 3, None).unwrap();
+        g.elab("e", &counter(), false, T).unwrap();
         assert_eq!(g.choices(&session(), false, none), vec!["a", "b"]);
         assert_eq!(g.choices(&session(), true, &["a"]), vec!["borrow-b"]);
-        assert_eq!(g.choices(&session(), false, &["borrow-a", "b"]), Vec::<String>::new());
+        assert_eq!(
+            g.choices(&session(), false, &["borrow-a", "b"]),
+            Vec::<String>::new()
+        );
+        // A label Elab bound, whose resource isn't made yet, isn't one.
+        assert_eq!(g.live(&counter()), vec!["c"]);
     }
 
     #[test]
     fn bindings() {
         let mut g = Gamma::new();
-        g.bind("b", &session(), 2, false).unwrap();
-        g.bind("a", &counter(), 1, true).unwrap();
-        let all: Vec<_> = g.bindings().map(|(l, b)| (l, b.id, b.scoped)).collect();
-        assert_eq!(all, vec![("a", 1, true), ("b", 2, false)]);
+        g.bind("b", &session(), 2, None).unwrap();
+        g.bind("a", &counter(), 1, Some(T)).unwrap();
+        let all: Vec<_> = g
+            .bindings()
+            .map(|(l, b)| (l, b.proxy, b.scope.as_deref()))
+            .collect();
+        assert_eq!(all, vec![("a", Some(1), Some(T)), ("b", Some(2), None)]);
     }
 }
 
@@ -911,7 +1163,8 @@ pub fn expect<T>(result: Result<T, Error>) -> T {
 
 /// Implements the `proxy:util/gamma` interface of wit-bindgen bindings for `$component`, on
 /// this instance's Γ. `$iface` is the module of the exported interface, e.g.
-/// `bindings::exports::proxy::util::gamma`.
+/// `bindings::exports::proxy::util::gamma`. The interface names no task: it lends for
+/// [`CALL`], the one export call a synchronous run makes at a time.
 #[macro_export]
 macro_rules! export_gamma {
     ($component:ty, $($iface:ident)::+) => {
@@ -934,14 +1187,20 @@ macro_rules! export_gamma {
             impl iface::Guest for $component {
                 fn bind(label: String, ty: iface::ResourceType, id: u32, scoped: bool) {
                     let ty = from_wit(ty);
-                    $crate::expect($crate::with(|g| g.bind(&label, &ty, id, scoped)))
+                    $crate::expect($crate::with(|g| {
+                        // The second half of Elab's `new`, which bound the label.
+                        match g.binding(&label) {
+                            Some(b) if b.proxy.is_none() => g.attach_proxy(&label, &ty, id),
+                            _ => g.bind(&label, &ty, id, scoped.then_some($crate::CALL)),
+                        }
+                    }))
                 }
                 fn take(handle: String) -> (iface::ResourceType, u32) {
                     let (ty, id) = $crate::expect($crate::with(|g| g.take(&handle)));
                     (to_wit(ty), id)
                 }
                 fn end_scope() {
-                    $crate::with(|g| g.end_scope())
+                    $crate::with(|g| g.end_lends($crate::CALL))
                 }
                 fn label_of(ty: iface::ResourceType, id: u32) -> Option<String> {
                     let ty = from_wit(ty);
@@ -964,12 +1223,13 @@ macro_rules! export_gamma {
                         iface::Sender::Guest => $crate::Sender::Guest,
                     };
                     $crate::expect($crate::with(|g| {
-                        g.relate(&ty, id, borrow, sender, expected.as_deref())
+                        g.relate(&ty, id, borrow, sender, expected.as_deref(), $crate::CALL)
                     }))
                 }
                 fn elab(handle: String, ty: iface::ResourceType, borrow: bool) -> iface::Elaborated {
                     let ty = from_wit(ty);
-                    match $crate::expect($crate::with(|g| g.elab(&handle, &ty, borrow))) {
+                    let elaborated = $crate::with(|g| g.elab(&handle, &ty, borrow, $crate::CALL));
+                    match $crate::expect(elaborated) {
                         $crate::Elaborated::New { label, scoped } => {
                             iface::Elaborated::New(iface::Pending { label, scoped })
                         }

@@ -21,6 +21,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "abi-proxy"
+version = "0.1.0"
+dependencies = [
+ "abi-instrument",
+ "futures",
+ "gamma",
+ "trace",
+ "wasmtime",
+ "wat",
+]
+
+[[package]]
 name = "addr2line"
 version = "0.26.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -84,7 +84,7 @@ Two details remove the memory accesses the current adapters have:
 package proxy:abi;
 
 interface hooks {
-  /// `site` indexes the plan. `thread` is 0 if the guest declares no thread built-in.
+  /// `site` indexes the plan. `thread` is `thread.index` in the calling instance.
   before: func(site: u32, thread: u32, a: u32, b: u32, c: u32);
   after:  func(site: u32, thread: u32, a: u32, b: u32, c: u32, result: u64);
   /// After wait and poll. Callback entry has its event in core parameters and uses `before`.
@@ -204,9 +204,18 @@ The cursor is a position in that sequence, as before.
 The proxy runtime (a Rust module linked into the generated imports proxy) holds:
 
 - the cursor over the preloaded trace, or the recorder sink;
-- **Γ, with both sides of each binding**: a label maps to the proxy's handle and to the
-  guest's `(kind, slot)`, for calls, stream and future ends, tasks and threads. Resources keep
-  their proxy-side identity only;
+- **Γ**, one map from labels to bindings of one shape: τ, a proxy side, a guest side, and the
+  task the binding belongs to. A side is filled where it becomes visible, and only the sides
+  that have a number are ever filled:
+  - Resources keep their proxy-side identity only.
+  - Tasks, subtasks and threads are the guest's own objects, so their labels map to the
+    guest's slot alone: the implicit thread's index, the subtask handle, the thread's index.
+    The proxies have their own objects for the same calls, numbered in their own tables, and
+    nothing relates the two numberings. None is needed. A `Call` is the current turn's, a
+    thread is in one call at a time, and the lowering's `after` attaches the handle to its
+    thread's open call. The forwarding code keeps the label for the result.
+  - Stream and future ends have both sides, the proxy's handle and the guest's slot, since
+    the proxy holds the peer end in its own table;
 - **pending operations**: per label, the buffer `(ptr, capacity, observer)` and the attempt;
 - **endpoints** (replay): the proxy's own end of every stream and future, type-erased;
 - **parked calls** (replay): async imports the trace says are still pending.
@@ -287,7 +296,8 @@ publishes nothing, the sibling runs, and the sibling's exit publishes B.
 `task.return` from the proxy task that owns it. That task parks. The hook that publishes wakes
 it and hands it the thread: `thread.yield-then-promote`. The parked task returns its value and
 exits, and the spec then resumes the hook's thread before the hook's caller. The guest's event
-is pending when the hook returns, which a `poll` requires. This is spike S1.
+is pending when the hook returns, which a `poll` requires. Spike S1 confirms this on
+Wasmtime 51 for both callback-lifted and stackful parked tasks.
 
 **Exports.** The exports proxy's `start` keeps `main`'s loop: take the next export entry,
 call the export, check its result. The one change is that `replay-export` becomes
@@ -308,18 +318,25 @@ becomes a choice among the guest's pending operations, which gives schedule expl
 ## Trace format
 
 JSON Lines, one observation per line, in guest observation order. The format is new; it does
-not stay compatible with `main`'s.
+not stay compatible with `main`'s. It is the only format of the `trace` crate, and the
+synchronous pipeline writes it too: its `Recorder` gives every export a task and every import
+call a subtask, and its `Replayer` checks that each line runs in the open task and that each
+`Ret` is the open call's. A drop by the guest is `GuestDrop`, in its task; a drop by the host is
+`HostDrop`, in none.
 
 Two kinds of label name Component Model objects:
 
 | Label | Component Model object | Bound at | Consumed at |
 | --- | --- | --- | --- |
-| `task` field, `#task-N` | The guest's **task**, created by `canon lift` for one export call | `Export` | `ExportRet`, or cancellation |
+| `task` field, `#task-N` | The guest's **task**, created by `canon lift` for one export call | `Export` | Its exit, or cancellation. An async task may run on after `ExportRet`. |
 | `subtask` field, `#subtask-N` | The **subtask** of one import call, the caller's side of it | `Call` | `Ret` or `Deliver` |
 
 A `Call` line's `task` is the subtask's supertask, the relation the spec fixes when an import
 is called. So the trace records the async call stack and needs no parent field. When the
 callee is another component, its own task is the callee's business and is not in this trace.
+A call between two instances of the guest is a `Call` with no method, written at the callee's
+entry, so before the callee's lines. The callee's task has no `Export`, and its results reach
+no proxy, so its `Ret` or `Deliver` has none.
 
 - **Every line names the task it runs in**, and its thread as `#thread-N` when that is not the
   task's implicit thread.
@@ -365,7 +382,9 @@ and the Makefile's `wasmtime` do.
   not force the order. A possible extension is a gate at yield sites that yields again until
   its turn; it needs a loop in the adapter and is left out of the minimal layer.
 - **A wait with an event already pending** may still switch threads according to the spec.
-  Rule 2 relies on the runtime not doing so when the trace has no intervening turn (spike S4).
+  Rule 2 relies on the runtime not doing so when the trace has no intervening turn. Wasmtime 51
+  returns at once even with a ready sibling thread and a yielding task (spike S4); another
+  runtime that switches is caught at the next turn start.
 - **Relayed payloads** lose some recordable schedules (see [Recording](#recording)).
 - **Trace output** through blocking stdout can still perturb timing. Unchanged.
 - **Scope.** Root canonical sites only, 32-bit memories, opaque handles, cooperative
@@ -384,6 +403,32 @@ Each is a small fixture on Wasmtime 51 and decides a design point before code de
 | S5 | Raw vtable operations from a non-async export of a wit-bindgen proxy, with a completion collected by a later call. | Generate the endpoint intrinsics ourselves from the plan. |
 | S6 | Can a relay run with no async import or export task alive? | The export wrapper keeps one pump call into the imports proxy open while an async export runs. |
 | S7 | Does stock Wasmtime accept `thread.index` in a guest that uses no other thread built-in? | Infer the task from entries and waited sets, and reject guests whose tasks share a set. |
+
+**S1 result** (`crates/abi-instrument/tests/spike_s1.rs`, Wasmtime 51.0.1). Yes. A proxy
+parks an async `get` on an internal future, in both a callback-lifted and a stackful version.
+The guest async-calls `get`, calls the proxy's sync hook, then polls at once. If the hook only
+writes the future, the poll sees nothing. If the hook also switches once, the poll sees `get`
+RETURNED with the value. That holds for `thread.yield-then-promote` to the parked task's thread
+and for a plain `thread.yield` loop, which also works without the threads feature. Either way
+one switch is enough. A ready guest sibling thread does not run during the hook's switch; it
+waits for the guest's own next yield. A sync task that yields only switches to work in its own
+instance, so the hook cannot open a guest turn the trace lacks. **Decision:** the publishing
+hook uses `thread.yield-then-promote` to the parked task's thread and loops on `thread.yield`
+until that task has returned.
+
+**S4 result** (`crates/abi-instrument/tests/spike_s4.rs`, Wasmtime 51.0.1). Yes. The guest
+completes a future read inside its own instance, so the read's event is pending in a set, then
+waits on that set. It waits once with a stackful `waitable-set.wait` and once by returning
+WAIT from a callback-lifted entry. Competing work is present in some runs: a guest sibling
+thread made ready by `thread.resume-later`, and another task of the same instance that is
+yielding (YIELD from its callback, 50 times). Every run returned FUTURE_READ with the value at
+once, in the same turn. Neither the sibling nor the yielding task ran before the wait returned
+or before the callback was called. Both were still live: the yielding task had none of its
+callbacks done when the wait began, finished all 50 after it, and the sibling ran after it.
+**Decision:** Rule 2 stands as written. A turn end with the next delivery already published
+continues the same thread. The fallback (publish from the previous turn end only when no other
+thread is ready) is not built. The Limits entry stays: the spec allows a switch here, and replay
+diagnoses it at the next turn start if a runtime takes one.
 
 **S7 result** (`crates/abi-instrument/tests/spike_s7.rs`, Wasmtime 51.0.1). Stock Wasmtime,
 as configured by `wasmtime serve -W component-model-async`, rejects `thread.index` at compile
@@ -417,6 +462,15 @@ and the export driver. Extend the trace schema with turns and deliveries.
 *Done when* a guest with overlapping async imports and exports, and no streams, round-trips
 under stock Wasmtime with immediate and pending results, waits, polls and callbacks.
 
+*Status.* The trace schema is the `trace` crate's only format. Γ binds tasks, subtasks and
+threads to their guest slots ([`gamma::object`](../crates/gamma/src/object.rs)).
+[`crates/abi-proxy`](../crates/abi-proxy) records: its `Recorder` takes the hooks and the
+forwarding code's calls and results, and writes the trace in guest observation order. Its
+tests drive a guest with five overlapping exports under Wasmtime 51, with a Rust host playing
+both proxies. They cover results at once and pending, a poll miss, waits, callbacks with and
+without an event, a blocking synchronous call, and a call between two instances of the guest.
+Replay, the generated hook exports and linking into the imports proxy are next.
+
 **3. Streams and futures with identity payloads.** Signature views, the slot side of Γ, typed
 observers, deferred capture, `Endpoint`, the arm and publish rules, nested ends.
 *Done when* the scalar future test, the stream tests and the nested observer test pass through
@@ -431,5 +485,6 @@ resource-race fixtures pass.
 diagnostics for unsupported schedules, the optional yield gate. Move fuzz and dialog onto the
 same runtime. Add the stock-Wasmtime tests to `make test` and CI.
 
-Step 1 has no dependency on the spikes and can start now. S1 and S4 gate step 2. S2, S3 and S5
+Step 1 has no dependency on the spikes and can start now. S1 and S4 gate step 2; both pass,
+so step 2 can start. S2, S3 and S5
 gate step 3. S6 gates step 4.

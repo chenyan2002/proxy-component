@@ -1,0 +1,15 @@
+[package]
+name = "abi-proxy"
+version = "0.1.0"
+edition = "2024"
+description = "The proxy runtime of the thin P3 ABI layer: hooks and forwarded calls to a trace"
+
+[dependencies]
+gamma = { path = "../gamma" }
+trace = { path = "../trace" }
+
+[dev-dependencies]
+abi-instrument = { path = "../abi-instrument" }
+wat.workspace = true
+wasmtime = { workspace = true, features = ["component-model-async", "cranelift", "std"] }
+futures = "0.3"

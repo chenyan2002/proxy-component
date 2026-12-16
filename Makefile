@@ -67,7 +67,7 @@ test-fixture:
 	wac compose $(FIXTURE)/compose.wac -d test:mockhost=$(FIXTURE_WASM)/proxy_host.wasm -d test:driver=$(FIXTURE_WASM)/proxy_driver.wasm -d test:main=composed.wasm -o $(FIXTURE_OUT)/record.wasm
 	$(WASMTIME) --invoke 'run()' $(FIXTURE_OUT)/record.wasm > $(FIXTURE_OUT)/trace.out
 	# the host's drops of the guest's resources: two sessions and a tally counter
-	grep -c '"ExportDrop"' $(FIXTURE_OUT)/trace.out | grep -qx 3
+	grep -c '"HostDrop"' $(FIXTURE_OUT)/trace.out | grep -qx 3
 	$(INSTRUMENT) -m replay $(FIXTURE_WASM)/proxy_guest.wasm
 	$(WASMTIME) --invoke 'start()' composed.wasm < $(FIXTURE_OUT)/trace.out
 	# The host calls a method of a session, lends one to `peek`, and moves one back to `end`.
@@ -86,13 +86,13 @@ test-fixture:
 	$(WASMTIME) --invoke 'start()' composed.wasm < $(FIXTURE_OUT)/renamed.out
 	# The guest's `counter` and the host's have the same short name, and are live at once:
 	# labels and types tell them apart.
-	grep -q '"new test:guest/tally/counter@0.1.0","ret":"#counter-' $(FIXTURE_OUT)/trace.out
+	grep -A1 '"Export":{"method":"new test:guest/tally/counter@0.1.0"' $(FIXTURE_OUT)/trace.out | grep -q '"ExportRet":{"ret":"#counter-'
 	sed -e 's/tally\/counter@0.1.0.get","args":\["#borrow-counter-11"/tally\/counter@0.1.0.get","args":["#borrow-counter-5"/' \
 	    $(FIXTURE_OUT)/trace.out > $(FIXTURE_OUT)/swapped.out
 	! $(WASMTIME) --invoke 'start()' composed.wasm < $(FIXTURE_OUT)/swapped.out 2> $(FIXTURE_OUT)/swapped.err
 	grep -q '#counter-5 is bound at test:host/types@0.1.0.counter (the host.s), used at test:guest/tally@0.1.0.counter (the guest.s)' $(FIXTURE_OUT)/swapped.err
 	# A session moved back to the guest is no longer the host's to drop.
-	sed -e 's/{"ExportDrop":{"handle":"#session-4"}}/{"ExportDrop":{"handle":"#session-10"}}/' \
+	sed -e 's/{"HostDrop":{"handle":"#session-4"}}/{"HostDrop":{"handle":"#session-10"}}/' \
 	    $(FIXTURE_OUT)/trace.out > $(FIXTURE_OUT)/moved.out
 	! $(WASMTIME) --invoke 'start()' composed.wasm < $(FIXTURE_OUT)/moved.out 2> $(FIXTURE_OUT)/moved.err
 	grep -q '#session-10 is not bound' $(FIXTURE_OUT)/moved.err
