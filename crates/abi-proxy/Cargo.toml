@@ -5,6 +5,7 @@ edition = "2024"
 description = "The proxy runtime of the thin P3 ABI layer: hooks and forwarded calls to a trace"
 
 [dependencies]
+futures-channel = "0.3"
 gamma = { path = "../gamma" }
 trace = { path = "../trace" }
 

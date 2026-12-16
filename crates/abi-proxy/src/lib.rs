@@ -1,5 +1,5 @@
 //! The proxy runtime of the thin P3 ABI layer (see `docs/p3-thin-abi.md`, "The proxy side").
-//! [`Recorder`] turns what a run shows into a trace. Two sources report to it:
+//! A [`Runtime`] records a run as a trace, or replays a trace. Two sources report to it:
 //!
 //! - the **hooks** of the rewritten guest (`proxy:abi/hooks`), by site, with the guest's thread
 //!   index and the core values of the built-in;
@@ -26,11 +26,21 @@
 //! the guest observes it, by a wait, a poll or a callback. So the trace is in guest observation
 //! order, whatever the order the host answered in.
 //!
-//! This first slice records async calls, waits, polls, yields and callbacks. Streams, futures,
+//! **Replay** runs the same bookkeeping, and checks each line it would write against the next
+//! line of the trace instead. The trace answers in place of the host: a call gets its result at
+//! once if the trace has its `Ret` next, and is parked otherwise. At the end of a turn the runtime
+//! looks at the trace's next line (Rule 2). If it is a delivery, it completes that parked call;
+//! if it is an `Export`, it gives it to the exports proxy, which waits in
+//! [`Runtime::next_export`]; otherwise the guest's next turn is already ready, and nothing is
+//! published. An `ExportRet` is the exports proxy's, which sees a return when it is next
+//! scheduled, so it is checked against the task's next line whenever it comes.
+//!
+//! This first slice handles async calls, waits, polls, yields and callbacks. Streams, futures,
 //! spawned threads and cancellation are rejected with [`Error`].
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 
+use futures_channel::oneshot;
 use gamma::{Gamma, Id, Kind, Slot};
 use trace::{Event, Line};
 
@@ -142,11 +152,79 @@ struct Call {
     result: Option<Option<String>>,
 }
 
-/// Records a run as a trace.
-pub struct Recorder {
+/// An answer of the trace: at once, or once the replay reaches it.
+pub enum Reply<T> {
+    Now(T),
+    Later(oneshot::Receiver<T>),
+}
+
+impl<T> Reply<T> {
+    pub async fn get(self) -> Result<T, Error> {
+        match self {
+            Reply::Now(value) => Ok(value),
+            Reply::Later(rx) => rx
+                .await
+                .map_err(|_| Error("the replay stopped before the trace answered".into())),
+        }
+    }
+}
+
+/// An export the trace calls next, for the exports proxy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Export {
+    /// The task's label, without `#`.
+    pub task: String,
+    pub method: String,
+    pub args: Vec<String>,
+}
+
+enum Mode {
+    /// The lines written so far.
+    Record(Vec<Line>),
+    Replay(Replay),
+}
+
+struct Replay {
+    /// The trace's lines not yet seen, in order.
+    lines: VecDeque<Line>,
+    /// The calls the trace has not answered yet, by subtask label.
+    parked: HashMap<String, oneshot::Sender<Option<String>>>,
+    /// The exports proxy, waiting for its next export.
+    driver: Option<oneshot::Sender<Option<Export>>>,
+}
+
+impl Replay {
+    /// The index of the guest's next line: the first one left that is not an `ExportRet`.
+    fn head(&self) -> Option<usize> {
+        self.lines
+            .iter()
+            .position(|l| !matches!(l.event, Event::ExportRet { .. }))
+    }
+
+    fn peek(&self) -> Option<&Line> {
+        self.head().map(|i| &self.lines[i])
+    }
+}
+
+/// A line without its timings, which no replay reproduces.
+fn untimed(line: &Line) -> Line {
+    let mut line = line.clone();
+    match &mut line.event {
+        Event::ExportRet { time, .. } | Event::Ret { time, .. } => *time = None,
+        _ => {}
+    }
+    line
+}
+
+fn unhash(label: &str) -> &str {
+    label.strip_prefix('#').unwrap_or(label)
+}
+
+/// Records a run as a trace, or replays one.
+pub struct Runtime {
     sites: Vec<Site>,
     gamma: Gamma,
-    lines: Vec<Line>,
+    mode: Mode,
     /// The tasks the exports proxy has called and their methods, until the guest enters them.
     entering: VecDeque<(String, String)>,
     /// The thread of the current turn, between a turn start and a turn end.
@@ -157,16 +235,40 @@ pub struct Recorder {
     sync_caller: Option<Slot>,
 }
 
-impl Recorder {
-    pub fn new(sites: Vec<Site>) -> Self {
-        Recorder {
+impl Runtime {
+    fn new(sites: Vec<Site>, mode: Mode) -> Self {
+        Runtime {
             sites,
             gamma: Gamma::new(),
-            lines: Vec::new(),
+            mode,
             entering: VecDeque::new(),
             current: None,
             calls: HashMap::new(),
             sync_caller: None,
+        }
+    }
+
+    /// Records a run.
+    pub fn record(sites: Vec<Site>) -> Self {
+        Runtime::new(sites, Mode::Record(Vec::new()))
+    }
+
+    /// Replays `trace`.
+    pub fn replay(sites: Vec<Site>, trace: Vec<Line>) -> Self {
+        Runtime::new(
+            sites,
+            Mode::Replay(Replay {
+                lines: trace.into(),
+                parked: HashMap::new(),
+                driver: None,
+            }),
+        )
+    }
+
+    fn replaying(&mut self) -> &mut Replay {
+        match &mut self.mode {
+            Mode::Replay(r) => r,
+            Mode::Record(_) => panic!("only a replay answers from the trace"),
         }
     }
 
@@ -175,18 +277,71 @@ impl Recorder {
         &mut self.gamma
     }
 
-    /// The lines recorded since the last call.
+    /// The lines recorded since the last call. None in a replay.
     pub fn take_lines(&mut self) -> Vec<Line> {
-        std::mem::take(&mut self.lines)
+        match &mut self.mode {
+            Mode::Record(lines) => std::mem::take(lines),
+            Mode::Replay(_) => Vec::new(),
+        }
     }
 
-    fn push(&mut self, at: &At, event: Event) {
+    /// Ends a replay: the run must have reached the end of the trace.
+    pub fn finish(&self) -> Result<(), Error> {
+        if let Mode::Replay(r) = &self.mode
+            && let Some(line) = r.lines.front()
+        {
+            fail!("the run ended before the trace's {}", trace::json(line));
+        }
+        Ok(())
+    }
+
+    /// Records a line, or checks it against the trace. An `ExportRet` is checked against its
+    /// task's next line, the others against the guest's next line.
+    fn push(&mut self, at: &At, event: Event) -> Result<(), Error> {
         let hash = |label: &Option<String>| label.as_ref().map(|l| format!("#{l}"));
-        self.lines.push(Line {
+        let line = Line {
             task: hash(&at.task),
             thread: hash(&at.thread),
             event,
-        });
+        };
+        let r = match &mut self.mode {
+            Mode::Record(lines) => {
+                lines.push(line);
+                return Ok(());
+            }
+            Mode::Replay(r) => r,
+        };
+        let i = match line.event {
+            Event::ExportRet { .. } => r.lines.iter().position(|l| l.task == line.task),
+            _ => r.head(),
+        };
+        match i {
+            Some(i) if untimed(&r.lines[i]) == untimed(&line) => {
+                r.lines.remove(i);
+                Ok(())
+            }
+            Some(i) => fail!(
+                "the trace has {}, but the run has {}",
+                trace::json(&r.lines[i]),
+                trace::json(&line)
+            ),
+            None => fail!(
+                "the trace has ended, but the run has {}",
+                trace::json(&line)
+            ),
+        }
+    }
+
+    /// In a replay, the subtask label of the trace's next line, if it is a call: Γ takes the
+    /// trace's labels. A call the trace doesn't have next gets a fresh one, and fails its check.
+    fn next_subtask(&self) -> Option<String> {
+        match &self.mode {
+            Mode::Replay(r) => match r.peek().map(|l| &l.event) {
+                Some(Event::Call { subtask, .. }) => Some(unhash(subtask).to_string()),
+                _ => None,
+            },
+            Mode::Record(_) => None,
+        }
     }
 
     /// The task and thread that the guest's thread `slot` runs.
@@ -224,7 +379,10 @@ impl Recorder {
         external: bool,
     ) -> Result<String, Error> {
         let at = self.here()?;
-        let subtask = self.gamma.open(Kind::Subtask, None, at.task.as_deref())?;
+        let label = self.next_subtask();
+        let subtask = self
+            .gamma
+            .open(Kind::Subtask, label.as_deref(), at.task.as_deref())?;
         self.push(
             &at,
             Event::Call {
@@ -232,7 +390,7 @@ impl Recorder {
                 method,
                 args,
             },
-        );
+        )?;
         let (caller, state) = match self.sync_caller.take() {
             Some(slot) => (Some(slot), State::Blocked),
             None => (self.current, State::InCall),
@@ -267,29 +425,134 @@ impl Recorder {
             ret: call.result.flatten(),
             time: None,
         };
-        self.push(&call.at, event);
+        self.push(&call.at, event)?;
         self.gamma.close(subtask, &Kind::Subtask)?;
         Ok(())
     }
 
-    // The forwarding code.
+    /// Whether nothing is left to run but new exports: no task is live or about to enter, and
+    /// no call waits for the trace.
+    fn idle(&self) -> bool {
+        self.entering.is_empty()
+            && !self.gamma.bindings().any(|(_, b)| b.kind == Kind::Task)
+            && match &self.mode {
+                Mode::Replay(r) => r.parked.is_empty(),
+                Mode::Record(_) => true,
+            }
+    }
 
-    /// The exports proxy calls an export. Returns the task's label, for [`Recorder::export_ret`].
-    pub fn export(&mut self, method: String, args: Vec<String>) -> Result<String, Error> {
-        let task = self.gamma.open(Kind::Task, None, None)?;
+    /// Rule 2, at the end of a turn: completes the operation of the trace's next line, if the
+    /// host is to complete it, or gives the exports proxy its next export. Nothing in a record.
+    ///
+    /// When the trace has no more guest lines, or the guest is idle and the next one is no
+    /// export, the exports proxy gets `None`: no run reaches the rest, which `finish` reports.
+    fn publish(&mut self) -> Result<(), Error> {
+        let idle = self.idle();
+        let Mode::Replay(r) = &mut self.mode else {
+            return Ok(());
+        };
+        let Some(i) = r.head() else {
+            if let Some(driver) = r.driver.take() {
+                let _ = driver.send(None);
+            }
+            return Ok(());
+        };
+        if idle && !matches!(r.lines[i].event, Event::Export { .. }) {
+            if let Some(driver) = r.driver.take() {
+                let _ = driver.send(None);
+            }
+            return Ok(());
+        }
+        let line = r.lines[i].clone();
+        match line.event {
+            Event::Export { method, args } => {
+                if let Some(driver) = r.driver.take() {
+                    let task = line.task.as_deref().map(unhash);
+                    let export = self.enter(task, method, args)?;
+                    let _ = driver.send(Some(export));
+                }
+            }
+            Event::Deliver { source, ret } => self.resolve(&source, ret),
+            // A poll hit: its result must be there before the poll.
+            Event::Poll {
+                source: Some(source),
+            } => {
+                let ret = match r.lines.get(i + 1).map(|l| &l.event) {
+                    Some(Event::Deliver { source: s, ret }) if *s == source => ret.clone(),
+                    _ => fail!("the trace's poll of {source} is not followed by its delivery"),
+                };
+                self.resolve(&source, ret)
+            }
+            // A call its caller blocks in.
+            Event::Ret { subtask, ret, .. } => self.resolve(&subtask, ret),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Completes the parked call `source` with `ret`, if it is one.
+    fn resolve(&mut self, source: &str, ret: Option<String>) {
+        let label = unhash(source);
+        if let Some(tx) = self.replaying().parked.remove(label) {
+            self.calls.get_mut(label).unwrap().result = Some(ret.clone());
+            let _ = tx.send(ret);
+        }
+    }
+
+    /// Opens the task of an export call, under `label` or a fresh one.
+    fn enter(
+        &mut self,
+        label: Option<&str>,
+        method: String,
+        args: Vec<String>,
+    ) -> Result<Export, Error> {
+        let task = self.gamma.open(Kind::Task, label, None)?;
         let at = At {
             task: Some(task.clone()),
             thread: None,
         };
-        self.push(
-            &at,
-            Event::Export {
-                method: method.clone(),
-                args,
-            },
-        );
-        self.entering.push_back((task.clone(), method));
-        Ok(task)
+        let event = Event::Export {
+            method: method.clone(),
+            args: args.clone(),
+        };
+        self.push(&at, event)?;
+        self.entering.push_back((task.clone(), method.clone()));
+        Ok(Export { task, method, args })
+    }
+
+    // The forwarding code.
+
+    /// The exports proxy calls an export. Returns the task's label, for [`Runtime::export_ret`].
+    pub fn export(&mut self, method: String, args: Vec<String>) -> Result<String, Error> {
+        Ok(self.enter(None, method, args)?.task)
+    }
+
+    /// In a replay, the export the exports proxy is to call next, once the trace reaches it.
+    /// `None` once the trace has no more guest lines, or no run could reach them (see
+    /// [`Runtime::finish`]).
+    pub fn next_export(&mut self) -> Result<Reply<Option<Export>>, Error> {
+        let idle = self.idle();
+        let r = self.replaying();
+        assert!(r.driver.is_none(), "one next_export at a time");
+        match r.peek().cloned() {
+            None => Ok(Reply::Now(None)),
+            Some(line) if idle && !matches!(line.event, Event::Export { .. }) => {
+                Ok(Reply::Now(None))
+            }
+            Some(Line {
+                task,
+                event: Event::Export { method, args },
+                ..
+            }) => {
+                let export = self.enter(task.as_deref().map(unhash), method, args)?;
+                Ok(Reply::Now(Some(export)))
+            }
+            Some(_) => {
+                let (tx, rx) = oneshot::channel();
+                r.driver = Some(tx);
+                Ok(Reply::Later(rx))
+            }
+        }
     }
 
     /// The export of `task` returned `ret` to the exports proxy. The task may still run, until
@@ -299,25 +562,64 @@ impl Recorder {
             task: Some(task.to_string()),
             thread: None,
         };
-        self.push(&at, Event::ExportRet { ret, time: None });
+        self.push(&at, Event::ExportRet { ret, time: None })?;
         // A synchronous export has no hooks: it ends here.
         if let Some(i) = self.entering.iter().position(|(t, _)| t == task) {
             self.entering.remove(i);
             self.gamma.close(task, &Kind::Task)?;
         }
-        Ok(())
+        self.publish()
     }
 
-    /// The imports proxy gets a call of `method`. Returns the subtask's label, for
-    /// [`Recorder::ret`].
+    /// The imports proxy gets a call of `method`, to forward to the host. Returns the subtask's
+    /// label, for [`Runtime::ret`].
     pub fn call(&mut self, method: String, args: Vec<String>) -> Result<String, Error> {
+        assert!(
+            matches!(self.mode, Mode::Record(_)),
+            "a replay calls no host"
+        );
         self.open_call(Some(method), args, true)
+    }
+
+    /// In a replay, the imports proxy gets a call of `method`, which the trace answers: at once
+    /// if its `Ret` is next, and once the replay reaches its delivery otherwise.
+    pub fn replay_call(
+        &mut self,
+        method: String,
+        args: Vec<String>,
+    ) -> Result<Reply<Option<String>>, Error> {
+        let subtask = self.open_call(Some(method), args, true)?;
+        let now = match self.replaying().peek().map(|l| &l.event) {
+            Some(Event::Ret {
+                subtask: s, ret, ..
+            }) if unhash(s) == subtask => Some(ret.clone()),
+            _ => None,
+        };
+        let state = self.calls[&subtask].state;
+        if let Some(ret) = now {
+            self.calls.get_mut(&subtask).unwrap().result = Some(ret.clone());
+            if state == State::InCall {
+                self.returned(&subtask)?;
+            }
+            return Ok(Reply::Now(ret));
+        }
+        let (tx, rx) = oneshot::channel();
+        self.replaying().parked.insert(subtask, tx);
+        // The caller blocks, so its turn ends.
+        if state == State::Blocked {
+            self.publish()?;
+        }
+        Ok(Reply::Later(rx))
     }
 
     /// The host returns `ret` for `subtask`. If the guest is still in the call, it gets the
     /// result at its call site; otherwise when it observes the subtask, or its synchronous
     /// lowering returns.
     pub fn ret(&mut self, subtask: &str, ret: Option<String>) -> Result<(), Error> {
+        assert!(
+            matches!(self.mode, Mode::Record(_)),
+            "a replay calls no host"
+        );
         let Some(call) = self.calls.get_mut(subtask) else {
             fail!("#{subtask} returned, but it is not an open call");
         };
@@ -374,15 +676,18 @@ impl Recorder {
             }
             Op::Wait => {
                 let at = self.at(slot)?;
-                self.push(&at, Event::Wait {});
+                self.push(&at, Event::Wait {})?;
                 self.current = None;
+                self.publish()?;
             }
             Op::Yield => {
                 let at = self.at(slot)?;
-                self.push(&at, Event::Yield {});
+                self.push(&at, Event::Yield {})?;
                 self.current = None;
+                self.publish()?;
             }
-            Op::Poll | Op::SubtaskDrop => {}
+            Op::Poll => self.publish()?,
+            Op::SubtaskDrop => {}
             Op::Lower => fail!("an async lowering has no before hook"),
             Op::Other(name) => fail!("{name} is not supported yet"),
         }
@@ -406,11 +711,12 @@ impl Recorder {
                     EXIT => {
                         self.gamma.close(at.task.as_deref().unwrap(), &Kind::Task)?;
                     }
-                    YIELD => self.push(&at, Event::Yield {}),
-                    WAIT => self.push(&at, Event::Wait {}),
+                    YIELD => self.push(&at, Event::Yield {})?,
+                    WAIT => self.push(&at, Event::Wait {})?,
                     code => fail!("callback code {code} is not supported yet"),
                 }
                 self.current = None;
+                self.publish()?;
             }
             Op::Lower => {
                 self.current = Some(slot);
@@ -426,7 +732,7 @@ impl Recorder {
             }
             Op::Yield => {
                 let at = self.at(slot)?;
-                self.push(&at, Event::Resume {});
+                self.push(&at, Event::Resume {})?;
                 self.current = Some(slot);
             }
             Op::Wait | Op::Poll | Op::SubtaskDrop => {
@@ -486,7 +792,7 @@ impl Recorder {
                     EVENT_NONE => None,
                     _ => Some(format!("#{}", self.source(slot, code, payload.0)?)),
                 };
-                self.push(&at, Event::Poll { source });
+                self.push(&at, Event::Poll { source })?;
                 if code == EVENT_NONE {
                     return Ok(());
                 }
@@ -518,7 +824,7 @@ impl Recorder {
     fn observe(&mut self, slot: Slot, code: u32, p1: u32, p2: u32) -> Result<(), Error> {
         let at = self.at(slot)?;
         if code == EVENT_NONE {
-            self.push(&at, Event::Resume {});
+            self.push(&at, Event::Resume {})?;
             return Ok(());
         }
         let subtask = self.source(slot, code, p1)?;
@@ -538,7 +844,7 @@ impl Recorder {
                 source: format!("#{subtask}"),
                 ret,
             },
-        );
+        )?;
         self.gamma.close(&subtask, &Kind::Subtask)?;
         Ok(())
     }
@@ -561,8 +867,8 @@ mod tests {
     const WAIT_SITE: u32 = 2;
 
     /// An export `run` that calls `get`, and waits.
-    fn recorder() -> Recorder {
-        Recorder::new(vec![
+    fn recorder() -> Runtime {
+        Runtime::record(vec![
             site("lift", &["run"]),
             site("lower", &["get"]),
             site("waitable-set.wait", &[]),

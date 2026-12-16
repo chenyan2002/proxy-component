@@ -469,12 +469,21 @@ under stock Wasmtime with immediate and pending results, waits, polls and callba
 *Status.* The trace schema is the `trace` crate's only format. Γ binds tasks, subtasks and
 threads to their guest handles and thread indices
 ([`crates/gamma`](../crates/gamma/src/lib.rs)).
-[`crates/abi-proxy`](../crates/abi-proxy) records: its `Recorder` takes the hooks and the
-forwarding code's calls and results, and writes the trace in guest observation order. Its
+[`crates/abi-proxy`](../crates/abi-proxy) records and replays with one `Runtime`. It takes
+the hooks and the forwarding code's calls and results. In a record it writes the trace in
+guest observation order. In a replay it checks each line it would write against the trace
+(an `ExportRet` against its task's next line, as the exports proxy sees a return when it is
+scheduled). It answers a call at once if the trace has its `Ret` next, and parks it
+otherwise. At each turn end it applies Rule 2: it completes the parked call the trace
+delivers next, or gives `next-export` its export. If the guest is idle and the trace's next
+line is no export, it ends `next-export`, and `finish` reports the line no run reached. Its
 tests drive a guest with five overlapping exports under Wasmtime 51, with a Rust host playing
 both proxies. They cover results at once and pending, a poll miss, waits, callbacks with and
 without an event, a blocking synchronous call, and a call between two instances of the guest.
-Replay, the generated hook exports and linking into the imports proxy are next.
+Every recorded trace replays to the same results with no host behind `get`, and a trace with
+other arguments or other results fails at the line that differs. Not yet exercised: a poll
+hit, which in a Rust host has no thread switch to complete the parked call before the poll.
+The generated hook exports and linking into the imports proxy are next.
 
 **3. Streams and futures with identity payloads.** Signature views, the slot side of Γ, typed
 observers, deferred capture, `Endpoint`, the arm and publish rules, nested ends.
