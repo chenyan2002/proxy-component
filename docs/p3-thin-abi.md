@@ -204,20 +204,23 @@ The cursor is a position in that sequence, as before.
 The proxy runtime (a Rust module linked into the generated imports proxy) holds:
 
 - the cursor over the preloaded trace, or the recorder sink;
-- **Γ**, one map from labels to bindings of one shape: τ, a proxy side, a guest side, and the
-  task the binding belongs to. A side is filled where it becomes visible, and only the sides
-  that have a number are ever filled:
-  - Resources keep their proxy-side identity only.
-  - Tasks, subtasks and threads are the guest's own objects, so their labels map to the
-    guest's slot alone: the implicit thread's index, the subtask handle, the thread's index.
+- **Γ**, one map from labels to bindings of one shape: τ, one identity, and the task the
+  binding belongs to. The identity is attached where it becomes visible, and is one of:
+  - `ProxyHandle`, for a resource: the proxy's number for it.
+  - `GuestHandle`, for a subtask: its index in the guest instance's handle table.
+  - `Thread`, for a task (its implicit thread) or a thread: its index in the guest instance's
+    thread table. Tasks, subtasks and threads are the guest's own objects.
     The proxies have their own objects for the same calls, numbered in their own tables, and
     nothing relates the two numberings. None is needed. A `Call` is the current turn's, a
     thread is in one call at a time, and the lowering's `after` attaches the handle to its
     thread's open call. The forwarding code keeps the label for the result.
-  - Stream and future ends have both sides, the proxy's handle and the guest's slot, since
-    the proxy holds the peer end in its own table;
+  - A stream or future end's will be a `GuestHandle` too: it is in the same table as a
+    subtask. The proxy's handle for an end is renumbered whenever the end moves between
+    tables, so it names nothing for long. Replay keeps the peer end it owns among the
+    endpoints, by label;
 - **pending operations**: per label, the buffer `(ptr, capacity, observer)` and the attempt;
-- **endpoints** (replay): the proxy's own end of every stream and future, type-erased;
+- **endpoints** (replay): the proxy's own end of every stream and future, type-erased, by
+  label;
 - **parked calls** (replay): async imports the trace says are still pending.
 
 ### Views and slot binding
@@ -231,16 +234,17 @@ record, keeping the layout. Extend it from payloads to **signatures**. A view ha
 flattening as the original, so the adapter passes its own core parameters to the lowered view
 function unchanged. A result in memory is passed as `(retptr, 1)` to a `list<R′>` parameter.
 
-Γ holds both sides of a binding, and each side is filled where it is visible:
+Γ binds an end's label in two steps, as it does a subtask's:
 
-1. In the forwarding code, `Relate` on the real value binds each end's label to the proxy's
-   handle, as today, and notes the call that introduced it.
+1. In the forwarding code, `Relate` on the real value binds each end's label, with no
+   identity yet, and notes the call that introduced it. Replay keeps the proxy's handle among
+   the endpoints.
 2. In the view hook, `Relate` on the view reaches the same ends in the same order. The slot
-   record's leaf attaches the guest slot to that call's next binding that has none.
+   record's leaf attaches the guest handle to that call's next binding that has none.
 
 There is no separate trait and no queue: the half-filled bindings in Γ are the queue. Keying
 them by call keeps overlapping calls apart. A resource leaf in a view is a no-op, because Γ
-knows resources by the proxy side alone. For a pending async import the second step runs at
+knows resources by their proxy number. For a pending async import the second step runs at
 delivery, through the capture path.
 
 ### Traits
@@ -463,7 +467,8 @@ and the export driver. Extend the trace schema with turns and deliveries.
 under stock Wasmtime with immediate and pending results, waits, polls and callbacks.
 
 *Status.* The trace schema is the `trace` crate's only format. Γ binds tasks, subtasks and
-threads to their guest slots ([`gamma::object`](../crates/gamma/src/object.rs)).
+threads to their guest handles and thread indices
+([`crates/gamma`](../crates/gamma/src/lib.rs)).
 [`crates/abi-proxy`](../crates/abi-proxy) records: its `Recorder` takes the hooks and the
 forwarding code's calls and results, and writes the trace in guest observation order. Its
 tests drive a guest with five overlapping exports under Wasmtime 51, with a Rust host playing

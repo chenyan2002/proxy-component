@@ -1,7 +1,7 @@
 use anyhow::Context;
 use clap::Parser;
 use std::path::PathBuf;
-use trace::Logger;
+use trace::{Line, Recorder, Replayer};
 use wasmtime::component::types::{ComponentExtern, ComponentFunc, ComponentItem as CItem};
 use wasmtime::component::wasm_wave::{untyped::UntypedFuncCall, wasm::WasmFunc};
 use wasmtime::component::{Component, HasSelf, Linker, ResourceTable, Val};
@@ -32,15 +32,19 @@ mod bindings {
 pub struct State {
     wasi_ctx: WasiCtx,
     resource_table: ResourceTable,
-    logger: Logger,
+    recorder: Recorder,
+    /// The recorded trace, or the replayed one.
+    trace: Vec<Line>,
+    replayer: Replayer,
     exit_called: bool,
     /// The epoch of `now`.
     start: std::time::Instant,
 }
 impl bindings::proxy::recorder::record::Host for State {
     fn record_args(&mut self, method: Option<String>, args: Vec<String>, is_export: bool) {
-        let call = self.logger.record_args(method, args, is_export);
-        println!("call: {}", call.to_string());
+        let line = self.recorder.args(method, args, is_export);
+        println!("call: {line}");
+        self.trace.push(line);
     }
     fn record_ret(
         &mut self,
@@ -49,21 +53,24 @@ impl bindings::proxy::recorder::record::Host for State {
         is_export: bool,
         time: Option<u64>,
     ) {
-        let call = self.logger.record_ret(method, ret, is_export, time);
-        println!("ret: {}", call.to_string());
+        let _ = method;
+        let line = self.recorder.ret(ret, is_export, time);
+        println!("ret: {line}");
+        self.trace.push(line);
     }
     fn now(&mut self) -> u64 {
         self.start.elapsed().as_nanos() as u64
     }
     fn record_drop(&mut self, handle: String, is_export: bool) {
-        let call = self.logger.record_drop(handle, is_export);
-        println!("call: {}", call.to_string());
+        let line = self.recorder.drop(handle, is_export);
+        println!("call: {line}");
+        self.trace.push(line);
     }
 }
 use bindings::proxy::recorder::replay::{ExportCall, ExportEvent};
 impl bindings::proxy::recorder::replay::Host for State {
     fn replay_export(&mut self) -> Option<ExportEvent> {
-        self.logger.replay_export().map(|event| match event {
+        self.replayer.replay_export().map(|event| match event {
             trace::ExportEvent::Call { method, args } => {
                 ExportEvent::Call(ExportCall { method, args })
             }
@@ -71,13 +78,13 @@ impl bindings::proxy::recorder::replay::Host for State {
         })
     }
     fn export_ret(&mut self, method: String) -> Option<String> {
-        self.logger.export_ret(&method)
+        self.replayer.export_ret(&method)
     }
     fn import_args(&mut self, method: String) -> Vec<String> {
-        self.logger.import_args(&method)
+        self.replayer.import_args(&method)
     }
     fn import_ret(&mut self) -> wasmtime::Result<Option<String>> {
-        match self.logger.import_ret() {
+        match self.replayer.import_ret() {
             trace::ImportRet::Ret(ret) => Ok(ret),
             // `wasi:cli/exit` doesn't return: trap, which `run` treats as the exit.
             trace::ImportRet::Exit(code) => {
@@ -87,7 +94,7 @@ impl bindings::proxy::recorder::replay::Host for State {
         }
     }
     fn import_drop(&mut self) -> String {
-        self.logger.import_drop()
+        self.replayer.import_drop()
     }
 }
 
@@ -115,7 +122,9 @@ pub fn run(args: RunArgs) -> anyhow::Result<()> {
     let mut state = State {
         wasi_ctx: wasi,
         resource_table: ResourceTable::new(),
-        logger: Logger::new(),
+        recorder: Recorder::new(),
+        trace: Vec::new(),
+        replayer: Replayer::default(),
         exit_called: false,
         start: std::time::Instant::now(),
     };
@@ -128,7 +137,7 @@ pub fn run(args: RunArgs) -> anyhow::Result<()> {
             state
         })?;
         let trace = std::fs::read_to_string(path)?;
-        state.logger.load_trace(&trace);
+        state.replayer = Replayer::new(&trace);
     } else {
         bindings::proxy::recorder::record::add_to_linker::<State, HasSelf<State>>(
             &mut linker,
@@ -168,7 +177,7 @@ pub fn run(args: RunArgs) -> anyhow::Result<()> {
             }
         })?;
         if args.trace.is_none() {
-            let trace = store.data().logger.dump_trace();
+            let trace = trace::print(&store.data().trace);
             std::fs::write("trace.out", &trace)?;
         }
     }

@@ -31,9 +31,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 
-use gamma::Gamma;
-use gamma::Kind;
-use gamma::object::{Slot, Space};
+use gamma::{Gamma, Id, Kind, Slot};
 use trace::{Event, Line};
 
 /// What a hook site does, from the rewriter's site list.
@@ -270,7 +268,7 @@ impl Recorder {
             time: None,
         };
         self.push(&call.at, event);
-        self.gamma.close(subtask, Kind::Subtask)?;
+        self.gamma.close(subtask, &Kind::Subtask)?;
         Ok(())
     }
 
@@ -305,7 +303,7 @@ impl Recorder {
         // A synchronous export has no hooks: it ends here.
         if let Some(i) = self.entering.iter().position(|(t, _)| t == task) {
             self.entering.remove(i);
-            self.gamma.close(task, Kind::Task)?;
+            self.gamma.close(task, &Kind::Task)?;
         }
         Ok(())
     }
@@ -336,10 +334,7 @@ impl Recorder {
         let Some(s) = self.sites.get(site as usize) else {
             fail!("no hook site {site}");
         };
-        let slot = Slot {
-            instance: s.instance,
-            index: thread,
-        };
+        let slot = Slot::new(s.instance, thread);
         Ok((s.clone(), slot))
     }
 
@@ -366,7 +361,7 @@ impl Recorder {
                     }
                     task
                 };
-                self.gamma.attach(&task, Kind::Task, slot)?;
+                self.gamma.attach(&task, &Kind::Task, Id::Thread(slot))?;
                 self.current = Some(slot);
             }
             Op::Callback => {
@@ -409,7 +404,7 @@ impl Recorder {
                 let at = self.at(slot)?;
                 match result & 0xf {
                     EXIT => {
-                        self.gamma.close(at.task.as_deref().unwrap(), Kind::Task)?;
+                        self.gamma.close(at.task.as_deref().unwrap(), &Kind::Task)?;
                     }
                     YIELD => self.push(&at, Event::Yield {}),
                     WAIT => self.push(&at, Event::Wait {}),
@@ -459,11 +454,8 @@ impl Recorder {
             RETURNED => self.returned(&subtask),
             STARTED => {
                 self.calls.get_mut(&subtask).unwrap().state = State::Started;
-                let handle = Slot {
-                    instance: caller.instance,
-                    index: handle,
-                };
-                self.gamma.attach(&subtask, Kind::Subtask, handle)?;
+                let handle = Id::GuestHandle(Slot::new(caller.instance, handle));
+                self.gamma.attach(&subtask, &Kind::Subtask, handle)?;
                 Ok(())
             }
             _ => fail!("subtask state {state} is not supported yet"),
@@ -509,11 +501,10 @@ impl Recorder {
         if code != EVENT_SUBTASK {
             fail!("event code {code} is not supported yet");
         }
-        let handle = Slot {
-            instance: slot.instance,
-            index,
-        };
-        match self.gamma.by_slot(Space::Handle, handle) {
+        match self
+            .gamma
+            .by_id(Id::GuestHandle(Slot::new(slot.instance, index)))
+        {
             Some(label) => Ok(label.to_string()),
             None => fail!(
                 "the guest got an event of handle {index} in instance {}, which is no subtask the trace knows",
@@ -548,7 +539,7 @@ impl Recorder {
                 ret,
             },
         );
-        self.gamma.close(&subtask, Kind::Subtask)?;
+        self.gamma.close(&subtask, &Kind::Subtask)?;
         Ok(())
     }
 }

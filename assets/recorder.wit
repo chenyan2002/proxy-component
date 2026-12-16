@@ -17,9 +17,9 @@ interface %record {
 interface replay {
   record export-call { method: string, args: list<string> }
   variant export-event {
-    /// ExportArgs: the export to call and its arguments.
+    /// Export: the export to call and its arguments.
     call(export-call),
-    /// ExportDrop: the dropped handle value, e.g. "#session-2".
+    /// HostDrop: the dropped handle value, e.g. "#session-2".
     drop(string),
   }
 
@@ -27,12 +27,12 @@ interface replay {
   replay-export: func() -> option<export-event>;
   /// Takes the ExportRet of `method`; `none` if the export returns nothing.
   export-ret: func(method: string) -> option<string>;
-  /// Takes the ImportArgs of `method`.
+  /// Takes the Call of `method`.
   import-args: func(method: string) -> list<string>;
-  /// Takes the ImportRet of the last import-args; `none` if the import returns nothing.
+  /// Takes the Ret of the last import-args; `none` if the import returns nothing.
   /// After `wasi:cli/exit` it doesn't return.
   import-ret: func() -> option<string>;
-  /// Takes the next ImportDrop and returns its handle value, e.g. "#counter-1".
+  /// Takes the next GuestDrop and returns its handle value, e.g. "#counter-1".
   import-drop: func() -> string;
 }
 

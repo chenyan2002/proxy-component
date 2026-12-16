@@ -46,14 +46,14 @@ Replay, fuzz and dialog play the host. Record sits between the real host and the
 
 | Term | Meaning |
 |---|---|
-| τ | What a label is bound to, its kind: a resource type of the guest's world (its owner and its qualified WIT name), or `task`, `subtask` or `thread`. |
+| τ | What a label is bound to, its kind: a resource type of the guest's world (its owner and its qualified WIT name), or one of the guest's objects, `task`, `subtask` or `thread`. |
 | owner(τ) | For a resource type, `Host` if τ is in an interface the guest imports, `Guest` if in one it exports. The owner creates and destroys the resources of τ. |
 | handle value | A value of handle type in the trace: `#L` (own) or `#borrow-L` (borrow). |
 | label L | The variable a handle value refers to. `#c` and `#borrow-c` both refer to `c`. |
 | sender S | The side that sends a trace entry's values: the guest for `Call`, `ExportRet` and `GuestDrop`, the host for `Ret`, `Deliver`, `Export` and `HostDrop`. |
-| identity ι | What names a resource in the run: the proxy's number for it, the same for both sides. Among live resources of the same type, `ι` names one resource. |
-| slot σ | What names an object in the run: its index in one of the guest's instances, a thread index for a task (its implicit thread) or a thread, a handle for a subtask. Among live bindings, `σ` names one object. |
+| identity ι | What names a bound thing in the run, one of three. A **proxy handle**, for a resource: the proxy's number for it. A **guest handle**, for a subtask: its index in a guest instance's handle table, as for a stream or future end. A **thread index**, for a task (its implicit thread) or a thread: its index in a guest instance's thread table. A guest handle or thread index names one live binding. A proxy handle names one resource of its type, which has two labels if the host sent it twice. |
 | task T | The guest's side of one export call. A subtask or thread runs in one, and a lend is made to one. |
+| object | A task, subtask or thread: the guest's own, numbered in its tables, and never in a value. |
 | occurrence | A resource crossing the boundary inside a value: its type, own or borrow, its label (how the trace names it) and its identity (the resource in the run). Written `(#L, ι) : τ` or `(#borrow-L, ι) : borrow<τ>`. |
 
 Both parts of a resource type matter. Its name tells apart resources of the same owner,
@@ -64,20 +64,17 @@ the imported and exported copies of one interface, which have the same name.
 
 ```
 Γ ::= ·
-    | Γ, L : τ = ι          bound: held by the side that is not owner(τ)
-    | Γ, L : &τ = ι @ T     lent: owner(τ) = Host lent it to the guest's task T, until T returns
-    | Γ, L : κ = σ          an object of kind κ (task, subtask, thread) in the guest's slot σ
-    | Γ, L : κ = σ @ T      a subtask or thread, of the task T it runs in
+    | Γ, L : τ = ι          a resource held by the side that is not owner(τ), or a task
+    | Γ, L : &τ = ι @ T     a resource that owner(τ) = Host lent to the guest's task T, until T returns
+    | Γ, L : τ = ι @ T      a subtask or thread, of the task T it runs in
 ```
 
-Every binding has one shape: its kind τ, an identity on each side that numbers it, and the task
-`@ T` it belongs to. A resource has a proxy side only, ι; an object has a guest side only, σ; a
-stream or future end will have both. A side is filled where it becomes visible, so an identity
-may not be known yet, written `?`:
+Every binding has one shape: its kind τ, its identity ι, and the task `@ T` it belongs to. The
+identity is attached where it becomes visible, so it may not be known yet, written `ι = ?`:
 
 - Elab binds `L : τ = ?` before the resource is made, and its identity is attached once it is.
-- An object is bound `L : κ = ?` when the forwarding code sees its call, and its slot is
-  attached when a hook first sees it. A subtask that returns at once never gets one.
+- An object is bound `L : τ = ?` when the forwarding code sees its call, and its guest handle
+  or thread index is attached when a hook first sees it. A subtask that returns at once never gets one.
 
 Further:
 
@@ -151,30 +148,44 @@ The remaining cases have no rule, so they are errors:
 - a move of a lent label;
 - a use of a label whose resource isn't made yet (`L : τ = ?`).
 
+When Elab makes a new resource, its Bind concludes `L : τ = ?` instead, and leaves ι to Attach
+below.
+
+### Identities
+
+An identity is attached after its label is bound, whatever τ, and keeps the binding's `@ T` if
+it has one:
+
+```
+         Γ = Γ₀, L : τ = ? @ T    ι fits τ    ι is the guest's ⇒ ι ∉ Γ₀
+Attach ─────────────────────────────────────────────────────────
+         Γ ⊢ attach L = ι ⊣ Γ₀, L : τ = ι @ T
+```
+
+ι fits τ when it is a proxy handle for a resource, a guest handle for a subtask, and a thread
+index for a task or thread. The guest's identities are unique because it reuses a thread index
+or a handle only once its object is gone. So a hook's `(instance, thread index)` names one live task or thread, and through `@ T`
+the task every entry runs in. Proxy handles are not: Bind may give one resource a second label.
+
 ### Object rules
 
 Objects never occur in values. The trace names them in its own fields, the `task` of every
 entry and the `subtask` of a call, and the proxy runtime applies these rules directly:
 
 ```
-         L ∉ dom(Γ)    (κ = task, no T;  κ = subtask or thread, T : task ∈ Γ)
+         L ∉ dom(Γ)    (τ = task, no T;  τ = subtask or thread, T : task ∈ Γ)
 Open   ───────────────────────────────────────────────────────────────────────
-         Γ ⊢ open L : κ @ T ⊣ Γ, L : κ = ? @ T
+         Γ ⊢ open L : τ @ T ⊣ Γ, L : τ = ? @ T
 
-         Γ = Γ₀, L : κ = ? @ T    σ is no slot in Γ₀, in κ's space
-Attach ───────────────────────────────────────────────────────────
-         Γ ⊢ attach L = σ ⊣ Γ₀, L : κ = σ @ T
-
-         Γ = Γ₀, L : κ = σ? @ T
-Close  ────────────────────────
+         Γ = Γ₀, L : τ = ι @ T    τ is an object
+Close  ──────────────────────────────────────────   ι may be ?
          Γ ⊢ close L ⊣ Γ₀
 ```
 
 A task is opened by its `Export` and closed at its exit, which can come after its `ExportRet`.
 A subtask is opened by its `Call` and closed by its `Ret` or `Deliver`. A thread is opened at
-its creation and closed at its exit. Slots are unique because the guest reuses a thread index
-or a handle only once its object is gone. So a hook's `(instance, thread index)` names one live
-task or thread, and through `@ T` the task every entry runs in.
+its creation and closed at its exit. When the identity is known at once, as a spawned thread's
+index is, Open and Attach are one step.
 
 ### Modes
 
@@ -185,7 +196,7 @@ of an occurrence is an input (⁺, known when a rule is applied) or an output (�
 |---|---|---|---|
 | **Check** | ⁺ from the trace | ⁺ from the run | At most one: every premise is a test, and no answer is a divergence |
 | **Synth** | ⁻ from Γ | ⁺ from the run | Move, Borrow: exactly one. Bind, Lend: any free label |
-| **Elab** | ⁺ from the trace, or chosen | ⁻ from Γ(L), or a new resource | At most one, once L is known |
+| **Elab** | ⁺ from the trace, or chosen | ⁻ from Γ(L), or a new resource, attached to L | At most one, once L is known |
 
 Each tool runs one mode for the values the guest sends (import arguments, export results,
 `GuestDrop`) and one for the values the host sends (import results, export arguments,
@@ -275,7 +286,8 @@ T-Trace  ──────────   for any Γ (affine)
 
 ## Future work
 
-- **P3 futures and streams** are labeled like resources, and follow the same linear rules.
-  Their ends have both sides: the proxy's handle and the guest's slot.
+- **P3 futures and streams** are labeled like resources, and follow the same linear rules. An
+  end is named by its guest handle, as a subtask is: the proxy's handle for it is
+  renumbered whenever the end moves between tables.
 - **The synchronous pipeline** reaches Γ through `proxy:util/gamma`, which names no task. It
   makes one export call at a time, and lends for that call.

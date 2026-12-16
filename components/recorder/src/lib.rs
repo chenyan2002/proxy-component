@@ -10,23 +10,26 @@ mod bindings {
     });
 }
 
-use trace::Logger;
+use trace::{Recorder, Replayer};
 struct Component;
+thread_local! {
+    /// Names the tasks and subtasks of what is recorded.
+    static RECORDER: RefCell<Recorder> = RefCell::new(Recorder::new());
+}
 impl bindings::exports::proxy::recorder::record::Guest for Component {
     fn record_args(method: Option<String>, args: Vec<String>, is_export: bool) {
-        let mut logger = Logger::new();
-        let call = logger.record_args(method, args, is_export);
-        emit(&call);
+        emit(&RECORDER.with_borrow_mut(|r| r.args(method, args, is_export)));
     }
-    fn record_ret(method: Option<String>, ret: Option<String>, is_export: bool, time: Option<u64>) {
-        let mut logger = Logger::new();
-        let call = logger.record_ret(method, ret, is_export, time);
-        emit(&call);
+    fn record_ret(
+        _method: Option<String>,
+        ret: Option<String>,
+        is_export: bool,
+        time: Option<u64>,
+    ) {
+        emit(&RECORDER.with_borrow_mut(|r| r.ret(ret, is_export, time)));
     }
     fn record_drop(handle: String, is_export: bool) {
-        let mut logger = Logger::new();
-        let call = logger.record_drop(handle, is_export);
-        emit(&call);
+        emit(&RECORDER.with_borrow_mut(|r| r.drop(handle, is_export)));
     }
     fn now() -> u64 {
         now_ns()
@@ -46,8 +49,8 @@ fn now_ns() -> u64 {
 gamma::export_gamma!(Component, bindings::exports::proxy::util::gamma);
 
 #[cfg(not(feature = "fastly"))]
-fn emit(call: &trace::FuncCall) {
-    println!("{}", serde_json::to_string(call).unwrap());
+fn emit(line: &trace::Line) {
+    println!("{}", trace::json(line));
 }
 
 /// Writes each event to the service's `proxy-trace` log endpoint (any provider), as
@@ -57,7 +60,7 @@ fn emit(call: &trace::FuncCall) {
 /// order: `id` (`FASTLY_TRACE_ID`) and `seq` put each request's trace back together. Falls back
 /// to stdout if the endpoint can't be opened.
 #[cfg(feature = "fastly")]
-fn emit(call: &trace::FuncCall) {
+fn emit(line: &trace::Line) {
     use fastly_sys::service_0_1::fastly::compute::log::Endpoint;
     struct Sink {
         endpoint: Option<Endpoint>,
@@ -72,7 +75,7 @@ fn emit(call: &trace::FuncCall) {
         });
     }
     SINK.with_borrow_mut(|sink| {
-        let line = serde_json::json!({ "id": sink.id, "seq": sink.seq, "event": call }).to_string();
+        let line = serde_json::json!({ "id": sink.id, "seq": sink.seq, "event": line }).to_string();
         sink.seq += 1;
         match &sink.endpoint {
             Some(endpoint) => endpoint.write(line.as_bytes()),
@@ -83,7 +86,7 @@ fn emit(call: &trace::FuncCall) {
 
 use std::cell::RefCell;
 thread_local! {
-    static TRACE: RefCell<Option<Logger>> = RefCell::new(None);
+    static TRACE: RefCell<Option<Replayer>> = RefCell::new(None);
 }
 
 fn load_trace() {
@@ -93,15 +96,13 @@ fn load_trace() {
             use std::io::Read;
             let mut input = String::new();
             std::io::stdin().read_to_string(&mut input).unwrap();
-            let mut logger = Logger::new();
-            logger.load_trace(&input);
-            *v = Some(logger);
+            *v = Some(Replayer::new(&input));
         });
     }
 }
 
 use bindings::exports::proxy::recorder::replay::{ExportCall, ExportEvent};
-fn with_trace<R>(f: impl FnOnce(&mut Logger) -> R) -> R {
+fn with_trace<R>(f: impl FnOnce(&mut Replayer) -> R) -> R {
     load_trace();
     TRACE.with_borrow_mut(|v| f(v.as_mut().unwrap()))
 }

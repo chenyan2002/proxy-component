@@ -2,20 +2,26 @@
 //!
 //! A label names one thing that crosses the boundary between the guest and the host, from when
 //! it first crosses until it is consumed: a resource, or one of the guest's Component Model
-//! objects, a task, subtask or thread (see [`object`]). After that the label is free again.
+//! objects, a task, subtask or thread. After that the label is free again.
 //!
-//! Every binding has the same shape, a [`Binding`]: its [`Kind`] τ, its identity on each side that
-//! numbers it, and the task it belongs to. A side is filled where it becomes visible, so a
-//! binding can be made before its identities are known:
+//! Every binding has the same shape, a [`Binding`]: its [`Kind`] τ, its identity [`Id`], and
+//! the task it belongs to. The identity is the one number that names the thing in the run, in
+//! the numbering of the side that sees it whole:
 //!
-//! | τ | Proxy side | Guest side | Scope |
-//! | --- | --- | --- | --- |
-//! | resource | its identity, once made | none | lent: the task it is lent to |
-//! | task, subtask, thread | none | its slot in the guest's tables | subtask, thread: its task |
+//! | τ | Identity | Scope |
+//! | --- | --- | --- |
+//! | resource | [`Id::ProxyHandle`], the proxy's number for it | lent: the task it is lent to |
+//! | subtask | [`Id::GuestHandle`], in the guest's handle table | its task |
+//! | task, thread | [`Id::Thread`], a thread index in the guest | a thread: its task |
 //!
-//! Stream and future ends will have both sides. A guest slot is unique among live bindings, as
-//! the guest reuses a slot only after its object is gone. A proxy identity is not: a host that
-//! sends one resource twice binds two labels to it.
+//! A subtask is a handle like a stream or future end, in the same table; it only never occurs
+//! in a value. The guest's objects have no proxy number: the proxies have objects of their own
+//! for the same calls, in their own tables, and nothing relates the two numberings. A binding
+//! can be made before its identity is known, which is then attached where it becomes visible:
+//! a resource once made, an object when a hook first sees it.
+//!
+//! A guest slot is unique among live bindings, as the guest reuses one only after its object is
+//! gone. A proxy number is not: a host that sends one resource twice binds two labels to it.
 //!
 //! On top of the bindings, resources follow rules. [`Rule::of`] picks the rule for an
 //! occurrence, and [`Gamma::relate`] and [`Gamma::elab`] apply it in the three modes (Check,
@@ -27,9 +33,6 @@
 //! a borrow (see [`handle`] and [`split_handle`]).
 use std::collections::BTreeMap;
 use std::fmt;
-
-pub mod object;
-use object::{Place, Slot};
 
 /// Whose resource it is: `Host` for a type in an interface the guest imports, `Guest` for one
 /// in an interface it exports. The owner creates and destroys the resources of its types.
@@ -67,8 +70,7 @@ impl fmt::Display for ResourceType {
     }
 }
 
-/// τ: what a label is bound to, a resource or one of the guest's Component Model objects (see
-/// [`object`]).
+/// τ: what a label is bound to, a resource or one of the guest's Component Model objects.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Kind {
     Resource(ResourceType),
@@ -109,6 +111,68 @@ impl From<ResourceType> for Kind {
 impl fmt::Display for Kind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.prefix())
+    }
+}
+
+impl Kind {
+    /// Whether `id` can name a binding of this kind.
+    pub fn fits(&self, id: &Id) -> bool {
+        matches!(
+            (self, id),
+            (Kind::Resource(_), Id::ProxyHandle(_))
+                | (Kind::Subtask, Id::GuestHandle(_))
+                | (Kind::Task | Kind::Thread, Id::Thread(_))
+        )
+    }
+}
+
+/// An index in one of a guest instance's tables. `instance` is the instance number the
+/// rewriter gives the hook site.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Slot {
+    pub instance: u32,
+    pub index: u32,
+}
+
+impl Slot {
+    pub fn new(instance: u32, index: u32) -> Self {
+        Slot { instance, index }
+    }
+}
+
+/// What names a bound thing in the run.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Id {
+    /// A resource, by the proxy's handle for it: its number, the same for both sides.
+    ProxyHandle(u32),
+    /// A subtask, by its index in the guest's handle table, as a stream or future end will be.
+    GuestHandle(Slot),
+    /// A task (by its implicit thread) or a thread, by its thread index, as `thread.index`
+    /// returns it.
+    Thread(Slot),
+}
+
+impl Id {
+    /// The guest slot, if the guest numbers it.
+    pub fn slot(&self) -> Option<Slot> {
+        match self {
+            Id::ProxyHandle(_) => None,
+            Id::GuestHandle(slot) | Id::Thread(slot) => Some(*slot),
+        }
+    }
+}
+
+impl fmt::Display for Id {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Id::ProxyHandle(id) => write!(f, "the proxy's handle {id}"),
+            Id::GuestHandle(Slot { instance, index }) => {
+                write!(f, "the guest's handle {index} in instance {instance}")
+            }
+            Id::Thread(Slot { instance, index }) => {
+                write!(f, "the guest's thread {index} in instance {instance}")
+            }
+        }
     }
 }
 
@@ -185,20 +249,18 @@ pub fn split_handle(handle: &str) -> (bool, &str) {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Elaborated {
     /// Bind or Lend: `label` is now bound, with no identity yet. The caller makes the resource,
-    /// and then gives its identity with [`Gamma::attach_proxy`].
+    /// and then gives its identity to [`Gamma::attach`].
     New { label: String, scoped: bool },
     /// Move or Borrow: the identity of the resource bound to the label, which Move unbound.
     Existing(u32),
 }
 
-/// `L : τ`, with its identities so far.
+/// `L : τ = ι`, or `L : τ` while ι is not known yet.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Binding {
     pub kind: Kind,
-    /// The proxy's identity: a resource's, once made.
-    pub proxy: Option<u32>,
-    /// The guest's slot: an object's, once a hook has seen it.
-    pub guest: Option<Slot>,
+    /// Its identity, once known.
+    pub id: Option<Id>,
     /// The task it belongs to: the one a resource is lent to, or the one a subtask or thread
     /// runs in.
     pub scope: Option<String>,
@@ -208,30 +270,13 @@ impl Binding {
     fn new(kind: Kind, scope: Option<&str>) -> Self {
         Binding {
             kind,
-            proxy: None,
-            guest: None,
+            id: None,
             scope: scope.map(str::to_string),
         }
     }
     /// A resource lent for its scope, `L : &τ`.
     pub fn lent(&self) -> bool {
         matches!(self.kind, Kind::Resource(_)) && self.scope.is_some()
-    }
-}
-
-/// One side of a binding, for errors.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum Side {
-    Proxy(u32),
-    Guest(Place),
-}
-
-impl fmt::Display for Side {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Side::Proxy(id) => write!(f, "the proxy's identity {id}"),
-            Side::Guest(place) => write!(f, "{place}"),
-        }
     }
 }
 
@@ -281,14 +326,10 @@ pub enum Error {
         kind: Kind,
         sender: Sender,
     },
-    /// A side of the binding is given twice.
-    Attached { label: String, side: Side },
+    /// The binding is given a second identity.
+    Attached { label: String, id: Id },
     /// The binding is given a guest slot that another live binding has.
-    Taken {
-        label: String,
-        side: Side,
-        by: String,
-    },
+    Taken { label: String, id: Id, by: String },
 }
 
 impl fmt::Display for Error {
@@ -365,11 +406,11 @@ impl fmt::Display for Error {
                     kind.name()
                 )
             }
-            Error::Attached { label, side } => {
-                write!(f, "#{label} already has its side, and is given {side}")
+            Error::Attached { label, id } => {
+                write!(f, "#{label} already has its identity, and is given {id}")
             }
-            Error::Taken { label, side, by } => {
-                write!(f, "#{label} is given {side}, which is #{by}'s")
+            Error::Taken { label, id, by } => {
+                write!(f, "#{label} is given {id}, which is #{by}'s")
             }
         }
     }
@@ -463,6 +504,84 @@ impl Gamma {
             .map(|(label, binding)| (label.as_str(), binding))
     }
 
+    /// Binds a new `label` of `kind`, with no identity yet: Synth (`label` is `None`) takes a
+    /// fresh one, e.g. `subtask-3`; Check and Elab take the trace's, which must be free. A
+    /// subtask or thread runs in `task`, which must be a live task; a task runs in none.
+    /// Returns the label. Resources are bound by their rules instead.
+    pub fn open(
+        &mut self,
+        kind: Kind,
+        label: Option<&str>,
+        task: Option<&str>,
+    ) -> Result<String, Error> {
+        assert!(
+            !matches!(kind, Kind::Resource(_)),
+            "a resource is bound by its rules"
+        );
+        assert_eq!(
+            kind == Kind::Task,
+            task.is_none(),
+            "only a task runs in no task"
+        );
+        if let Some(task) = task {
+            self.get(task, &Kind::Task)?;
+        }
+        let label = match label {
+            Some(label) => label.to_string(),
+            None => self.fresh(&kind),
+        };
+        self.insert(&label, Binding::new(kind, task))?;
+        Ok(label)
+    }
+
+    /// Gives `label`, of `kind`, its identity `id`, once: a resource's proxy number once it is
+    /// made, an object's slot once a hook sees it. A slot must be no other live binding's: the
+    /// guest reuses a thread index or a handle only after its object is gone.
+    pub fn attach(&mut self, label: &str, kind: &Kind, id: Id) -> Result<(), Error> {
+        assert!(kind.fits(&id), "{id} is no identity of a {kind}");
+        if self.get(label, kind)?.id.is_some() {
+            return Err(Error::Attached {
+                label: label.to_string(),
+                id,
+            });
+        }
+        if id.slot().is_some()
+            && let Some(by) = self.by_id(id)
+        {
+            return Err(Error::Taken {
+                label: label.to_string(),
+                id,
+                by: by.to_string(),
+            });
+        }
+        self.bindings.get_mut(label).unwrap().id = Some(id);
+        Ok(())
+    }
+
+    /// The live binding the guest numbers `id`. A proxy handle may name two (see `label_of`).
+    pub fn by_id(&self, id: Id) -> Option<&str> {
+        self.find(|b| b.id == Some(id))
+    }
+
+    /// The task, and the spawned thread if it is one, that the guest's thread `slot` runs: what
+    /// a hook's `thread` names. `None` if no live task or thread has the slot.
+    pub fn running(&self, slot: Slot) -> Option<(&str, Option<&str>)> {
+        let label = self.by_id(Id::Thread(slot))?;
+        let binding = &self.bindings[label];
+        match binding.kind {
+            Kind::Task => Some((label, None)),
+            Kind::Thread => Some((binding.scope.as_deref().unwrap(), Some(label))),
+            _ => unreachable!("only a task or thread has a thread index"),
+        }
+    }
+
+    /// Consumes `label`, which must be live at `kind`, and returns its binding. A resource's
+    /// rules consume it instead, by Move.
+    pub fn close(&mut self, label: &str, kind: &Kind) -> Result<Binding, Error> {
+        self.get(label, kind)?;
+        Ok(self.bindings.remove(label).unwrap())
+    }
+
     /// Ends `task`'s lends: removes the resources lent to it, `Γ ∖ lent(Γ)`. Its subtasks and
     /// threads stay: the task may run on after it returns.
     pub fn end_lends(&mut self, task: &str) {
@@ -482,28 +601,18 @@ impl Gamma {
         scope: Option<&str>,
     ) -> Result<(), Error> {
         let mut binding = Binding::new(Kind::Resource(ty.clone()), scope);
-        binding.proxy = Some(id);
+        binding.id = Some(Id::ProxyHandle(id));
         self.insert(label, binding)
-    }
-
-    /// The identity `id` of the resource that Elab bound `label` to, once the caller made it.
-    pub fn attach_proxy(&mut self, label: &str, ty: &ResourceType, id: u32) -> Result<(), Error> {
-        let binding = self.get(label, &Kind::Resource(ty.clone()))?;
-        if binding.proxy.is_some() {
-            return Err(Error::Attached {
-                label: label.to_string(),
-                side: Side::Proxy(id),
-            });
-        }
-        self.bindings.get_mut(label).unwrap().proxy = Some(id);
-        Ok(())
     }
 
     /// The identity of a resource binding.
     fn made(label: &str, binding: &Binding) -> Result<u32, Error> {
-        binding.proxy.ok_or_else(|| Error::Unmade {
-            label: label.to_string(),
-        })
+        match binding.id {
+            Some(Id::ProxyHandle(id)) => Ok(id),
+            _ => Err(Error::Unmade {
+                label: label.to_string(),
+            }),
+        }
     }
 
     /// Move: removes `L : τ = id`, which must not be lent, and returns `id`. Private, so that
@@ -554,7 +663,9 @@ impl Gamma {
     /// twice binds two labels to one identity; the first label, in order, is returned. The two
     /// handles are indistinguishable to the host, so either is right.
     pub fn label_of(&self, ty: &ResourceType, id: u32) -> Option<&str> {
-        self.find(|b| b.proxy == Some(id) && matches!(&b.kind, Kind::Resource(t) if t == ty))
+        self.find(|b| {
+            b.id == Some(Id::ProxyHandle(id)) && matches!(&b.kind, Kind::Resource(t) if t == ty)
+        })
     }
 
     /// Check (`expected`, the trace's handle value) or Synth (`None`) of an occurrence that
@@ -617,7 +728,7 @@ impl Gamma {
     /// `handle`, e.g. `c` or `borrow-c`, from the trace or chosen by the tool. Move and Borrow
     /// return the identity bound to the label, and Move unbinds it. Bind and Lend bind the
     /// label, which must be free, with no identity yet: the caller makes the resource and
-    /// gives its identity to [`Gamma::attach_proxy`]. On an error, Γ is unchanged.
+    /// gives its identity to [`Gamma::attach`]. On an error, Γ is unchanged.
     pub fn elab(
         &mut self,
         handle: &str,
@@ -675,7 +786,7 @@ impl Gamma {
         self.bindings
             .iter()
             .filter(|(_, b)| {
-                matches!(&b.kind, Kind::Resource(t) if t == ty) && !b.lent() && b.proxy.is_some()
+                matches!(&b.kind, Kind::Resource(t) if t == ty) && !b.lent() && b.id.is_some()
             })
             .map(|(label, _)| label.as_str())
             .collect()
@@ -1046,10 +1157,11 @@ mod tests {
             g.lookup("c", &counter()),
             Err(Error::Unmade { label: "c".into() })
         );
-        g.attach_proxy("c", &counter(), 1).unwrap();
+        g.attach("c", &counter().into(), Id::ProxyHandle(1))
+            .unwrap();
         assert_eq!(g.lookup("c", &counter()), Ok(1));
         assert!(matches!(
-            g.attach_proxy("c", &counter(), 2),
+            g.attach("c", &counter().into(), Id::ProxyHandle(2)),
             Err(Error::Attached { .. })
         ));
         // Lend, for the task.
@@ -1140,9 +1252,146 @@ mod tests {
         g.bind("a", &counter(), 1, Some(T)).unwrap();
         let all: Vec<_> = g
             .bindings()
-            .map(|(l, b)| (l, b.proxy, b.scope.as_deref()))
+            .map(|(l, b)| (l, b.id, b.scope.as_deref()))
             .collect();
-        assert_eq!(all, vec![("a", Some(1), Some(T)), ("b", Some(2), None)]);
+        assert_eq!(
+            all,
+            vec![
+                ("a", Some(Id::ProxyHandle(1)), Some(T)),
+                ("b", Some(Id::ProxyHandle(2)), None)
+            ]
+        );
+    }
+
+    // Objects.
+
+    #[test]
+    fn a_task_s_calls_and_threads_run_in_it() {
+        let mut g = Gamma::new();
+        let task = g.open(Kind::Task, None, None).unwrap();
+        assert_eq!(task, "task-1");
+        g.attach(&task, &Kind::Task, Id::Thread(Slot::new(0, 1)))
+            .unwrap();
+        let sub = g.open(Kind::Subtask, None, Some(&task)).unwrap();
+        let thread = g.open(Kind::Thread, None, Some(&task)).unwrap();
+        assert_eq!((sub.as_str(), thread.as_str()), ("subtask-1", "thread-1"));
+        g.attach(&thread, &Kind::Thread, Id::Thread(Slot::new(0, 2)))
+            .unwrap();
+        // A subtask's handle and a thread index of the same number don't meet.
+        g.attach(&sub, &Kind::Subtask, Id::GuestHandle(Slot::new(0, 2)))
+            .unwrap();
+        assert_eq!(g.running(Slot::new(0, 1)), Some(("task-1", None)));
+        assert_eq!(
+            g.running(Slot::new(0, 2)),
+            Some(("task-1", Some("thread-1")))
+        );
+        assert_eq!(g.running(Slot::new(1, 1)), None);
+        assert_eq!(g.by_id(Id::GuestHandle(Slot::new(0, 2))), Some("subtask-1"));
+        // The slots are free once their objects are gone.
+        let closed = g.close(&thread, &Kind::Thread).unwrap();
+        assert_eq!(closed.scope.as_deref(), Some("task-1"));
+        assert_eq!(g.running(Slot::new(0, 2)), None);
+        let t2 = g.open(Kind::Thread, None, Some(&task)).unwrap();
+        g.attach(&t2, &Kind::Thread, Id::Thread(Slot::new(0, 2)))
+            .unwrap();
+        assert_eq!(t2, "thread-2");
+    }
+
+    #[test]
+    fn a_subtask_that_returns_at_once_has_no_guest_slot() {
+        let mut g = Gamma::new();
+        let task = g.open(Kind::Task, None, None).unwrap();
+        let sub = g.open(Kind::Subtask, None, Some(&task)).unwrap();
+        let closed = g.close(&sub, &Kind::Subtask).unwrap();
+        assert_eq!(closed.id, None);
+    }
+
+    #[test]
+    fn trace_labels_are_names() {
+        let mut g = Gamma::new();
+        let task = g.open(Kind::Task, Some("a"), None).unwrap();
+        g.open(Kind::Subtask, Some("b"), Some(&task)).unwrap();
+        assert_eq!(
+            g.open(Kind::Subtask, Some("b"), Some(&task)),
+            Err(Error::AlreadyBound { label: "b".into() })
+        );
+        // A label of the fresh form advances its kind's counter only.
+        g.open(Kind::Subtask, Some("subtask-4"), Some(&task))
+            .unwrap();
+        assert_eq!(
+            g.open(Kind::Subtask, None, Some(&task)).unwrap(),
+            "subtask-5"
+        );
+        assert_eq!(g.open(Kind::Task, None, None).unwrap(), "task-1");
+    }
+
+    #[test]
+    fn objects_and_resources_share_the_namespace() {
+        let mut g = Gamma::new();
+        let task = ResourceType::new(Owner::Host, "foo:bar/x.task");
+        g.bind("task-1", &task, 1, None).unwrap();
+        // The same prefix shares a counter, so fresh labels never meet.
+        assert_eq!(g.open(Kind::Task, None, None).unwrap(), "task-2");
+        assert_eq!(
+            g.bind("task-2", &task, 2, None),
+            Err(Error::AlreadyBound {
+                label: "task-2".into()
+            })
+        );
+        let relate = g.relate(&task, 3, false, Sender::Host, None, "task-2");
+        assert_eq!(relate.unwrap(), "task-3");
+        let err = g.elab("task-2", &task, false, "task-2").unwrap_err();
+        assert_eq!(
+            err,
+            Error::AlreadyBound {
+                label: "task-2".into()
+            }
+        );
+        // A resource label is not an object, nor the reverse.
+        assert_eq!(
+            g.close("task-1", &Kind::Task).unwrap_err().to_string(),
+            "#task-1 is a foo:bar/x.task, used as a task"
+        );
+    }
+
+    #[test]
+    fn misuses_are_errors() {
+        let mut g = Gamma::new();
+        let task = g.open(Kind::Task, None, None).unwrap();
+        let err = g.open(Kind::Subtask, None, Some("task-9")).unwrap_err();
+        assert_eq!(err.to_string(), "#task-9 is not bound");
+        let sub = g.open(Kind::Subtask, None, Some(&task)).unwrap();
+        let err = g.open(Kind::Thread, None, Some(&sub)).unwrap_err();
+        assert_eq!(err.to_string(), "#subtask-1 is a subtask, used as a task");
+        g.attach(&sub, &Kind::Subtask, Id::GuestHandle(Slot::new(1, 3)))
+            .unwrap();
+        let err = g
+            .attach(&sub, &Kind::Subtask, Id::GuestHandle(Slot::new(1, 4)))
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "#subtask-1 already has its identity, and is given the guest's handle 4 in instance 1"
+        );
+        let other = g.open(Kind::Subtask, None, Some(&task)).unwrap();
+        let err = g
+            .attach(&other, &Kind::Subtask, Id::GuestHandle(Slot::new(1, 3)))
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "#subtask-2 is given the guest's handle 3 in instance 1, which is #subtask-1's"
+        );
+        // A failed operation leaves Γ unchanged.
+        assert_eq!(
+            g.binding(&sub).unwrap().id,
+            Some(Id::GuestHandle(Slot::new(1, 3)))
+        );
+        assert_eq!(g.binding(&other).unwrap().id, None);
+        assert!(matches!(
+            g.close(&task, &Kind::Subtask),
+            Err(Error::WrongType { .. })
+        ));
+        g.close(&task, &Kind::Task).unwrap();
+        assert_eq!(g.bindings().count(), 2);
     }
 }
 
@@ -1190,7 +1439,9 @@ macro_rules! export_gamma {
                     $crate::expect($crate::with(|g| {
                         // The second half of Elab's `new`, which bound the label.
                         match g.binding(&label) {
-                            Some(b) if b.proxy.is_none() => g.attach_proxy(&label, &ty, id),
+                            Some(b) if b.id.is_none() => {
+                                g.attach(&label, &ty.clone().into(), $crate::Id::ProxyHandle(id))
+                            }
                             _ => g.bind(&label, &ty, id, scoped.then_some($crate::CALL)),
                         }
                     }))
