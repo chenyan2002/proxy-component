@@ -6,10 +6,15 @@ description = "The proxy runtime of the thin P3 ABI layer: hooks and forwarded c
 
 [dependencies]
 futures-channel = "0.3"
-gamma = { path = "../gamma" }
-trace = { path = "../trace" }
+# Only the types: Γ and the cursor run in the recorder component.
+gamma = { path = "../gamma", default-features = false }
+trace = { path = "../trace", default-features = false }
+wit-bindgen.workspace = true
 
 [dev-dependencies]
+# The tests run Γ and the cursor in-process.
+gamma = { path = "../gamma" }
+trace = { path = "../trace" }
 abi-instrument = { path = "../abi-instrument" }
 wat.workspace = true
 wasmtime = { workspace = true, features = ["component-model-async", "cranelift", "std"] }

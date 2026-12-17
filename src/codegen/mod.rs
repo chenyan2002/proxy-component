@@ -17,11 +17,19 @@ mod fuzz;
 mod parse;
 mod record;
 mod replay;
+mod runtime;
 pub mod util;
 pub mod wit;
 
+/// A hook site of the rewritten guest (see docs/p3-thin-abi.md): its op, instance and the root
+/// functions it reaches.
+pub type Site = (String, u32, Vec<String>);
+
 pub struct State {
     pub mode: Mode,
+    /// The rewritten guest's hook sites, in id order, for the runtime that the imports component
+    /// of a record or replay holds. Empty for a guest the rewriter found nothing to hook in.
+    pub sites: Vec<Site>,
     /// The WIT the bindings were generated from
     pub resolve: Resolve,
     /// The interface of each Rust module of the bindings
@@ -54,6 +62,8 @@ struct ExportFunc {
     display_name: String,
     /// Rust path to the function
     func: syn::Path,
+    /// Whether the function is `async`
+    is_async: bool,
     arg_names: Vec<Ident>,
     /// WIT argument types, e.g. `list<u8>`
     arg_wit_tys: Vec<String>,
@@ -70,7 +80,12 @@ struct ExportFunc {
 /// Interface for converting resources between the generated components.
 const CONVERSION_MODULE: &str = "exports::proxy::conversion::conversion";
 /// Interface whose `start` function drives the main component's exports in virtualized modes.
-const START_REPLAY_MODULE: &str = "exports::proxy::recorder::start_replay";
+const START_MODULE: &str = "exports::proxy::recorder::start";
+/// What the imports component of a record or replay exports from its runtime: the hooks of a
+/// rewritten guest, and in a record or a replay what the exports component asks of it.
+const HOOKS_MODULE: &str = "exports::proxy::abi::hooks";
+const EXPORT_RECORD_MODULE: &str = "exports::proxy::recorder::export_record";
+const EXPORT_REPLAY_MODULE: &str = "exports::proxy::recorder::export_replay";
 
 /// Generates the `lib.rs` implementing the traits of `bindings`, which wit-bindgen generated
 /// from `world` of `resolve`.
@@ -80,9 +95,11 @@ pub fn generate(
     world: WorldId,
     bindings: &str,
     use_custom_allocator: bool,
+    sites: &[Site],
 ) -> Result<String> {
     let ast = syn::parse_file(bindings)?;
     let mut state = State::new(mode.clone(), resolve, world);
+    state.sites = sites.to_vec();
     state.generate_preamble();
     state.find_all_items(&ast.items, vec![]);
     state.generate_stubs();
@@ -111,6 +128,7 @@ impl State {
     fn new(mode: Mode, resolve: Resolve, world: WorldId) -> Self {
         State {
             mode,
+            sites: Vec::new(),
             interfaces: wit::interface_modules(&resolve, world),
             conversions: wit::conversion_funcs(&resolve),
             host_interfaces: wit::host_interfaces(&resolve, world),
@@ -128,12 +146,22 @@ impl State {
         }
     }
     fn generate_stubs(&mut self) {
+        let mut items = Vec::new();
+        // `__gamma` is Γ for the generated code: the recorder's, or the gamma component's.
+        items.push(parse_quote! { use proxy::util::gamma as __gamma; });
         for (module_path, traits) in &self.traits {
-            for trait_item in traits {
-                let impl_item = self.generate_impl_with_methods(trait_item, module_path);
-                self.output.push(impl_item);
+            match module_path.join("::").as_str() {
+                HOOKS_MODULE => items.extend(self.generate_hooks()),
+                EXPORT_RECORD_MODULE => items.push(self.generate_export_record()),
+                EXPORT_REPLAY_MODULE => items.push(self.generate_export_replay()),
+                _ => {
+                    for trait_item in traits {
+                        items.push(self.generate_impl_with_methods(trait_item, module_path));
+                    }
+                }
             }
         }
+        self.output.extend(items);
     }
     fn generate_preamble(&mut self) {
         let file: File = parse_quote! {
@@ -141,6 +169,27 @@ impl State {
           use bindings::*;
           struct Stub;
           bindings::export!(Stub with_types_in bindings);
+          thread_local! {
+              /// The task whose export call the exports component takes the arguments of: Γ's
+              /// scope for the host's lends in them. `None` everywhere else.
+              static __SCOPE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+          }
+          #[allow(dead_code)]
+          fn __scope() -> Option<String> {
+              __SCOPE.with_borrow(Clone::clone)
+          }
+          #[allow(dead_code)]
+          fn __set_scope(task: Option<&str>) {
+              __SCOPE.set(task.map(str::to_string));
+          }
+          /// A Γ result, or the trap of its error.
+          #[allow(dead_code)]
+          fn __expect<T>(result: Result<T, String>) -> T {
+              result.unwrap_or_else(|e| {
+                  __gamma::fail(&e);
+                  unreachable!()
+              })
+          }
         };
         self.output = file.items;
     }
@@ -191,7 +240,7 @@ impl State {
                         methods.push(syn::ImplItem::Fn(stub_impl));
                         continue;
                     }
-                    let is_start = module_full_name == START_REPLAY_MODULE;
+                    let is_start = module_full_name == START_MODULE;
                     if is_start {
                         assert!(sig.ident == "start");
                     }
@@ -326,7 +375,10 @@ impl State {
             let id = self.wit_type_id(path, resource).unwrap();
             let path = make_path(path, resource);
             arg_names.insert(0, parse_quote! { self_ });
-            arg_wit_tys.insert(0, format!("borrow<{}>", self.resolve.types[id].name.as_ref().unwrap()));
+            arg_wit_tys.insert(
+                0,
+                format!("borrow<{}>", self.resolve.types[id].name.as_ref().unwrap()),
+            );
             arg_tys.insert(0, parse_quote! { &#path });
             call_params.insert(0, parse_quote! { self_ });
         }
@@ -338,6 +390,7 @@ impl State {
             display_name: wit_func.display_name,
             arg_wit_tys,
             func: make_path(path, &func_name),
+            is_async: sig.asyncness.is_some(),
             arg_names,
             arg_tys,
             call_params,

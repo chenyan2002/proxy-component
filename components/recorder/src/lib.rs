@@ -7,49 +7,67 @@ mod bindings {
     wit_bindgen::generate!({
         path: ["../../assets/util.wit", "../../assets/recorder.wit"],
         world: "proxy:recorder/guest",
+        // The trace's lines and Γ's types are the crates'.
+        with: {
+            "proxy:recorder/types@0.1.0": trace::types,
+            "proxy:util/gamma-types": gamma::types,
+        },
     });
 }
 
-use trace::{Recorder, Replayer};
+use std::cell::RefCell;
+use trace::Cursor;
 struct Component;
 thread_local! {
-    /// Names the tasks and subtasks of what is recorded.
-    static RECORDER: RefCell<Recorder> = RefCell::new(Recorder::new());
+    /// A replay's trace: the lines no run has reached yet, once loaded.
+    static CURSOR: RefCell<Option<Cursor>> = const { RefCell::new(None) };
 }
-impl bindings::exports::proxy::recorder::record::Guest for Component {
-    fn record_args(method: Option<String>, args: Vec<String>, is_export: bool) {
-        emit(&RECORDER.with_borrow_mut(|r| r.args(method, args, is_export)));
-    }
-    fn record_ret(
-        _method: Option<String>,
-        ret: Option<String>,
-        is_export: bool,
-        time: Option<u64>,
-    ) {
-        emit(&RECORDER.with_borrow_mut(|r| r.ret(ret, is_export, time)));
-    }
-    fn record_drop(handle: String, is_export: bool) {
-        emit(&RECORDER.with_borrow_mut(|r| r.drop(handle, is_export)));
-    }
-    fn now() -> u64 {
-        now_ns()
+
+use bindings::exports::proxy::recorder::{record as wr, replay as wp};
+use trace::{Line, Step};
+
+/// Runs `f` on the replay's cursor.
+fn cursor<R>(f: impl FnOnce(&mut Cursor) -> R) -> R {
+    CURSOR.with_borrow_mut(|cursor| f(cursor.as_mut().expect("the replay has not loaded")))
+}
+
+/// A record's trace, from the runtime in the imports proxy (crates/abi-proxy).
+impl wr::Guest for Component {
+    fn write(line: Line) {
+        emit(&line);
     }
 }
 
-/// Nanoseconds since the first call.
-fn now_ns() -> u64 {
-    thread_local! {
-        static START: std::time::Instant = std::time::Instant::now();
+/// A replay's trace and its cursor, for the runtime in the imports proxy.
+impl wp::Guest for Component {
+    fn load() {
+        let text = std::io::read_to_string(std::io::stdin()).expect("the trace on stdin");
+        CURSOR.set(Some(Cursor::new(trace::parse(&text))));
     }
-    START.with(|start| start.elapsed().as_nanos() as u64)
+    fn check(line: Line) -> Result<(), String> {
+        cursor(|c| c.push(&line))
+    }
+    fn next() -> Option<Line> {
+        cursor(|c| c.next().cloned())
+    }
+    fn next_of(task: String) -> Option<Line> {
+        cursor(|c| c.next_of(&task).cloned())
+    }
+    fn next_step(idle: bool) -> Result<Step, String> {
+        cursor(|c| c.step(idle))
+    }
+    fn finish() -> Result<(), String> {
+        cursor(|c| c.finish())
+    }
 }
 
-// Γ, for both record and replay. No recorder function applies its rules: the generated
-// components do (see docs/replay-labels.md).
+// Γ, the one of the composition: the runtime's tasks and subtasks, and the resources of both
+// proxies. No recorder function applies its rules: the runtime and the generated components do
+// (see docs/replay-labels.md).
 gamma::export_gamma!(Component, bindings::exports::proxy::util::gamma);
 
 #[cfg(not(feature = "fastly"))]
-fn emit(line: &trace::Line) {
+fn emit(line: &Line) {
     println!("{}", trace::json(line));
 }
 
@@ -60,7 +78,12 @@ fn emit(line: &trace::Line) {
 /// order: `id` (`FASTLY_TRACE_ID`) and `seq` put each request's trace back together. Falls back
 /// to stdout if the endpoint can't be opened.
 #[cfg(feature = "fastly")]
-fn emit(line: &trace::Line) {
+fn emit(line: &Line) {
+    emit_event(serde_json::to_value(line).unwrap());
+}
+
+#[cfg(feature = "fastly")]
+fn emit_event(line: serde_json::Value) {
     use fastly_sys::service_0_1::fastly::compute::log::Endpoint;
     struct Sink {
         endpoint: Option<Endpoint>,
@@ -84,52 +107,4 @@ fn emit(line: &trace::Line) {
     });
 }
 
-use std::cell::RefCell;
-thread_local! {
-    static TRACE: RefCell<Option<Replayer>> = RefCell::new(None);
-}
-
-fn load_trace() {
-    let load = TRACE.with_borrow(|v| v.is_none());
-    if load {
-        TRACE.with_borrow_mut(|v| {
-            use std::io::Read;
-            let mut input = String::new();
-            std::io::stdin().read_to_string(&mut input).unwrap();
-            *v = Some(Replayer::new(&input));
-        });
-    }
-}
-
-use bindings::exports::proxy::recorder::replay::{ExportCall, ExportEvent};
-fn with_trace<R>(f: impl FnOnce(&mut Replayer) -> R) -> R {
-    load_trace();
-    TRACE.with_borrow_mut(|v| f(v.as_mut().unwrap()))
-}
-impl bindings::exports::proxy::recorder::replay::Guest for Component {
-    fn replay_export() -> Option<ExportEvent> {
-        with_trace(|t| t.replay_export()).map(|event| match event {
-            trace::ExportEvent::Call { method, args } => {
-                ExportEvent::Call(ExportCall { method, args })
-            }
-            trace::ExportEvent::Drop { handle } => ExportEvent::Drop(handle),
-        })
-    }
-    fn export_ret(method: String) -> Option<String> {
-        with_trace(|t| t.export_ret(&method))
-    }
-    fn import_args(method: String) -> Vec<String> {
-        with_trace(|t| t.import_args(&method))
-    }
-    fn import_ret() -> Option<String> {
-        match with_trace(|t| t.import_ret()) {
-            trace::ImportRet::Ret(ret) => ret,
-            // The guest called `wasi:cli/exit`, which doesn't return.
-            trace::ImportRet::Exit(code) => std::process::exit(code),
-        }
-    }
-    fn import_drop() -> String {
-        with_trace(|t| t.import_drop())
-    }
-}
 bindings::export!(Component with_types_in bindings);

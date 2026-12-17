@@ -31,6 +31,7 @@ dependencies = [
  "trace",
  "wasmtime",
  "wat",
+ "wit-bindgen 0.63.0",
 ]
 
 [[package]]
@@ -836,6 +837,9 @@ dependencies = [
 [[package]]
 name = "gamma"
 version = "0.1.0"
+dependencies = [
+ "wit-bindgen 0.63.0",
+]
 
 [[package]]
 name = "gamma-component"
@@ -1449,10 +1453,12 @@ dependencies = [
 name = "proxy-component"
 version = "0.1.0"
 dependencies = [
+ "abi-instrument",
  "anyhow",
  "clap",
  "ctrlc",
  "dialog",
+ "futures",
  "gamma",
  "heck",
  "prettyplease 0.2.37",
@@ -1463,6 +1469,7 @@ dependencies = [
  "trace",
  "wasmtime",
  "wasmtime-wasi",
+ "wat",
  "wit-bindgen-core",
  "wit-bindgen-rust",
  "wit-component 0.262.0",
@@ -1975,6 +1982,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "wit-bindgen 0.63.0",
 ]
 
 [[package]]

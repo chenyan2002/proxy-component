@@ -25,6 +25,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+abi-instrument = { path = "crates/abi-instrument" }
 gamma = { path = "crates/gamma" }
 trace = { path = "crates/trace" }
 anyhow = "1.0.98"
@@ -43,8 +44,12 @@ wit-parser.workspace = true
 wasmtime = { workspace = true, features = ["default", "wave"], optional = true }
 wasmtime-wasi = { workspace = true, optional = true }
 dialog = { path = "crates/dialog", optional = true }
+futures = { version = "0.3", optional = true }
 ctrlc = "3.5.2"
 
+[dev-dependencies]
+wat.workspace = true
+
 [features]
-run = ["wasmtime", "wasmtime-wasi", "dialog"]
+run = ["wasmtime", "wasmtime-wasi", "dialog", "futures"]
 default = ["run"]

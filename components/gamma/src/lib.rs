@@ -10,6 +10,8 @@ mod bindings {
     wit_bindgen::generate!({
         path: "../../assets/util.wit",
         world: "crate-gamma",
+        // Γ's types are the crate's.
+        with: { "proxy:util/gamma-types": gamma::types },
     });
 }
 

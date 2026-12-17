@@ -47,16 +47,33 @@ pub fn run(mut args: InstrumentArgs) -> Result<()> {
         }
         args.one_byte_page_size = true;
     }
+    // Every guest goes through the rewriter, which hooks a P3 guest's canonical sites (see
+    // docs/p3-thin-abi.md) and gives back a guest with none, e.g. any P2 guest, as it is.
+    let guest = fs::read(&args.wasm_file)
+        .with_context(|| format!("failed to read {}", args.wasm_file.display()))?;
+    let hooked = abi_instrument::instrument(&guest)?;
+    let sites: Vec<codegen::Site> = hooked
+        .sites
+        .iter()
+        .map(|s| (s.op.to_string(), s.instance, s.functions.clone()))
+        .collect();
+    let runtime = matches!(args.mode, Mode::Record | Mode::Replay);
+    if !sites.is_empty() && !runtime {
+        anyhow::bail!("a guest with async sites can only be recorded or replayed yet");
+    }
     // 1. Create a tmp directory and initialize a new Rust project in it.
-    let tmp_dir = init_rust_project()?;
+    let tmp_dir = init_rust_project(runtime)?;
     let wit_dir = tmp_dir.join("wit");
 
-    // 2. Extract WIT from the wasm component into {tmp_dir/wit}
+    // 2. Extract WIT from the rewritten guest into {tmp_dir/wit}. A hooked P3 guest imports
+    // `proxy:abi/hooks`, which tells `Opt` it is one.
     // TODO: no need to write to disk
-    crate::wit_util::extract_wit(&args.wasm_file, &wit_dir)?;
+    let guest_path = tmp_dir.join("guest.wasm");
+    fs::write(&guest_path, &hooked.component)?;
+    crate::wit_util::extract_wit(&guest_path, &wit_dir)?;
 
     // 3-5. Generate the WIT and Rust sources of the proxy components.
-    let mut opts = generate_sources(&args, &tmp_dir)?;
+    let mut opts = generate_sources(&args, &tmp_dir, &sites)?;
     // 6. cargo build
     let mut cmd = Command::new("cargo");
     if args.one_byte_page_size {
@@ -78,11 +95,19 @@ pub fn run(mut args: InstrumentArgs) -> Result<()> {
     let output_file = "composed.wasm";
     let imports = format!("import:proxy={}", imports_wasm_path.display());
     let exports = format!("export:proxy={}", exports_wasm_path.display());
-    let root = format!("root:component={}", args.wasm_file.display());
+    let root = format!("root:component={}", guest_path.display());
     let (debug_wasm, recorder_wasm, gamma_wasm) = if args.fastly {
-        (DEBUG_WASM_ONE_BYTE_PAGE, RECORDER_WASM_FASTLY, GAMMA_WASM_ONE_BYTE_PAGE)
+        (
+            DEBUG_WASM_ONE_BYTE_PAGE,
+            RECORDER_WASM_FASTLY,
+            GAMMA_WASM_ONE_BYTE_PAGE,
+        )
     } else if args.one_byte_page_size {
-        (DEBUG_WASM_ONE_BYTE_PAGE, RECORDER_WASM_ONE_BYTE_PAGE, GAMMA_WASM_ONE_BYTE_PAGE)
+        (
+            DEBUG_WASM_ONE_BYTE_PAGE,
+            RECORDER_WASM_ONE_BYTE_PAGE,
+            GAMMA_WASM_ONE_BYTE_PAGE,
+        )
     } else {
         (DEBUG_WASM, RECORDER_WASM, GAMMA_WASM)
     };
@@ -121,8 +146,13 @@ pub fn run(mut args: InstrumentArgs) -> Result<()> {
 }
 
 /// Generates the WIT of the proxy components into `dir/wit`, next to the main component's
-/// WIT, and their Rust sources into `dir/record_imports` and `dir/record_exports`.
-pub fn generate_sources<'a>(args: &'a InstrumentArgs, dir: &Path) -> Result<crate::ast::Opt<'a>> {
+/// WIT, and their Rust sources into `dir/record_imports` and `dir/record_exports`. `sites` are
+/// the rewritten guest's hook sites.
+pub fn generate_sources<'a>(
+    args: &'a InstrumentArgs,
+    dir: &Path,
+    sites: &[codegen::Site],
+) -> Result<crate::ast::Opt<'a>> {
     let wit_dir = dir.join("wit");
     // 3. Parse the main wit file from dir/wit and feed into opts.generate_component
     let (resolve, world) = parse_wit(&wit_dir, None)?;
@@ -133,6 +163,7 @@ pub fn generate_sources<'a>(args: &'a InstrumentArgs, dir: &Path) -> Result<crat
     // 4. Write generated files to the temp directory.
     for (name, content) in files.iter() {
         let path = wit_dir.as_path().join(name);
+        fs::create_dir_all(path.parent().unwrap())?;
         std::fs::write(&path, content)?;
     }
     // Re-generate exports world to bring in extra imports
@@ -152,6 +183,7 @@ pub fn generate_sources<'a>(args: &'a InstrumentArgs, dir: &Path) -> Result<crat
         "imports",
         "record_imports",
         args.one_byte_page_size,
+        sites,
     )?;
     bindgen(
         dir,
@@ -160,6 +192,7 @@ pub fn generate_sources<'a>(args: &'a InstrumentArgs, dir: &Path) -> Result<crat
         "exports",
         "record_exports",
         args.one_byte_page_size,
+        sites,
     )?;
     Ok(opts)
 }
@@ -182,13 +215,14 @@ fn bindgen(
     world_name: &str,
     dest_name: &str,
     use_custom_allocator: bool,
+    sites: &[codegen::Site],
 ) -> Result<()> {
     let out_dir = tmp_dir.join(dest_name);
     fs::create_dir_all(&out_dir)?;
     let (mut resolve, world) = parse_wit(wit_dir, Some(world_name))?;
     let bindings = crate::wit_util::generate_bindings(&mut resolve, world)?;
     fs::write(out_dir.join("bindings.rs"), &bindings)?;
-    let lib = codegen::generate(mode, resolve, world, &bindings, use_custom_allocator)?;
+    let lib = codegen::generate(mode, resolve, world, &bindings, use_custom_allocator, sites)?;
     fs::write(out_dir.join("lib.rs"), lib)?;
     Ok(())
 }
@@ -220,7 +254,71 @@ fn component_new(
     fs::write(&wasm_path, component)?;
     Ok(wasm_path)
 }
-fn init_rust_project() -> Result<PathBuf> {
+/// A crate to write next to the generated ones: its name, its `[dependencies]`, and its source
+/// files, by their paths in the crate.
+type Crate = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+);
+/// The crates the imports component of a record or replay links: the runtime, and what it builds
+/// on. Of `gamma` and `trace` only the types: Γ and the replay cursor run in the prebuilt
+/// recorder, so their `logic` feature, and its files, are left out.
+const RUNTIME_CRATES: &[Crate] = &[
+    (
+        "abi-proxy",
+        r#"[dependencies]
+futures-channel = "0.3"
+gamma = { path = "../gamma" }
+trace = { path = "../trace" }
+wit-bindgen = { workspace = true, features = ["macros"] }
+"#,
+        &[
+            ("src/lib.rs", include_str!("../crates/abi-proxy/src/lib.rs")),
+            (
+                "src/component.rs",
+                include_str!("../crates/abi-proxy/src/component.rs"),
+            ),
+            // Its imports of the recorder (`proxy:recorder/runtime`).
+            ("wit/util.wit", include_str!("../assets/util.wit")),
+            ("wit/recorder.wit", include_str!("../assets/recorder.wit")),
+        ],
+    ),
+    (
+        "gamma",
+        r#"[features]
+logic = []
+
+[dependencies]
+wit-bindgen = { workspace = true, features = ["macros"] }
+"#,
+        &[
+            ("src/lib.rs", include_str!("../crates/gamma/src/lib.rs")),
+            // `proxy:util/gamma-types`, which it generates.
+            ("wit/util.wit", include_str!("../assets/util.wit")),
+        ],
+    ),
+    (
+        "trace",
+        r#"[features]
+logic = []
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wit-bindgen = { workspace = true, features = ["macros"] }
+"#,
+        &[
+            ("src/lib.rs", include_str!("../crates/trace/src/lib.rs")),
+            // `proxy:recorder/types`, which it generates.
+            ("wit/util.wit", include_str!("../assets/util.wit")),
+            ("wit/recorder.wit", include_str!("../assets/recorder.wit")),
+        ],
+    ),
+];
+
+/// `runtime`: the imports component links the runtime.
+fn init_rust_project(runtime: bool) -> Result<PathBuf> {
     /*let tmp_dir = tempfile::Builder::new()
     .prefix("proxy-component-")
     .disable_cleanup(true)
@@ -243,10 +341,24 @@ fn init_rust_project() -> Result<PathBuf> {
     fs::create_dir_all(&import_src_dir)?;
     fs::create_dir_all(&export_src_dir)?;
     let toml = include_str!("../assets/proj_cargo.toml");
-    fs::write(
-        import_src_dir.join("Cargo.toml"),
-        toml.replace("{proj_name}", "record_imports"),
-    )?;
+    let mut import_toml = toml.replace("{proj_name}", "record_imports");
+    if runtime {
+        import_toml.push_str("abi-proxy = { path = \"../abi-proxy\" }\n");
+        for (name, deps, files) in RUNTIME_CRATES {
+            let dir = tmp_dir.join(name);
+            fs::create_dir_all(&dir)?;
+            let toml = format!(
+                "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n{deps}"
+            );
+            fs::write(dir.join("Cargo.toml"), toml)?;
+            for (file, content) in *files {
+                let path = dir.join(file);
+                fs::create_dir_all(path.parent().unwrap())?;
+                fs::write(path, content)?;
+            }
+        }
+    }
+    fs::write(import_src_dir.join("Cargo.toml"), import_toml)?;
     fs::write(
         export_src_dir.join("Cargo.toml"),
         toml.replace("{proj_name}", "record_exports"),

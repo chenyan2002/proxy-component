@@ -11,7 +11,12 @@ impl State {
         for item in items {
             match item {
                 // export functions
-                Item::Trait(trait_item) if matches!(trait_item.vis, Visibility::Public(_)) => {
+                // Only `Guest*` traits are exports; wit-bindgen also emits helper
+                // traits such as `StreamPayload` and `FuturePayload`.
+                Item::Trait(trait_item)
+                    if matches!(trait_item.vis, Visibility::Public(_))
+                        && trait_item.ident.to_string().starts_with("Guest") =>
+                {
                     let trait_item = trait_item.clone();
                     let resource = get_resource_from_trait_name(&trait_item.ident.to_string());
                     let funcs = self.funcs_mut(&current_path, resource);
@@ -134,9 +139,14 @@ impl State {
             .or_default()
     }
     fn push_type(&mut self, module_path: &[String], id: TypeId, type_info: TypeInfo) {
-        // The tool's own interfaces, e.g. `proxy:util/gamma`, aren't the main component's: their
-        // types don't cross between the guest and the host.
-        if module_path.first().is_some_and(|m| m == "proxy") {
+        // The tool's own interfaces, e.g. `proxy:util/gamma` or an exported `proxy:recorder/export-record`,
+        // aren't the main component's: their types don't cross between the guest and the host.
+        let own = match module_path {
+            [first, ..] if first == "proxy" => true,
+            [first, second, ..] => first == "exports" && second == "proxy",
+            _ => false,
+        };
+        if own {
             return;
         }
         self.types

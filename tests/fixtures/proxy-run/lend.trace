@@ -3,7 +3,7 @@
 {"task":"#task-1","Ret":{"subtask":"#subtask-1"}}
 {"task":"#task-1","Call":{"subtask":"#subtask-2","method":"test:host/types@0.1.0.open","args":["\"tmp\""]}}
 {"task":"#task-1","Ret":{"subtask":"#subtask-2","ret":"ok(#t)"}}
-{"task":"#task-1","GuestDrop":{"handle":"#t"}}
+{"task":"#task-1","GuestDrop":"#t"}
 {"task":"#task-1","Call":{"subtask":"#subtask-3","method":"test:host/types/counter@0.1.0.get","args":["#borrow-c"]}}
 {"task":"#task-1","Ret":{"subtask":"#subtask-3","ret":"7"}}
 {"task":"#task-1","ExportRet":{"ret":"[7, 0, 0, 0]"}}
@@ -12,7 +12,7 @@
 {"task":"#task-2","Ret":{"subtask":"#subtask-4"}}
 {"task":"#task-2","Call":{"subtask":"#subtask-5","method":"test:host/types@0.1.0.open","args":["\"tmp\""]}}
 {"task":"#task-2","Ret":{"subtask":"#subtask-5","ret":"ok(#t)"}}
-{"task":"#task-2","GuestDrop":{"handle":"#t"}}
+{"task":"#task-2","GuestDrop":"#t"}
 {"task":"#task-2","Call":{"subtask":"#subtask-6","method":"test:host/types/counter@0.1.0.get","args":["#borrow-c"]}}
 {"task":"#task-2","Ret":{"subtask":"#subtask-6","ret":"8"}}
 {"task":"#task-2","ExportRet":{"ret":"[8, 0, 0, 0]"}}

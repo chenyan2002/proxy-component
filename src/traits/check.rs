@@ -18,7 +18,12 @@ pub struct RelateTrait<'a> {
 }
 
 impl Trait for RelateTrait<'_> {
-    fn resource_trait(&self, module_path: &[String], item: &ItemStruct, wit: &WitType) -> Vec<Item> {
+    fn resource_trait(
+        &self,
+        module_path: &[String],
+        item: &ItemStruct,
+        wit: &WitType,
+    ) -> Vec<Item> {
         let path = make_path(module_path, &item.ident.to_string());
         let ty = resource::ty(wit);
         let in_import = module_path[0] != "exports";
@@ -26,8 +31,9 @@ impl Trait for RelateTrait<'_> {
         // Γ applies the rule; the label comes from the trace's value `e` (Check), or from Γ.
         let relate = |id: &TokenStream, borrow: bool| {
             quote! {
-                let handle = proxy::util::gamma::relate(
+                let handle = __gamma::relate(
                     &#ty, #id, #borrow, s, e.map(|e| e.unwrap_handle()).as_deref(),
+                    __scope().as_deref(),
                 );
                 Value::make_handle(handle.into())
             }
@@ -74,7 +80,11 @@ impl Trait for RelateTrait<'_> {
                 impl #impl_generics Relate for #name #ty_generics #where_clause {}
             }];
         };
-        let idents: Vec<_> = fields.named.iter().map(|f| f.ident.clone().unwrap()).collect();
+        let idents: Vec<_> = fields
+            .named
+            .iter()
+            .map(|f| f.ident.clone().unwrap())
+            .collect();
         let tys: Vec<_> = fields.named.iter().map(|f| &f.ty).collect();
         let wit_names = &wit.members;
         vec![parse_quote! {
@@ -162,16 +172,16 @@ impl Trait for RelateTrait<'_> {
         let file: File = parse_quote! {
             /// The side that sends a value.
             #[allow(unused_imports)]
-            use proxy::util::gamma::Sender;
+            use __gamma::Sender;
             #[allow(dead_code)]
-            fn __ty(owner: proxy::util::gamma::Owner, name: &str) -> proxy::util::gamma::ResourceType {
-                proxy::util::gamma::ResourceType { owner, name: name.to_string() }
+            fn __ty(owner: __gamma::Owner, name: &str) -> __gamma::ResourceType {
+                __gamma::ResourceType { owner, name: name.to_string() }
             }
             /// Traps with `message`, which the component holding Γ prints: the generated
             /// components' own panics have no message.
             #[allow(dead_code)]
             fn __fail(message: String) -> ! {
-                proxy::util::gamma::fail(&message);
+                __gamma::fail(&message);
                 unreachable!()
             }
             #[allow(dead_code)]

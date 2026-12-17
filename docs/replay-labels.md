@@ -289,5 +289,11 @@ T-Trace  ──────────   for any Γ (affine)
 - **P3 futures and streams** are labeled like resources, and follow the same linear rules. An
   end is named by its guest handle, as a subtask is: the proxy's handle for it is
   renumbered whenever the end moves between tables.
-- **The synchronous pipeline** reaches Γ through `proxy:util/gamma`, which names no task. It
-  makes one export call at a time, and lends for that call.
+- **Fuzz and dialog** reach Γ through `proxy:util/gamma` with no task, so their lends fail
+  until they run on the runtime. Record and replay lend to the export call's task, which the
+  exports proxy names while it takes the call's arguments; the runtime ends the task's lends at
+  its `ExportRet`. Γ rejects a lend to a label that is not a live task.
+- **Task, subtask and thread labels** cross the WIT boundary as strings. Inside the runtime they
+  have one type per kind, which only Γ's answers make, and the labels the proxies name are
+  looked up among those the runtime holds: an export is of a task `open-export` opened, and an
+  `export-ret` of an export call that has not returned.

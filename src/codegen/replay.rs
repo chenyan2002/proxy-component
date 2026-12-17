@@ -37,7 +37,7 @@ impl State {
             let wit_name = self.resource_wit_name(module_path, resource);
             quote! {
                 let __e = __parse(&Type::handle(#wit_name), &__args[0]);
-                proxy::util::gamma::relate(&#ty, self.id, true, Sender::Guest, Some(&__e.unwrap_handle()));
+                __gamma::relate(&#ty, self.id, true, Sender::Guest, Some(&__e.unwrap_handle()), None);
             }
         } else {
             quote! {}
@@ -54,7 +54,7 @@ impl State {
                 None => quote! { __val.to_rust() },
             };
             quote! {
-                let __wave = proxy::recorder::replay::import_ret().unwrap_or_else(|| {
+                let __wave = __ret.unwrap_or_else(|| {
                     __fail(format!("{} returns a value, the trace has none", #display_name))
                 });
                 let __val = __parse(&<#ret_ty as ValueTyped>::value_type(), &__wave);
@@ -62,14 +62,20 @@ impl State {
             }
         } else {
             quote! {
-                if let Some(wave) = proxy::recorder::replay::import_ret() {
+                if let Some(wave) = __ret {
                     __fail(format!("{} returns nothing, the trace has {wave}", #display_name));
                 }
             }
         };
+        // The trace answers, at once or, for an async function, once the replay reaches it.
+        let answer = match sig.asyncness {
+            Some(_) => quote! { __call.ret().await },
+            None => quote! { __call.ret_sync() },
+        };
         parse_quote! {
             #sig {
-                let __args = proxy::recorder::replay::import_args(#display_name);
+                let __call = abi_proxy::component::replay_call::<Io>(#display_name);
+                let __args = &__call.args;
                 if __args.len() != #n {
                     __fail(format!(
                         "{} takes {} arguments, the trace has {}", #display_name, #n, __args.len()
@@ -79,6 +85,7 @@ impl State {
                 #(
                     Relate::check(&#arg_names, &__parse(&<#arg_tys as ValueTyped>::value_type(), &__args[#idx]));
                 )*
+                let __ret = #answer;
                 #ret
             }
         }
@@ -95,9 +102,9 @@ impl State {
             unsafe fn resource_from_raw_(handle: *mut Option<Self>) -> Option<Self> {
                 // `None` if `into_inner` moved the resource out: not a drop.
                 if let Some(res) = *unsafe { Box::from_raw(handle) } {
-                    if proxy::util::gamma::label_of(&#ty, res.id).is_some() {
-                        let __e = __parse(&Type::handle(#wit_name), &proxy::recorder::replay::import_drop());
-                        proxy::util::gamma::relate(&#ty, res.id, false, Sender::Guest, Some(&__e.unwrap_handle()));
+                    if __gamma::label_of(&__gamma::Kind::Resource(#ty), __gamma::Id::ProxyHandle(res.id)).is_some() {
+                        let __e = __parse(&Type::handle(#wit_name), &abi_proxy::component::replay_guest_drop::<Io>());
+                        __gamma::relate(&#ty, res.id, false, Sender::Guest, Some(&__e.unwrap_handle()), None);
                     }
                 }
                 None
@@ -140,18 +147,22 @@ impl State {
             }
         });
         quote! {{
-            let (__ty, __id) = proxy::util::gamma::take(#handle);
+            let (__ty, __id) = __gamma::take(#handle);
             match __ty.name.as_str() {
                 #(#arms)*
                 _ => unreachable!(),
             }
         }}
     }
+    /// Replay: does what `export-replay` gives, as soon as the trace reaches it: calls each export,
+    /// in a task of its own, and checks its result, or drops a guest resource. Then checks that
+    /// the run reached the trace's end.
     pub fn generate_replay_start_func(&self, sig: &Signature) -> syn::ImplItemFn {
         let arms = self.export_funcs().into_iter().map(|func| {
             let ExportFunc {
                 display_name,
                 func,
+                is_async,
                 arg_names,
                 arg_tys,
                 call_params,
@@ -161,18 +172,19 @@ impl State {
             } = func;
             let n = arg_names.len();
             let idx = 0..n;
+            let await_ = is_async.then(|| quote! { .await });
             let relate_ret = if has_ret {
                 quote! {
-                    let res = #func(#(#call_params),*);
-                    let __wave = proxy::recorder::replay::export_ret(#display_name).unwrap_or_else(|| {
+                    let res = #func(#(#call_params),*)#await_;
+                    let __wave = proxy::recorder::export_replay::export_ret(&task).unwrap_or_else(|| {
                         __fail(format!("{} returns a value, the trace has none", #display_name))
                     });
                     __check_ret(&res, &__wave);
                 }
             } else {
                 quote! {
-                    #func(#(#call_params),*);
-                    if let Some(wave) = proxy::recorder::replay::export_ret(#display_name) {
+                    #func(#(#call_params),*)#await_;
+                    if let Some(wave) = proxy::recorder::export_replay::export_ret(&task) {
                         __fail(format!("{} returns nothing, the trace has {wave}", #display_name));
                     }
                 }
@@ -190,10 +202,13 @@ impl State {
                             "{} takes {} arguments, the trace has {}", #display_name, #n, args.len()
                         ));
                     }
+                    // The host's lends in the arguments are to the task.
+                    __set_scope(Some(&task));
                     #(
                         let #arg_names: #arg_tys =
                             __parse(&<#arg_tys as ValueTyped>::value_type(), &args[#idx]).to_rust();
                     )*
+                    __set_scope(None);
                     #relate_ret
                     #keep_ret
                 }
@@ -204,19 +219,28 @@ impl State {
         );
         parse_quote! {
             #sig {
-                use proxy::recorder::replay::{ExportCall, ExportEvent};
-                while let Some(event) = proxy::recorder::replay::replay_export() {
+                use proxy::recorder::export_replay::{ExportCall, ExportEvent};
+                async fn __call(call: ExportCall) {
+                    let ExportCall { task, method, args } = call;
+                    match method.as_str() {
+                        #(#arms)*
+                        _ => __fail(format!("the trace calls {method}, which the guest doesn't export")),
+                    }
+                    // The mocks the host lent for the call, whose lends the runtime ended at its
+                    // `ExportRet`: their drops aren't drops.
+                    SCOPED_ALLOC.with(|alloc| alloc.borrow_mut().clear_scope(&task));
+                }
+                let mut calls = Vec::new();
+                while let Some(event) = proxy::recorder::export_replay::next_export().await {
                     match event {
-                        ExportEvent::Call(ExportCall { method, args }) => match method.as_str() {
-                            #(#arms)*
-                            _ => __fail(format!("the trace calls {method}, which the guest doesn't export")),
-                        },
+                        ExportEvent::Call(call) => calls.push(wit_bindgen::spawn_local(__call(call))),
                         ExportEvent::Drop(__handle) => #drop,
                     }
-                    // The resources the host lent for the call
-                    proxy::util::gamma::end_scope();
-                    SCOPED_ALLOC.with(|alloc| alloc.borrow_mut().clear());
                 }
+                for call in calls {
+                    call.await;
+                }
+                proxy::recorder::export_replay::finish();
             }
         }
     }

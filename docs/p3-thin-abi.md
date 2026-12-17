@@ -86,7 +86,7 @@ package proxy:abi;
 interface hooks {
   /// `site` indexes the plan. `thread` is `thread.index` in the calling instance.
   before: func(site: u32, thread: u32, a: u32, b: u32, c: u32);
-  after:  func(site: u32, thread: u32, a: u32, b: u32, c: u32, result: u64);
+  after:  func(site: u32, thread: u32, a: u32, b: u32, c: u32, %result: u64);
   /// After wait and poll. Callback entry has its event in core parameters and uses `before`.
   event:  func(site: u32, thread: u32, set: u32, code: u32, payload: list<tuple<u32, u32>>);
   /// Buffers to observe now: an observer index + 1, or 0 when there are none left.
@@ -201,7 +201,9 @@ such built-in or return. Inside a turn the guest is deterministic given what its
 return. The trace is the sequence of turns, each with the operations it performed, in order.
 The cursor is a position in that sequence, as before.
 
-The proxy runtime (a Rust module linked into the generated imports proxy) holds:
+The proxy runtime (a Rust module linked into the generated imports proxy) holds the state
+below. As built, the first two, the cursor and Γ, are the recorder component's, which the
+runtime calls (see step 2): only the scheduling has to be in the imports proxy.
 
 - the cursor over the preloaded trace, or the recorder sink;
 - **Γ**, one map from labels to bindings of one shape: τ, one identity, and the task the
@@ -328,6 +330,12 @@ call a subtask, and its `Replayer` checks that each line runs in the open task a
 `Ret` is the open call's. A drop by the guest is `GuestDrop`, in its task; a drop by the host is
 `HostDrop`, in none.
 
+The line types are `proxy:recorder/types`'s, which the `trace` crate generates with wit-bindgen
+and serde; only `Line` is written by hand, to keep the event's key at the top level. So a case
+without a payload is `null` (`"Wait":null`), a case with one value is that value
+(`"HostDrop":"#x-1"`, `"Poll":"#subtask-2"`), and a field with no value is `null`
+(`"ret":null`), which a trace may also leave out.
+
 Two kinds of label name Component Model objects:
 
 | Label | Component Model object | Bound at | Consumed at |
@@ -359,12 +367,12 @@ no proxy, so its `Ret` or `Deliver` has none.
 {"task":"#task-1","Call":{"subtask":"#subtask-2","method":"wasi:http/types/request.consume-body","args":["#request-1","#future-1"]}}
 {"task":"#task-1","Ret":{"subtask":"#subtask-2","ret":"(#stream-1, #future-2)"}}
 {"task":"#task-1","Read":{"end":"#stream-1","blocked":true}}
-{"task":"#task-1","Wait":{}}
+{"task":"#task-1","Wait":null}
 {"task":"#task-2","Export":{"method":"wasi:http/handler.handle","args":["#request-2"]}}
-{"task":"#task-2","Wait":{}}
+{"task":"#task-2","Wait":null}
 {"task":"#task-1","Deliver":{"source":"#stream-1","items":"[104, 105]"}}
-{"task":"#task-1","Poll":{"source":null}}
-{"task":"#task-1","Wait":{}}
+{"task":"#task-1","Poll":null}
+{"task":"#task-1","Wait":null}
 {"task":"#task-1","Deliver":{"source":"#subtask-1","ret":"()"}}
 {"task":"#task-1","ExportRet":{"ret":"ok(#response-1)"}}
 ```
@@ -385,6 +393,11 @@ and the Makefile's `wasmtime` do.
   detects a wrong choice at the next turn start and stops with a specific diagnostic. It does
   not force the order. A possible extension is a gate at yield sites that yields again until
   its turn; it needs a loop in the adapter and is left out of the minimal layer.
+  The generated exports proxy makes this likely in one case: an export the host called while
+  another guest task was ready, e.g. one that had just yielded. The host's call enters the
+  guest at once, but a replay's export goes through `next-export` and a task of the exports
+  proxy first, so the ready task runs before it. `tests/fixtures/p3/driver.wat` calls its
+  yielding export last for this reason.
 - **A wait with an event already pending** may still switch threads according to the spec.
   Rule 2 relies on the runtime not doing so when the trace has no intervening turn. Wasmtime 51
   returns at once even with a ready sibling thread and a yielding task (spike S4); another
@@ -407,6 +420,7 @@ Each is a small fixture on Wasmtime 51 and decides a design point before code de
 | S5 | Raw vtable operations from a non-async export of a wit-bindgen proxy, with a completion collected by a later call. | Generate the endpoint intrinsics ourselves from the plan. |
 | S6 | Can a relay run with no async import or export task alive? | The export wrapper keeps one pump call into the imports proxy open while an async export runs. |
 | S7 | Does stock Wasmtime accept `thread.index` in a guest that uses no other thread built-in? | Infer the task from entries and waited sets, and reject guests whose tasks share a set. |
+| S8 | With one Γ in the imports proxy, can the exports proxy's sync Γ call land in the middle of a hook's yield? Must a borrow lent to an async export end at its `task.return` or at its exit? | Serialize Γ calls behind the hooks; end lend scopes at the task's exit, which only a hook sees. |
 
 **S1 result** (`crates/abi-instrument/tests/spike_s1.rs`, Wasmtime 51.0.1). Yes. A proxy
 parks an async `get` on an internal future, in both a callback-lifted and a stackful version.
@@ -444,6 +458,19 @@ third task got 2. So the index names a live task only, and the label binding mus
 every entry. **Decision:** hosts always enable `component-model-threading`, and every hooked
 definition lowers `thread.index`. The inference fallback is not built.
 
+**S8 result** (`crates/abi-instrument/tests/spike_s8.rs`, Wasmtime 51.0.1). *Entry:* no.
+A sync hook in the imports proxy yields 10 times while the exports proxy has a
+callback-lifted task ready, mid-spin, whose every turn makes a sync call into the imports
+proxy. None of that task's turns runs during the hook, in either start order; all 50 run
+after it. So, as S1 found for a guest sibling, a hook's yield runs only the imports proxy's
+own work, and a Γ call from the exports proxy never interleaves with a hook. *Borrows:* at
+`task.return`. A callback-lifted export lent a borrow traps at `task.return` ("borrow handles
+still remain at the end of the call") unless it has dropped the borrow, even if it drops it
+later in the same turn or the next. **Decision:** the imports proxy serves Γ to the exports
+proxy with no locking beyond the runtime's. A task's lend scope ends at its `ExportRet`, which
+the exports proxy reports with the task's label (`export-ret`), so Γ needs no `end-scope` of
+its own, and no hook. Γ calls from the exports proxy name their task, since exports overlap.
+
 The scalar future prototype already shows the pieces S5 builds on: a write left pending by one
 hook and collected by another, and a typed observer over guest memory.
 
@@ -466,7 +493,7 @@ and the export driver. Extend the trace schema with turns and deliveries.
 *Done when* a guest with overlapping async imports and exports, and no streams, round-trips
 under stock Wasmtime with immediate and pending results, waits, polls and callbacks.
 
-*Status.* The trace schema is the `trace` crate's only format. Γ binds tasks, subtasks and
+*Done.* The trace schema is the `trace` crate's only format. Γ binds tasks, subtasks and
 threads to their guest handles and thread indices
 ([`crates/gamma`](../crates/gamma/src/lib.rs)).
 [`crates/abi-proxy`](../crates/abi-proxy) records and replays with one `Runtime`. It takes
@@ -476,14 +503,62 @@ guest observation order. In a replay it checks each line it would write against 
 scheduled). It answers a call at once if the trace has its `Ret` next, and parks it
 otherwise. At each turn end it applies Rule 2: it completes the parked call the trace
 delivers next, or gives `next-export` its export. If the guest is idle and the trace's next
-line is no export, it ends `next-export`, and `finish` reports the line no run reached. Its
-tests drive a guest with five overlapping exports under Wasmtime 51, with a Rust host playing
-both proxies. They cover results at once and pending, a poll miss, waits, callbacks with and
-without an event, a blocking synchronous call, and a call between two instances of the guest.
-Every recorded trace replays to the same results with no host behind `get`, and a trace with
-other arguments or other results fails at the line that differs. Not yet exercised: a poll
-hit, which in a Rust host has no thread switch to complete the parked call before the poll.
-The generated hook exports and linking into the imports proxy are next.
+line is no export, it ends `next-export`, and `finish` reports the line no run reached.
+
+`proxy-component instrument -m record|replay` takes every guest through this runtime: a P2
+guest is one the rewriter finds no sites in, and calls no hook. It composes the rewritten guest
+with two generated proxies and the recorder:
+- The **imports proxy** links the runtime
+  ([`abi_proxy::component`](../crates/abi-proxy/src/component.rs)), whose sources the CLI
+  embeds. It exports `proxy:abi/hooks`, and for the exports proxy
+  `proxy:recorder/export-record` in a record or `proxy:recorder/export-replay` in a replay
+  ([`recorder.wit`](../assets/recorder.wit)). It embeds the site list as a constant table, and
+  forwards the guest's imports, `async` or not. A hook that completed a parked call yields
+  until that call has returned to the guest (S1), so a poll right after it sees the result.
+  That is why the runtime is in the imports proxy: a yield runs only its own instance's work,
+  so the hooks and the forwarding code that parks the guest's calls must share one.
+- The **exports proxy** reports each export call, result and host drop through
+  `export-record` in a record. In a replay its `proxy:recorder/start.start`, async in every
+  mode, takes each export from `export-replay.next-export`, calls it in a task of its own,
+  checks its result against `export-replay.export-ret`, and calls `finish` once all have
+  returned.
+- The **recorder** ([`components/recorder`](../components/recorder/src/lib.rs)) holds what
+  has no such constraint: the trace and Γ. In a record the runtime writes typed lines to it
+  (`proxy:recorder/record`), which it prints to stdout. In a replay (`proxy:recorder/replay`)
+  it reads the trace from stdin and keeps the cursor
+  ([`trace::Cursor`](../crates/trace/src/lib.rs)): it checks each line, and tells the
+  runtime the trace's next line and, at a turn end, Rule 2's step. The lines' types
+  (`proxy:recorder/types`) and Γ's (`proxy:util/gamma-types`) are no one's export, as an
+  exported interface's types are always generated: the components share the composition's
+  imports of them, which the host meets with nothing. Every binding takes them from the
+  `trace` and `gamma` crates, which generate them (wit-bindgen's `with`), so nothing converts
+  between them.
+
+`make test-p3` runs [`tests/fixtures/p3`](../tests/fixtures/p3) on the Wasmtime CLI: a guest
+with five overlapping exports over one async import, between a host and a driver written in
+WAT. It covers results at once and pending, a poll miss and a poll hit, waits, callbacks with
+and without an event, and a blocking synchronous call. The trace replays with no host, and a
+trace with other arguments, other results or a line too many fails with the line that
+differs. The runtime's own tests drive the same kinds of guest with a Rust host playing both
+proxies, including a call between two instances of the guest.
+
+A composition has one Γ, the recorder's `proxy:util/gamma`, so the runtime's tasks and both
+proxies' resource rules share it. Its bindings of every kind share `open`, `attach`, `close`
+and `label-of`, over one `kind` (a resource type, task, subtask or thread) and one `id`; the
+resource rules (`relate`, `elab`, `take`, `choices`) stay separate. The runtime's calls into
+Γ and the trace are synchronous, and S8 shows the exports proxy's never land within a hook.
+The imports proxy reports a divergence through `proxy:util/debug`, and aborts.
+
+A lend is to the export call's task, as S8 requires. In a record the exports proxy opens the
+task (`open-export`) before it relates the call's arguments; in a replay the trace names it.
+Either way the exports proxy sets the task as the scope while it takes the arguments, and
+the runtime ends the task's lends at its `ExportRet` (`end-scope`). The lent mocks of a replay
+are dropped per task too.
+
+Not yet supported in a P3 guest: resources, which the CLI rejects. Fuzz and dialog are out of
+date for every guest: they wrote their sessions through `proxy:recorder/record`, which is
+removed, and are out of `make test` until they run on the runtime. With `--use-host-recorder`, the host provides only `proxy:util/debug`, and
+`proxy-component run --trace` gives the recorder the trace as stdin.
 
 **3. Streams and futures with identity payloads.** Signature views, the slot side of Γ, typed
 observers, deferred capture, `Endpoint`, the arm and publish rules, nested ends.
@@ -499,6 +574,4 @@ resource-race fixtures pass.
 diagnostics for unsupported schedules, the optional yield gate. Move fuzz and dialog onto the
 same runtime. Add the stock-Wasmtime tests to `make test` and CI.
 
-Step 1 has no dependency on the spikes and can start now. S1 and S4 gate step 2; both pass,
-so step 2 can start. S2, S3 and S5
-gate step 3. S6 gates step 4.
+S1 and S4 gated step 2, and both pass. S2, S3 and S5 gate step 3. S6 gates step 4.

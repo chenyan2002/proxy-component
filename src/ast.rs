@@ -21,6 +21,23 @@ pub struct Opt<'a> {
     exports_links: BTreeMap<String, LinkType>,
     need_debug: bool,
 }
+/// The hooks a rewritten P3 guest imports from the imports proxy.
+const HOOKS: &str = "proxy:abi/hooks";
+/// What the exports proxy imports from the imports proxy's runtime: in a record, to report the
+/// host's calls and drops, and in a replay, to make the trace's.
+const EXPORT_RECORD: &str = "proxy:recorder/export-record@0.1.0";
+const EXPORT_REPLAY: &str = "proxy:recorder/export-replay@0.1.0";
+/// The trace, which the recorder writes in a record and holds, with its cursor, in a replay,
+/// for the imports proxy's runtime.
+const TRACE: [&str; 2] = ["proxy:recorder/%record@0.1.0", "proxy:recorder/replay@0.1.0"];
+/// The trace's types, which the interfaces of `TRACE` use. Only types, so no component exports
+/// them: the imports component's and the recorder's imports of it stay the composition's, which
+/// the host meets with nothing (Wasmtime checks no type of an instance import).
+const TRACE_TYPES: &str = "proxy:recorder/types@0.1.0";
+/// Γ: the recorder's, or in a dialog the gamma component's.
+const GAMMA: &str = "proxy:util/gamma";
+/// Γ's types, which `GAMMA` uses: like `TRACE_TYPES`, the composition's import.
+const GAMMA_TYPES: &str = "proxy:util/gamma-types";
 /// The instance in the composed component that provides an import.
 enum LinkType {
     Debug,
@@ -28,6 +45,8 @@ enum LinkType {
     /// Γ (`proxy:util/gamma`): the bundled recorder's, or the gamma component's.
     Gamma,
     Imports,
+    /// `proxy:abi/hooks`, which the imports component implements: not a host import.
+    Hooks,
     Main,
     Host,
 }
@@ -44,24 +63,52 @@ impl<'a> Opt<'a> {
             need_debug: false,
         }
     }
-    fn push_mode_imports(&self, out: &mut Source) {
+    /// Whether the imports component holds the runtime (see docs/p3-thin-abi.md), which records
+    /// or replays the trace. The exports component reaches it through `proxy:recorder/export-record`
+    /// or `proxy:recorder/export-replay`.
+    /// The recorder holds the trace and Γ for the runtime and both proxies. A guest the
+    /// rewriter hooked calls its hooks.
+    fn runtime(&self) -> bool {
+        matches!(self.mode, Mode::Record | Mode::Replay)
+    }
+    /// The interface the exports component of a record or replay imports from the runtime.
+    fn export_driver(&self) -> &'static str {
+        match self.mode {
+            Mode::Replay => EXPORT_REPLAY,
+            _ => EXPORT_RECORD,
+        }
+    }
+    /// How `proxy:util/debug` is linked: to the debug component, or with `--use-host-recorder`
+    /// in a record or replay, to the host (`proxy-component run`).
+    fn debug_link(&mut self) -> LinkType {
+        if self.runtime() && self.args.use_host_recorder {
+            LinkType::Host
+        } else {
+            self.need_debug = true;
+            LinkType::Debug
+        }
+    }
+    /// The imports and exports of the generated components that don't depend on the main
+    /// component's world. `imports` picks the imports component's.
+    fn push_mode_imports(&self, out: &mut Source, imports: bool) {
         match self.mode {
             Mode::Record | Mode::Replay => {
-                out.push_str(&format!(
-                    "import proxy:recorder/{}@0.1.0;\n",
-                    ident(self.mode.to_str())
-                ));
-            }
-            // Fuzz writes its session as a trace.
-            Mode::Fuzz => {
                 out.push_str("import proxy:util/debug;\n");
-                out.push_str("import proxy:recorder/%record@0.1.0;\n");
+                if imports {
+                    out.push_str(&format!("export {HOOKS};\nexport {};\n", self.export_driver()));
+                    for name in TRACE {
+                        out.push_str(&format!("import {name};\n"));
+                    }
+                } else {
+                    out.push_str(&format!("import {};\n", self.export_driver()));
+                }
+                out.push_str(&format!("import {GAMMA};\n"));
+                return;
             }
-            // Dialog writes its session as a trace too, through `proxy-component run`.
-            Mode::Dialog => {
-                out.push_str("import proxy:util/dialog;\n");
-                out.push_str("import proxy:recorder/%record@0.1.0;\n");
-            }
+            // Fuzz and dialog are out of date: they wrote their sessions through the removed
+            // `proxy:recorder/record`, and must move onto the runtime to write traces again.
+            Mode::Fuzz => out.push_str("import proxy:util/debug;\n"),
+            Mode::Dialog => out.push_str("import proxy:util/dialog;\n"),
         }
         out.push_str("import proxy:util/gamma;\n");
     }
@@ -69,9 +116,8 @@ impl<'a> Opt<'a> {
     /// recorder. The matches list every mode, so that a new mode has to choose.
     pub fn needs_gamma_component(&self) -> bool {
         match (&self.mode, self.args.use_host_recorder) {
-            (Mode::Record | Mode::Replay, false) => false,
-            // A host recorder implements only the trace interfaces.
-            (Mode::Record | Mode::Replay, true) => true,
+            // The recorder holds Γ.
+            (Mode::Record | Mode::Replay, _) => false,
             (Mode::Fuzz, _) => false,
             (Mode::Dialog, _) => true,
         }
@@ -79,8 +125,8 @@ impl<'a> Opt<'a> {
     /// Whether the composition needs the bundled recorder (`import:recorder`).
     pub fn needs_recorder(&self) -> bool {
         match (&self.mode, self.args.use_host_recorder) {
-            (Mode::Record | Mode::Replay, false) => true,
-            (Mode::Record | Mode::Replay, true) => false,
+            // The recorder keeps the runtime's trace and Γ.
+            (Mode::Record | Mode::Replay, _) => true,
             // Fuzz writes its session as a trace.
             (Mode::Fuzz, _) => true,
             // `proxy-component run` records dialog's session.
@@ -95,16 +141,27 @@ impl<'a> Opt<'a> {
     ) -> Result<()> {
         let mut out = Source::default();
         let world = &resolve.worlds[id];
+        let imports = interface_names(resolve, &world.imports)?;
+        if imports.iter().any(|name| name == HOOKS) {
+            self.main_imports.insert(HOOKS.to_string(), LinkType::Hooks);
+        }
         out.push_str("package component:proxy;\n");
         out.push_str("world imports {\n");
-        self.push_mode_imports(&mut out);
+        self.push_mode_imports(&mut out, true);
         out.push_str("export proxy:conversion/conversion;\n");
-        for name in interface_names(resolve, &world.imports)? {
+        for name in imports {
+            // Exported by `push_mode_imports`.
+            if name == HOOKS {
+                continue;
+            }
             // Don't virtualize util imports
             if name.starts_with("proxy:util/") {
-                self.need_debug = true;
-                out.push_str(&format!("import {name};\n"));
-                self.main_imports.insert(name, LinkType::Debug);
+                // `push_mode_imports` imports the debug interface of a record or replay.
+                if !(self.runtime() && name == "proxy:util/debug") {
+                    out.push_str(&format!("import {name};\n"));
+                }
+                let link = self.debug_link();
+                self.main_imports.insert(name, link);
                 continue;
             }
             match self.mode {
@@ -133,7 +190,7 @@ impl<'a> Opt<'a> {
             self.main_exports.insert(name);
         }
         if matches!(self.mode, Mode::Replay | Mode::Fuzz | Mode::Dialog) {
-            out.push_str("export proxy:recorder/start-replay@0.1.0;\n")
+            out.push_str("export proxy:recorder/start@0.1.0;\n")
         }
         out.push_str("}\n");
         files.push("component.wit", out.as_bytes());
@@ -148,7 +205,7 @@ impl<'a> Opt<'a> {
         let mut out = Source::default();
         let world = &resolve.worlds[id];
         out.push_str("world exports {\n");
-        self.push_mode_imports(&mut out);
+        self.push_mode_imports(&mut out, false);
         out.push_str("import proxy:conversion/conversion;\n");
         for name in interface_names(resolve, &world.imports)? {
             out.push_str(&format!("import {name};\n"));
@@ -186,9 +243,11 @@ impl<'a> Opt<'a> {
         }
         close_instance(&mut out, has_host);
         out.push_str("let main = new root:component {\n");
+        has_host = false;
         for (name, link_type) in &self.main_imports {
             match link_type {
                 LinkType::Debug => push_link(&mut out, name, "debug", name),
+                LinkType::Host => has_host = true,
                 LinkType::Imports => {
                     let export = match self.mode {
                         Mode::Record => wrapped_name(name),
@@ -196,12 +255,11 @@ impl<'a> Opt<'a> {
                     };
                     push_link(&mut out, name, "imports", &export);
                 }
-                LinkType::Host | LinkType::Main | LinkType::Recorder | LinkType::Gamma => {
-                    unreachable!()
-                }
+                LinkType::Hooks => push_link(&mut out, name, "imports", name),
+                LinkType::Main | LinkType::Recorder | LinkType::Gamma => unreachable!(),
             }
         }
-        out.push_str("};\n");
+        close_instance(&mut out, has_host);
         out.push_str("let final = new export:proxy {\n");
         has_host = false;
         for (name, link_type) in &self.exports_links {
@@ -227,7 +285,7 @@ impl<'a> Opt<'a> {
             LinkType::Recorder | LinkType::Host => return true,
             LinkType::Gamma if self.needs_gamma_component() => push_link(out, name, "gamma", name),
             LinkType::Gamma => push_link(out, name, "recorder", name),
-            LinkType::Imports | LinkType::Main => unreachable!(),
+            LinkType::Imports | LinkType::Hooks | LinkType::Main => unreachable!(),
         }
         false
     }
@@ -251,6 +309,11 @@ impl<'a> Opt<'a> {
             "deps/util.wit",
             include_str!("../assets/util.wit").as_bytes(),
         );
+        if self.runtime() {
+            // The whole `proxy:abi` package, over the part of it the guest's WIT has, as
+            // `deps/util.wit` above is over the guest's `proxy:util`.
+            files.push("deps/abi.wit", abi_instrument::WIT.as_bytes());
+        }
         Ok(())
     }
     /// Generate the `proxy:conversion` interface for converting the resources of the interfaces
@@ -333,12 +396,10 @@ impl<'a> Opt<'a> {
     fn load_imports(&mut self, file: &Path) -> Result<()> {
         for name in import_names(file)? {
             let link_type = match name.as_str() {
-                "proxy:util/debug" => {
-                    self.need_debug = true;
-                    LinkType::Debug
-                }
+                "proxy:util/debug" => self.debug_link(),
                 "proxy:util/dialog" => LinkType::Host,
                 "proxy:util/gamma" => LinkType::Gamma,
+                TRACE_TYPES | GAMMA_TYPES => LinkType::Host,
                 name if name.starts_with("proxy:recorder/") => LinkType::Recorder,
                 _ => LinkType::Host,
             };
@@ -349,13 +410,10 @@ impl<'a> Opt<'a> {
     fn load_exports(&mut self, file: &Path) -> Result<()> {
         for name in import_names(file)? {
             let link_type = match name.as_str() {
-                "proxy:util/debug" => {
-                    self.need_debug = true;
-                    LinkType::Debug
-                }
-                "proxy:conversion/conversion" => LinkType::Imports,
-                "proxy:util/dialog" => LinkType::Host,
-                "proxy:util/gamma" => LinkType::Gamma,
+                "proxy:util/debug" => self.debug_link(),
+                "proxy:conversion/conversion" | EXPORT_RECORD | EXPORT_REPLAY => LinkType::Imports,
+                "proxy:util/dialog" | GAMMA_TYPES => LinkType::Host,
+                GAMMA => LinkType::Gamma,
                 name if name.starts_with("proxy:recorder/") => LinkType::Recorder,
                 name if matches!(self.mode, Mode::Record) => match strip_wrapped(name) {
                     Some(stripped) if self.main_exports.contains(stripped) => LinkType::Main,

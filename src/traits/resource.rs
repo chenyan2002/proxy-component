@@ -28,12 +28,12 @@ pub fn host_rule(wit: &WitType, borrow: bool) -> Rule {
     Rule::of(&ty, borrow, gamma::Sender::Host).unwrap()
 }
 
-/// τ, as a `proxy::util::gamma::ResourceType` value.
+/// τ, as a `__gamma::ResourceType` value.
 pub fn ty(wit: &WitType) -> TokenStream {
     let owner = if is_host_owned(wit) {
-        quote! { proxy::util::gamma::Owner::Host }
+        quote! { __gamma::Owner::Host }
     } else {
-        quote! { proxy::util::gamma::Owner::Guest }
+        quote! { __gamma::Owner::Guest }
     };
     let name = &wit.qualified_name;
     quote! { __ty(#owner, #name) }
@@ -112,49 +112,61 @@ pub fn elab(
     let ty = ty(wit);
     let in_import = module_path[0] != "exports";
     let rule = host_rule(wit, borrow);
-    // Bind and Lend: the label for the resource to make, `__p`.
+    // Bind and Lend: the label for the resource to make, `__p`. A Lend is to the task whose
+    // arguments the exports component takes.
     let pending = quote! {
-        let proxy::util::gamma::Elaborated::New(__p) = proxy::util::gamma::elab(#handle, &#ty, #borrow) else {
+        let __gamma::Elaborated::New(__p) = __gamma::elab(#handle, &#ty, #borrow, __scope().as_deref()) else {
             unreachable!()
         };
     };
+    // The made resource's identity `id` for `__p`.
+    let attach = |id: TokenStream| {
+        quote! {
+            __expect(__gamma::attach(&__p, &__gamma::Kind::Resource(#ty), __gamma::Id::ProxyHandle(#id)));
+        }
+    };
     // Move and Borrow: the identity of the resource the label is bound to.
     let existing = quote! {
-        match proxy::util::gamma::elab(#handle, &#ty, #borrow) {
-            proxy::util::gamma::Elaborated::Existing(id) => id,
-            proxy::util::gamma::Elaborated::New(_) => unreachable!(),
+        match __gamma::elab(#handle, &#ty, #borrow, __scope().as_deref()) {
+            __gamma::Elaborated::Existing(id) => id,
+            __gamma::Elaborated::New(_) => unreachable!(),
         }
     };
     match (in_import, rule) {
         // Bind: the imports component's own mock, in an import's result.
-        (false, Rule::Bind) => quote! {{
-            #pending
-            let __m = MockedResource::new();
-            proxy::util::gamma::bind(&__p.label, &#ty, __m.id, __p.scoped);
-            #path::new(__m)
-        }},
+        (false, Rule::Bind) => {
+            let attach = attach(quote! { __m.id });
+            quote! {{
+                #pending
+                let __m = MockedResource::new();
+                #attach
+                #path::new(__m)
+            }}
+        }
         // An import's result can't be a borrow, or a guest resource.
         (false, _) => quote! { unreachable!() },
         // Bind: a mock, in an export's argument.
         (true, Rule::Bind) => {
             let mock = mock_func(wit);
             let id = id_func(mock);
+            let attach = attach(quote! { proxy::conversion::conversion::#id(&__r) });
             quote! {{
                 #pending
                 let __r = proxy::conversion::conversion::#mock();
-                proxy::util::gamma::bind(&__p.label, &#ty, proxy::conversion::conversion::#id(&__r), __p.scoped);
+                #attach
                 __r
             }}
         }
-        // Lend: a mock for one export call. Its binding ends at `end-scope`, so its drop, when
-        // SCOPED_ALLOC clears, isn't a drop.
+        // Lend: a mock for one export call. Its binding ends at the task's `ExportRet`, so its
+        // drop, when SCOPED_ALLOC clears the task's, isn't a drop.
         (true, Rule::Lend) => {
             let mock = mock_func(wit);
             let id = id_func(mock);
+            let attach = attach(quote! { proxy::conversion::conversion::#id(&__r) });
             quote! {{
                 #pending
                 let __r = proxy::conversion::conversion::#mock();
-                proxy::util::gamma::bind(&__p.label, &#ty, proxy::conversion::conversion::#id(&__r), __p.scoped);
+                #attach
                 SCOPED_ALLOC.with(|alloc| alloc.borrow_mut().alloc(__r))
             }}
         }
@@ -175,11 +187,11 @@ pub fn elab(
 pub fn elab_constructor(wit: &WitType, handle: TokenStream) -> TokenStream {
     let ty = ty(wit);
     quote! {{
-        let proxy::util::gamma::Elaborated::New(__p) = proxy::util::gamma::elab(#handle, &#ty, false) else {
+        let __gamma::Elaborated::New(__p) = __gamma::elab(#handle, &#ty, false, None) else {
             unreachable!()
         };
         let __m = MockedResource::new();
-        proxy::util::gamma::bind(&__p.label, &#ty, __m.id, __p.scoped);
+        __expect(__gamma::attach(&__p, &__gamma::Kind::Resource(#ty), __gamma::Id::ProxyHandle(__m.id)));
         __m
     }}
 }

@@ -1,51 +1,137 @@
 package proxy:recorder@0.1.0;
 
-interface %record {
-  record-args: func(method: option<string>, args: list<string>, is-export: bool);
-  /// `time` is how long the call took, in nanoseconds of `now`: the call alone, without the
-  /// recording around it. `none` if nothing was called, e.g. a mocked import.
-  record-ret: func(method: option<string>, ret: option<string>, is-export: bool, time: option<u64>);
-  /// A monotonic clock, in nanoseconds, for the generated components to time calls with.
-  now: func() -> u64;
-  /// Records a drop by the host (is-export) or by the guest, before the drop happens.
-  /// `handle` is the dropped own handle value, e.g. "#session-2".
-  record-drop: func(handle: string, is-export: bool);
+/// A line of the trace, whose labels have their `#`, and a replay's step. The `trace` crate
+/// generates these types (world `trace`), with serde, except `line`, whose JSON is flat; every
+/// other binding of them is the crate's (wit-bindgen's `with`).
+interface types {
+  record export-call { method: string, args: list<string> }
+  record export-ret { ret: option<string>, time: option<u64> }
+  record call { subtask: string, method: option<string>, args: list<string> }
+  record ret { subtask: string, ret: option<string>, time: option<u64> }
+  record deliver { source: string, ret: option<string> }
+  variant event {
+    %export(export-call),
+    export-ret(export-ret),
+    host-drop(string),
+    call(call),
+    ret(ret),
+    guest-drop(string),
+    deliver(deliver),
+    wait,
+    poll(option<string>),
+    %yield,
+    %resume,
+  }
+  record line { task: option<string>, thread: option<string>, event: event }
+
+  /// What the trace has the host do at the end of a turn of a replay (Rule 2 of
+  /// docs/p3-thin-abi.md).
+  variant step {
+    /// No run reaches the rest of the trace: it has no more guest lines, or the guest is idle
+    /// and the next line is no host line.
+    end,
+    /// The exports proxy is to do this line now: an export call, or a host drop once every
+    /// line before it is done.
+    host(line),
+    /// The host completes the call `source` with `ret`: a delivery, a poll's hit or the return
+    /// of a call its caller blocks in.
+    resolve(deliver),
+    /// Nothing yet: the guest's next turn runs first.
+    none,
+  }
 }
 
-/// The trace cursor for replay. It hands out the values the trace expects, for the generated
-/// components to check or elaborate through proxy:util/gamma. It applies no rules itself.
+/// What the runtime in the imports proxy (crates/abi-proxy) gives the recorder in a record.
+interface %record {
+  use types.{line};
+  /// Writes `line` to the trace.
+  write: func(line: line);
+}
+
+/// What the recorder keeps for the runtime in a replay: the trace, and its cursor.
 interface replay {
-  record export-call { method: string, args: list<string> }
+  use types.{line, step};
+  /// Reads the trace from stdin. Before any other function of a replay.
+  load: func();
+  /// Checks a line the run would write against the trace, and consumes the trace's. An
+  /// `export-ret` is checked against its task's next line, which the exports proxy sees only
+  /// when it is next scheduled; the others against the guest's next line. Returns the
+  /// divergence.
+  check: func(line: line) -> result<_, string>;
+  /// The guest's next line, the first one left that is no `export-ret`.
+  next: func() -> option<line>;
+  /// The next line of the task labeled `task`.
+  next-of: func(task: string) -> option<line>;
+
+  /// What the trace has the host do at the end of a turn (Rule 2 of docs/p3-thin-abi.md),
+  /// given whether the guest is `idle`: no task is live or about to enter, and no call waits
+  /// for the trace.
+  next-step: func(idle: bool) -> result<step, string>;
+  /// The run ended. Returns the first line it never reached.
+  finish: func() -> result<_, string>;
+}
+
+// What the exports proxy asks of the imports proxy, which holds the runtime: `record` and
+// `replay` above are the imports proxy's, from the recorder, and these are the exports
+// proxy's, from the imports proxy. The exports proxy makes every export call, but the position
+// in the trace is known only to the hooks, which reach the imports proxy alone.
+
+/// The exports proxy's record: it reports the host's calls and drops.
+interface export-record {
+  /// Opens the task of the export call the exports proxy is about to make, before it relates
+  /// the call's arguments, so that the host's lends in them are to the task, until its
+  /// `export-ret`. Returns the task's label.
+  open-export: func() -> string;
+  /// The exports proxy is about to call `method` with `args` in `task`.
+  %export: func(task: string, method: string, args: list<string>);
+  /// The export of `task` returned `ret` to the exports proxy, after `time` nanoseconds. The
+  /// task may still run.
+  export-ret: func(task: string, ret: option<string>, time: option<u64>);
+  /// The host drops a guest resource it holds: the own handle value, e.g. "#counter-2".
+  host-drop: func(handle: string);
+}
+
+/// The exports proxy's replay: it does what the trace has the host do.
+interface export-replay {
+  /// An export the trace calls: its task's label, the method and its arguments.
+  record export-call { task: string, method: string, args: list<string> }
+  /// What the host does next.
   variant export-event {
-    /// Export: the export to call and its arguments.
+    /// Call an export.
     call(export-call),
-    /// HostDrop: the dropped handle value, e.g. "#session-2".
+    /// Drop a guest resource: the own handle value.
     drop(string),
   }
-
-  /// Takes the next export entry; `none` at the end of the trace.
-  replay-export: func() -> option<export-event>;
-  /// Takes the ExportRet of `method`; `none` if the export returns nothing.
-  export-ret: func(method: string) -> option<string>;
-  /// Takes the Call of `method`.
-  import-args: func(method: string) -> list<string>;
-  /// Takes the Ret of the last import-args; `none` if the import returns nothing.
-  /// After `wasi:cli/exit` it doesn't return.
-  import-ret: func() -> option<string>;
-  /// Takes the next GuestDrop and returns its handle value, e.g. "#counter-1".
-  import-drop: func() -> string;
+  /// What the trace has the host do next, once the replay reaches it. `none` once the trace
+  /// has no more guest lines, or no run could reach them.
+  next-export: async func() -> option<export-event>;
+  /// The export of `task` returned to the exports proxy. Returns the trace's result, for the
+  /// exports proxy to check the guest's against.
+  export-ret: func(task: string) -> option<string>;
+  /// The run ended. Traps if the trace has a line the run never reached.
+  finish: func();
 }
 
-interface start-replay {
-  start: func();
+/// What the exports proxy exports in replay, fuzz and dialog modes: the run. A replay's makes
+/// the calls `export-replay` gives. It is async so that a P3 guest's exports can overlap as they did in the
+/// record, so the host must enable the component model async feature, for a P2 guest too.
+interface start {
+  start: async func();
 }
 
-/// What a host recorder implements, with --use-host-recorder. Γ is not part of it.
-world host {
+/// What the runtime in the imports proxy imports: the trace and Γ, which the recorder holds.
+/// The `trace` crate's types.
+world trace {
+  import types;
+}
+
+world runtime {
   import %record;
   import replay;
+  import proxy:util/gamma;
 }
 
+/// The recorder: the trace of a record or replay, and Γ.
 world guest {
   export %record;
   export replay;

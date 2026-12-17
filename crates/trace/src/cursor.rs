@@ -1,0 +1,120 @@
+use crate::*;
+
+/// A replay's position in its trace: the lines no run has reached yet. A replay consumes them
+/// out of order, as each task and the host reach theirs.
+pub struct Cursor {
+    lines: std::collections::VecDeque<Line>,
+}
+
+/// A line without its timings, which no replay reproduces.
+fn untimed(line: &Line) -> Line {
+    let mut line = line.clone();
+    match &mut line.event {
+        Event::ExportRet(ExportRet { time, .. }) | Event::Ret(Ret { time, .. }) => *time = None,
+        _ => {}
+    }
+    line
+}
+
+impl Cursor {
+    pub fn new(lines: Vec<Line>) -> Self {
+        Cursor {
+            lines: lines.into(),
+        }
+    }
+
+    /// The index of the guest's next line: the first one left that is not an `ExportRet`,
+    /// which the exports proxy sees only when it is next scheduled.
+    fn head(&self) -> Option<usize> {
+        self.lines
+            .iter()
+            .position(|l| !matches!(l.event, Event::ExportRet(_)))
+    }
+
+    /// The guest's next line.
+    pub fn next(&self) -> Option<&Line> {
+        self.head().map(|i| &self.lines[i])
+    }
+
+    /// The next line of `task`, e.g. `#task-1`.
+    pub fn next_of(&self, task: &str) -> Option<&Line> {
+        self.lines.iter().find(|l| l.task.as_deref() == Some(task))
+    }
+
+    /// Checks a line the run would write against the trace, and consumes the trace's: an
+    /// `ExportRet` against its task's next line, the others against the guest's next line.
+    pub fn push(&mut self, line: &Line) -> Result<(), String> {
+        let i = match line.event {
+            Event::ExportRet(_) => self.lines.iter().position(|l| l.task == line.task),
+            _ => self.head(),
+        };
+        match i {
+            Some(i) if untimed(&self.lines[i]) == untimed(line) => {
+                self.lines.remove(i);
+                Ok(())
+            }
+            Some(i) => Err(format!(
+                "the trace has {}, but the run has {}",
+                json(&self.lines[i]),
+                json(line)
+            )),
+            None => Err(format!(
+                "the trace has ended, but the run has {}",
+                json(line)
+            )),
+        }
+    }
+
+    /// Whether the exports proxy may do the host's line `i` now. An export may overlap the
+    /// tasks before it. A drop waits for every line before it, including the `ExportRet` that
+    /// gave the host the resource.
+    fn ready(&self, i: usize) -> bool {
+        match self.lines[i].event {
+            Event::Export(_) => true,
+            Event::HostDrop(_) => i == 0,
+            _ => false,
+        }
+    }
+
+    /// Rule 2, at the end of a turn: what the trace's next line has the host do, given whether
+    /// the guest is `idle`: no task is live or about to enter, and no call waits for the trace.
+    pub fn step(&self, idle: bool) -> Result<Step, String> {
+        let Some(i) = self.head() else {
+            return Ok(Step::End);
+        };
+        let line = &self.lines[i];
+        let is_host = matches!(line.event, Event::Export(_) | Event::HostDrop(_));
+        if idle && !is_host {
+            return Ok(Step::End);
+        }
+        Ok(match &line.event {
+            Event::Export(_) | Event::HostDrop(_) if self.ready(i) => Step::Host(line.clone()),
+            Event::Deliver(deliver) => Step::Resolve(deliver.clone()),
+            // A poll hit: its result must be there before the poll.
+            Event::Poll(Some(source)) => match self.lines.get(i + 1).map(|l| &l.event) {
+                Some(Event::Deliver(deliver)) if deliver.source == *source => {
+                    Step::Resolve(deliver.clone())
+                }
+                _ => {
+                    return Err(format!(
+                        "the trace's poll of {source} is not followed by its delivery"
+                    ));
+                }
+            },
+            // A call its caller blocks in.
+            Event::Ret(Ret { subtask, ret, .. }) => Step::Resolve(Deliver {
+                source: subtask.clone(),
+                ret: ret.clone(),
+            }),
+            _ => Step::None,
+        })
+    }
+
+    /// Ends a replay: the run must have reached the end of the trace.
+    pub fn finish(&self) -> Result<(), String> {
+        match self.lines.front() {
+            Some(line) => Err(format!("the run ended before the trace's {}", json(line))),
+            None => Ok(()),
+        }
+    }
+}

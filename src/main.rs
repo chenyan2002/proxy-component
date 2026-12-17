@@ -47,6 +47,8 @@ fn main() -> anyhow::Result<()> {
 }
 
 impl Mode {
+    /// The snapshot directory of the mode's generated sources.
+    #[cfg(test)]
     fn to_str(&self) -> &str {
         match self {
             Mode::Record => "record",

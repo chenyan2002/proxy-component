@@ -1,0 +1,678 @@
+mod bindings;
+use bindings::*;
+struct Stub;
+bindings::export!(Stub with_types_in bindings);
+thread_local! {
+    #[doc =
+    r" The task whose export call the exports component takes the arguments of: Γ's"]
+    #[doc = r" scope for the host's lends in them. `None` everywhere else."] static
+    __SCOPE : std::cell::RefCell < Option < String >> = const {
+    std::cell::RefCell::new(None) };
+}
+#[allow(dead_code)]
+fn __scope() -> Option<String> {
+    __SCOPE.with_borrow(Clone::clone)
+}
+#[allow(dead_code)]
+fn __set_scope(task: Option<&str>) {
+    __SCOPE.set(task.map(str::to_string));
+}
+/// A Γ result, or the trap of its error.
+#[allow(dead_code)]
+fn __expect<T>(result: Result<T, String>) -> T {
+    result
+        .unwrap_or_else(|e| {
+            __gamma::fail(&e);
+            unreachable!()
+        })
+}
+use proxy::util::gamma as __gamma;
+impl exports::proxy::recorder::start::Guest for Stub {
+    async fn start() -> () {
+        use proxy::recorder::export_replay::{ExportCall, ExportEvent};
+        async fn __call(call: ExportCall) {
+            let ExportCall { task, method, args } = call;
+            match method.as_str() {
+                "test:p3/api.run" => {
+                    if args.len() != 1usize {
+                        __fail(
+                            format!(
+                                "{} takes {} arguments, the trace has {}",
+                                "test:p3/api.run", 1usize, args.len()
+                            ),
+                        );
+                    }
+                    __set_scope(Some(&task));
+                    let x: u32 = __parse(
+                            &<u32 as ValueTyped>::value_type(),
+                            &args[0usize],
+                        )
+                        .to_rust();
+                    __set_scope(None);
+                    let res = test::p3::api::run(x).await;
+                    let __wave = proxy::recorder::export_replay::export_ret(&task)
+                        .unwrap_or_else(|| {
+                            __fail(
+                                format!(
+                                    "{} returns a value, the trace has none", "test:p3/api.run"
+                                ),
+                            )
+                        });
+                    __check_ret(&res, &__wave);
+                }
+                "test:p3/api.tick" => {
+                    if args.len() != 1usize {
+                        __fail(
+                            format!(
+                                "{} takes {} arguments, the trace has {}",
+                                "test:p3/api.tick", 1usize, args.len()
+                            ),
+                        );
+                    }
+                    __set_scope(Some(&task));
+                    let x: u32 = __parse(
+                            &<u32 as ValueTyped>::value_type(),
+                            &args[0usize],
+                        )
+                        .to_rust();
+                    __set_scope(None);
+                    let res = test::p3::api::tick(x).await;
+                    let __wave = proxy::recorder::export_replay::export_ret(&task)
+                        .unwrap_or_else(|| {
+                            __fail(
+                                format!(
+                                    "{} returns a value, the trace has none", "test:p3/api.tick"
+                                ),
+                            )
+                        });
+                    __check_ret(&res, &__wave);
+                }
+                "test:p3/api.fetch" => {
+                    if args.len() != 1usize {
+                        __fail(
+                            format!(
+                                "{} takes {} arguments, the trace has {}",
+                                "test:p3/api.fetch", 1usize, args.len()
+                            ),
+                        );
+                    }
+                    __set_scope(Some(&task));
+                    let x: u32 = __parse(
+                            &<u32 as ValueTyped>::value_type(),
+                            &args[0usize],
+                        )
+                        .to_rust();
+                    __set_scope(None);
+                    let res = test::p3::api::fetch(x).await;
+                    let __wave = proxy::recorder::export_replay::export_ret(&task)
+                        .unwrap_or_else(|| {
+                            __fail(
+                                format!(
+                                    "{} returns a value, the trace has none",
+                                    "test:p3/api.fetch"
+                                ),
+                            )
+                        });
+                    __check_ret(&res, &__wave);
+                }
+                "test:p3/api.block" => {
+                    if args.len() != 1usize {
+                        __fail(
+                            format!(
+                                "{} takes {} arguments, the trace has {}",
+                                "test:p3/api.block", 1usize, args.len()
+                            ),
+                        );
+                    }
+                    __set_scope(Some(&task));
+                    let x: u32 = __parse(
+                            &<u32 as ValueTyped>::value_type(),
+                            &args[0usize],
+                        )
+                        .to_rust();
+                    __set_scope(None);
+                    let res = test::p3::api::block(x).await;
+                    let __wave = proxy::recorder::export_replay::export_ret(&task)
+                        .unwrap_or_else(|| {
+                            __fail(
+                                format!(
+                                    "{} returns a value, the trace has none",
+                                    "test:p3/api.block"
+                                ),
+                            )
+                        });
+                    __check_ret(&res, &__wave);
+                }
+                "test:p3/api.spin" => {
+                    if args.len() != 1usize {
+                        __fail(
+                            format!(
+                                "{} takes {} arguments, the trace has {}",
+                                "test:p3/api.spin", 1usize, args.len()
+                            ),
+                        );
+                    }
+                    __set_scope(Some(&task));
+                    let x: u32 = __parse(
+                            &<u32 as ValueTyped>::value_type(),
+                            &args[0usize],
+                        )
+                        .to_rust();
+                    __set_scope(None);
+                    let res = test::p3::api::spin(x).await;
+                    let __wave = proxy::recorder::export_replay::export_ret(&task)
+                        .unwrap_or_else(|| {
+                            __fail(
+                                format!(
+                                    "{} returns a value, the trace has none", "test:p3/api.spin"
+                                ),
+                            )
+                        });
+                    __check_ret(&res, &__wave);
+                }
+                _ => {
+                    __fail(
+                        format!(
+                            "the trace calls {method}, which the guest doesn't export"
+                        ),
+                    )
+                }
+            }
+            SCOPED_ALLOC.with(|alloc| alloc.borrow_mut().clear_scope(&task));
+        }
+        let mut calls = Vec::new();
+        while let Some(event) = proxy::recorder::export_replay::next_export().await {
+            match event {
+                ExportEvent::Call(call) => {
+                    calls.push(wit_bindgen::spawn_local(__call(call)))
+                }
+                ExportEvent::Drop(__handle) => {
+                    let (__ty, __id) = __gamma::take(
+                        &__parse(&Type::handle("resource"), &__handle).unwrap_handle(),
+                    );
+                    match __ty.name.as_str() {
+                        _ => unreachable!(),
+                    }
+                }
+            }
+        }
+        for call in calls {
+            call.await;
+        }
+        proxy::recorder::export_replay::finish();
+    }
+}
+#[allow(unused_imports)]
+use wasm_wave::{
+    wasm::WasmValue, value::{Value, Type, convert::{ToRust, ToValue, ValueTyped}},
+};
+use std::{alloc::Layout, cell::RefCell};
+#[allow(dead_code)]
+struct ScopedAlloc {
+    ptrs: Vec<(Option<String>, *mut u8, Layout, fn(*mut u8))>,
+}
+thread_local! {
+    static SCOPED_ALLOC : RefCell < ScopedAlloc > = RefCell::new(ScopedAlloc::new());
+}
+#[allow(dead_code)]
+impl ScopedAlloc {
+    fn new() -> Self {
+        Self { ptrs: Vec::new() }
+    }
+    fn alloc<T>(&mut self, value: T) -> &'static T {
+        let boxed = Box::new(value);
+        let ptr = Box::into_raw(boxed);
+        fn drop_ptr<T>(ptr: *mut u8) {
+            drop(unsafe { Box::from_raw(ptr as *mut T) });
+        }
+        self.ptrs.push((__scope(), ptr as *mut u8, Layout::new::<T>(), drop_ptr::<T>));
+        unsafe { &*ptr }
+    }
+    fn clear(&mut self) {
+        for (_, ptr, _layout, drop_fn) in self.ptrs.drain(..) {
+            drop_fn(ptr);
+        }
+    }
+    /// Drops what was stored for `task`.
+    fn clear_scope(&mut self, task: &str) {
+        let (ended, live) = std::mem::take(&mut self.ptrs)
+            .into_iter()
+            .partition(|(scope, ..)| scope.as_deref() == Some(task));
+        self.ptrs = live;
+        let ended: Vec<_> = ended;
+        for (_, ptr, _layout, drop_fn) in ended {
+            drop_fn(ptr);
+        }
+    }
+}
+impl Drop for ScopedAlloc {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+/// The representation of a host resource the host side mocks. The mock doesn't
+/// carry its label or type: Γ binds its label to its identity `id`.
+#[derive(Debug)]
+#[allow(dead_code)]
+struct MockedResource {
+    /// Its identity: from a counter in the imports component, never reused.
+    id: u32,
+}
+thread_local! {
+    static LAST_MOCK_ID : std::cell::Cell < u32 > = const { std::cell::Cell::new(0) };
+}
+#[allow(dead_code)]
+impl MockedResource {
+    fn new() -> Self {
+        let id = LAST_MOCK_ID
+            .with(|last| {
+                last.set(last.get() + 1);
+                last.get()
+            });
+        Self { id }
+    }
+}
+impl ValueTyped for MockedResource {
+    fn value_type() -> Type {
+        Type::handle("mocked-resource")
+    }
+}
+/// The side that sends a value.
+#[allow(unused_imports)]
+use __gamma::Sender;
+#[allow(dead_code)]
+fn __ty(owner: __gamma::Owner, name: &str) -> __gamma::ResourceType {
+    __gamma::ResourceType {
+        owner,
+        name: name.to_string(),
+    }
+}
+/// Traps with `message`, which the component holding Γ prints: the generated
+/// components' own panics have no message.
+#[allow(dead_code)]
+fn __fail(message: String) -> ! {
+    __gamma::fail(&message);
+    unreachable!()
+}
+#[allow(dead_code)]
+fn __parse(ty: &Type, wave: &str) -> Value {
+    wasm_wave::from_str(ty, wave)
+        .unwrap_or_else(|err| __fail(format!("invalid value {wave}: {err}")))
+}
+/// A value without resources: Check requires it to equal the trace's, by WAVE text.
+#[allow(dead_code)]
+fn __leaf(actual: Value, e: Option<&Value>) -> Value {
+    if let Some(e) = e {
+        let actual = wasm_wave::to_string(&actual).unwrap();
+        let expected = wasm_wave::to_string(e).unwrap();
+        if actual != expected {
+            __fail(format!("expected {expected}, the guest sent {actual}"));
+        }
+    }
+    actual
+}
+/// The trace's field `name`, when there is a trace.
+#[allow(dead_code)]
+fn __field<'a>(
+    fields: &'a Option<std::collections::BTreeMap<String, Value>>,
+    name: &str,
+) -> Option<&'a Value> {
+    fields
+        .as_ref()
+        .map(|fields| {
+            fields
+                .get(name)
+                .unwrap_or_else(|| __fail(format!("the trace has no field {name}")))
+        })
+}
+/// The trace's payload of `case`, when there is a trace, which must have that case.
+#[allow(dead_code)]
+fn __case<'a>(
+    ev: &'a Option<(String, Option<Value>)>,
+    case: &str,
+    payload: bool,
+) -> Option<&'a Value> {
+    let (c, p) = ev.as_ref()?;
+    if c != case {
+        __fail(format!("expected {c}, the guest sent {case}"));
+    }
+    match (p, payload) {
+        (Some(p), true) => Some(p),
+        (None, false) => None,
+        _ => __fail(format!("the payloads of {case} differ")),
+    }
+}
+/// The trace's element `i`, when there is a trace.
+#[allow(dead_code)]
+fn __item(items: &Option<Vec<Value>>, i: usize) -> Option<&Value> {
+    items.as_ref().map(|items| &items[i])
+}
+#[allow(dead_code)]
+fn __items(
+    e: Option<&Value>,
+    len: usize,
+    items: impl Fn(&Value) -> Vec<Value>,
+) -> Option<Vec<Value>> {
+    let items = items(e?);
+    if items.len() != len {
+        __fail(format!("expected {} items, the guest sent {len}", items.len()));
+    }
+    Some(items)
+}
+/// Relates a value S sends to the trace, applying Γ's rules to its occurrences.
+trait Relate: ToValue {
+    /// Whether a value of the type can contain a resource. Without one, the value is a
+    /// leaf.
+    const HAS: bool = false;
+    fn relate(&self, _s: Sender, e: Option<&Value>) -> Value {
+        __leaf(self.to_value(), e)
+    }
+    /// Check: the guest sent `self`, and the trace has `expected`.
+    #[allow(dead_code)]
+    fn check(&self, expected: &Value) {
+        self.relate(Sender::Guest, Some(expected));
+    }
+    /// Synth: `s` sent `self`; returns its trace form.
+    #[allow(dead_code)]
+    fn synth(&self, s: Sender) -> Value {
+        self.relate(s, None)
+    }
+}
+macro_rules! impl_relate_leaf {
+    ($($t:ty),*) => {
+        $(impl Relate for $t {})*
+    };
+}
+impl_relate_leaf!(bool, u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, char, String);
+impl<'a> Relate for &'a str {}
+impl<T: Relate + ValueTyped> Relate for Vec<T> {
+    const HAS: bool = T::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let items = __items(
+            e,
+            self.len(),
+            |e| e.unwrap_list().map(|v| v.into_owned()).collect(),
+        );
+        let vals: Vec<Value> = self
+            .iter()
+            .enumerate()
+            .map(|(i, x)| x.relate(s, __item(&items, i)))
+            .collect();
+        Value::make_list(&Self::value_type(), vals).unwrap()
+    }
+}
+impl<T: Relate + ValueTyped> Relate for Option<T> {
+    const HAS: bool = T::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let inner = e.map(|e| e.unwrap_option().map(|v| v.into_owned()));
+        let val = match (self, &inner) {
+            (Some(x), None) => Some(x.relate(s, None)),
+            (Some(x), Some(Some(v))) => Some(x.relate(s, Some(v))),
+            (None, None | Some(None)) => None,
+            (Some(_), Some(None)) => {
+                __fail("expected none, the guest sent some".to_string())
+            }
+            (None, Some(Some(_))) => {
+                __fail("expected some, the guest sent none".to_string())
+            }
+        };
+        Value::make_option(&Self::value_type(), val).unwrap()
+    }
+}
+/// The trace's result, when there is a trace, which must have the same case.
+#[allow(dead_code)]
+fn __result(e: Option<&Value>, ok: bool) -> Option<Value> {
+    let r = e?.unwrap_result();
+    match (r, ok) {
+        (Ok(v), true) | (Err(v), false) => v.map(|v| v.into_owned()),
+        (Ok(_), false) => __fail("expected ok, the guest sent err".to_string()),
+        (Err(_), true) => __fail("expected err, the guest sent ok".to_string()),
+    }
+}
+impl<T: Relate + ValueTyped, U: Relate + ValueTyped> Relate for Result<T, U> {
+    const HAS: bool = T::HAS || U::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let val = match self {
+            Ok(x) => Ok(Some(x.relate(s, __result(e, true).as_ref()))),
+            Err(x) => Err(Some(x.relate(s, __result(e, false).as_ref()))),
+        };
+        Value::make_result(&Self::value_type(), val).unwrap()
+    }
+}
+impl<U: Relate + ValueTyped> Relate for Result<(), U> {
+    const HAS: bool = U::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let val = match self {
+            Ok(()) => {
+                __result(e, true);
+                Ok(None)
+            }
+            Err(x) => Err(Some(x.relate(s, __result(e, false).as_ref()))),
+        };
+        Value::make_result(&Self::value_type(), val).unwrap()
+    }
+}
+impl<T: Relate + ValueTyped> Relate for Result<T, ()> {
+    const HAS: bool = T::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let val = match self {
+            Ok(x) => Ok(Some(x.relate(s, __result(e, true).as_ref()))),
+            Err(()) => {
+                __result(e, false);
+                Err(None)
+            }
+        };
+        Value::make_result(&Self::value_type(), val).unwrap()
+    }
+}
+impl Relate for Result<(), ()> {}
+impl<T0: Relate + ValueTyped> Relate for (T0,) {
+    const HAS: bool = false || T0::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let items = __items(
+            e,
+            1usize,
+            |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
+        );
+        let vals = vec![self.0.relate(s, __item(& items, 0usize))];
+        Value::make_tuple(&Self::value_type(), vals).unwrap()
+    }
+}
+impl<T0: Relate + ValueTyped, T1: Relate + ValueTyped> Relate for (T0, T1) {
+    const HAS: bool = false || T0::HAS || T1::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let items = __items(
+            e,
+            2usize,
+            |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
+        );
+        let vals = vec![
+            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
+            1usize))
+        ];
+        Value::make_tuple(&Self::value_type(), vals).unwrap()
+    }
+}
+impl<T0: Relate + ValueTyped, T1: Relate + ValueTyped, T2: Relate + ValueTyped> Relate
+for (T0, T1, T2) {
+    const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let items = __items(
+            e,
+            3usize,
+            |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
+        );
+        let vals = vec![
+            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
+            1usize)), self.2.relate(s, __item(& items, 2usize))
+        ];
+        Value::make_tuple(&Self::value_type(), vals).unwrap()
+    }
+}
+impl<
+    T0: Relate + ValueTyped,
+    T1: Relate + ValueTyped,
+    T2: Relate + ValueTyped,
+    T3: Relate + ValueTyped,
+> Relate for (T0, T1, T2, T3) {
+    const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS || T3::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let items = __items(
+            e,
+            4usize,
+            |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
+        );
+        let vals = vec![
+            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
+            1usize)), self.2.relate(s, __item(& items, 2usize)), self.3.relate(s,
+            __item(& items, 3usize))
+        ];
+        Value::make_tuple(&Self::value_type(), vals).unwrap()
+    }
+}
+impl<
+    T0: Relate + ValueTyped,
+    T1: Relate + ValueTyped,
+    T2: Relate + ValueTyped,
+    T3: Relate + ValueTyped,
+    T4: Relate + ValueTyped,
+> Relate for (T0, T1, T2, T3, T4) {
+    const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS || T3::HAS || T4::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let items = __items(
+            e,
+            5usize,
+            |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
+        );
+        let vals = vec![
+            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
+            1usize)), self.2.relate(s, __item(& items, 2usize)), self.3.relate(s,
+            __item(& items, 3usize)), self.4.relate(s, __item(& items, 4usize))
+        ];
+        Value::make_tuple(&Self::value_type(), vals).unwrap()
+    }
+}
+impl<
+    T0: Relate + ValueTyped,
+    T1: Relate + ValueTyped,
+    T2: Relate + ValueTyped,
+    T3: Relate + ValueTyped,
+    T4: Relate + ValueTyped,
+    T5: Relate + ValueTyped,
+> Relate for (T0, T1, T2, T3, T4, T5) {
+    const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS || T3::HAS || T4::HAS
+        || T5::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let items = __items(
+            e,
+            6usize,
+            |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
+        );
+        let vals = vec![
+            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
+            1usize)), self.2.relate(s, __item(& items, 2usize)), self.3.relate(s,
+            __item(& items, 3usize)), self.4.relate(s, __item(& items, 4usize)), self.5
+            .relate(s, __item(& items, 5usize))
+        ];
+        Value::make_tuple(&Self::value_type(), vals).unwrap()
+    }
+}
+impl<
+    T0: Relate + ValueTyped,
+    T1: Relate + ValueTyped,
+    T2: Relate + ValueTyped,
+    T3: Relate + ValueTyped,
+    T4: Relate + ValueTyped,
+    T5: Relate + ValueTyped,
+    T6: Relate + ValueTyped,
+> Relate for (T0, T1, T2, T3, T4, T5, T6) {
+    const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS || T3::HAS || T4::HAS
+        || T5::HAS || T6::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let items = __items(
+            e,
+            7usize,
+            |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
+        );
+        let vals = vec![
+            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
+            1usize)), self.2.relate(s, __item(& items, 2usize)), self.3.relate(s,
+            __item(& items, 3usize)), self.4.relate(s, __item(& items, 4usize)), self.5
+            .relate(s, __item(& items, 5usize)), self.6.relate(s, __item(& items,
+            6usize))
+        ];
+        Value::make_tuple(&Self::value_type(), vals).unwrap()
+    }
+}
+impl<
+    T0: Relate + ValueTyped,
+    T1: Relate + ValueTyped,
+    T2: Relate + ValueTyped,
+    T3: Relate + ValueTyped,
+    T4: Relate + ValueTyped,
+    T5: Relate + ValueTyped,
+    T6: Relate + ValueTyped,
+    T7: Relate + ValueTyped,
+> Relate for (T0, T1, T2, T3, T4, T5, T6, T7) {
+    const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS || T3::HAS || T4::HAS
+        || T5::HAS || T6::HAS || T7::HAS;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        if !Self::HAS {
+            return __leaf(self.to_value(), e);
+        }
+        let items = __items(
+            e,
+            8usize,
+            |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
+        );
+        let vals = vec![
+            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
+            1usize)), self.2.relate(s, __item(& items, 2usize)), self.3.relate(s,
+            __item(& items, 3usize)), self.4.relate(s, __item(& items, 4usize)), self.5
+            .relate(s, __item(& items, 5usize)), self.6.relate(s, __item(& items,
+            6usize)), self.7.relate(s, __item(& items, 7usize))
+        ];
+        Value::make_tuple(&Self::value_type(), vals).unwrap()
+    }
+}
+/// Check of an export's result against the trace's.
+#[allow(dead_code)]
+fn __check_ret<T: Relate + ValueTyped>(res: &T, wave: &str) {
+    res.check(&__parse(&T::value_type(), wave));
+}

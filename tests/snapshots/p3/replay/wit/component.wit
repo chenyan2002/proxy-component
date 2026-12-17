@@ -1,0 +1,23 @@
+package component:proxy;
+world imports {
+  import proxy:util/debug;
+  export proxy:abi/hooks;
+  export proxy:recorder/export-replay@0.1.0;
+  import proxy:recorder/%record@0.1.0;
+  import proxy:recorder/replay@0.1.0;
+  import proxy:util/gamma;
+  export proxy:conversion/conversion;
+  export test:p3/host;
+}
+world tmp-exports {
+  import test:p3/api;
+  export proxy:recorder/start@0.1.0;
+}
+world exports {
+  import proxy:util/debug;
+  import proxy:recorder/export-replay@0.1.0;
+  import proxy:util/gamma;
+  import proxy:conversion/conversion;
+  import test:p3/api;
+  export proxy:recorder/start@0.1.0;
+}

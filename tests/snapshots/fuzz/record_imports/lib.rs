@@ -2,6 +2,31 @@ mod bindings;
 use bindings::*;
 struct Stub;
 bindings::export!(Stub with_types_in bindings);
+thread_local! {
+    #[doc =
+    r" The task whose export call the exports component takes the arguments of: Γ's"]
+    #[doc = r" scope for the host's lends in them. `None` everywhere else."] static
+    __SCOPE : std::cell::RefCell < Option < String >> = const {
+    std::cell::RefCell::new(None) };
+}
+#[allow(dead_code)]
+fn __scope() -> Option<String> {
+    __SCOPE.with_borrow(Clone::clone)
+}
+#[allow(dead_code)]
+fn __set_scope(task: Option<&str>) {
+    __SCOPE.set(task.map(str::to_string));
+}
+/// A Γ result, or the trap of its error.
+#[allow(dead_code)]
+fn __expect<T>(result: Result<T, String>) -> T {
+    result
+        .unwrap_or_else(|e| {
+            __gamma::fail(&e);
+            unreachable!()
+        })
+}
+use proxy::util::gamma as __gamma;
 impl exports::proxy::conversion::conversion::Guest for Stub {
     fn get_mock_test_host_types_counter() -> exports::proxy::conversion::conversion::TestHostTypesCounter {
         exports::proxy::conversion::conversion::TestHostTypesCounter::new(
@@ -133,10 +158,7 @@ impl exports::test::host::types::GuestCounter for MockedResource {
         );
         let __w: Value = Value::make_handle(
             proxy::util::gamma::choices(
-                    &__ty(
-                        proxy::util::gamma::Owner::Host,
-                        "test:host/types@0.1.0.counter",
-                    ),
+                    &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
                     false,
                     &[],
                 )
@@ -151,17 +173,21 @@ impl exports::test::host::types::GuestCounter for MockedResource {
             None,
         );
         {
-            let proxy::util::gamma::Elaborated::New(__p) = proxy::util::gamma::elab(
+            let __gamma::Elaborated::New(__p) = __gamma::elab(
                 &__w.unwrap_handle(),
-                &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+                &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
                 false,
+                None,
             ) else { unreachable!() };
             let __m = MockedResource::new();
-            proxy::util::gamma::bind(
-                &__p.label,
-                &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
-                __m.id,
-                __p.scoped,
+            __expect(
+                __gamma::attach(
+                    &__p,
+                    &__gamma::Kind::Resource(
+                        __ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+                    ),
+                    __gamma::Id::ProxyHandle(__m.id),
+                ),
             );
             __m
         }
@@ -169,7 +195,7 @@ impl exports::test::host::types::GuestCounter for MockedResource {
     fn get(&self) -> u32 {
         let mut __params: Vec<String> = Vec::new();
         let __h = proxy::util::gamma::relate(
-            &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+            &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             self.id,
             true,
             Sender::Guest,
@@ -206,7 +232,7 @@ impl exports::test::host::types::GuestCounter for MockedResource {
     fn add(&self, n: u32) -> () {
         let mut __params: Vec<String> = Vec::new();
         let __h = proxy::util::gamma::relate(
-            &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+            &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             self.id,
             true,
             Sender::Guest,
@@ -263,19 +289,13 @@ impl exports::test::host::types::GuestCounter for MockedResource {
     unsafe fn resource_from_raw_(handle: *mut Option<Self>) -> Option<Self> {
         if let Some(res) = *unsafe { Box::from_raw(handle) } {
             if proxy::util::gamma::label_of(
-                    &__ty(
-                        proxy::util::gamma::Owner::Host,
-                        "test:host/types@0.1.0.counter",
-                    ),
+                    &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
                     res.id,
                 )
                 .is_some()
             {
                 let __h = proxy::util::gamma::relate(
-                    &__ty(
-                        proxy::util::gamma::Owner::Host,
-                        "test:host/types@0.1.0.counter",
-                    ),
+                    &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
                     res.id,
                     false,
                     Sender::Guest,
@@ -506,17 +526,21 @@ impl<'a> ToValue for exports::test::host::types::CounterBorrow<'a> {
 impl ToRust<exports::test::host::types::Counter> for Value {
     fn to_rust(&self) -> exports::test::host::types::Counter {
         {
-            let proxy::util::gamma::Elaborated::New(__p) = proxy::util::gamma::elab(
+            let __gamma::Elaborated::New(__p) = __gamma::elab(
                 &self.unwrap_handle(),
-                &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+                &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
                 false,
+                __scope().as_deref(),
             ) else { unreachable!() };
             let __m = MockedResource::new();
-            proxy::util::gamma::bind(
-                &__p.label,
-                &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
-                __m.id,
-                __p.scoped,
+            __expect(
+                __gamma::attach(
+                    &__p,
+                    &__gamma::Kind::Resource(
+                        __ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+                    ),
+                    __gamma::Id::ProxyHandle(__m.id),
+                ),
             );
             exports::test::host::types::Counter::new(__m)
         }
@@ -535,7 +559,7 @@ use wasm_wave::{
 use std::{alloc::Layout, cell::RefCell};
 #[allow(dead_code)]
 struct ScopedAlloc {
-    ptrs: Vec<(*mut u8, Layout, fn(*mut u8))>,
+    ptrs: Vec<(Option<String>, *mut u8, Layout, fn(*mut u8))>,
 }
 thread_local! {
     static SCOPED_ALLOC : RefCell < ScopedAlloc > = RefCell::new(ScopedAlloc::new());
@@ -551,11 +575,22 @@ impl ScopedAlloc {
         fn drop_ptr<T>(ptr: *mut u8) {
             drop(unsafe { Box::from_raw(ptr as *mut T) });
         }
-        self.ptrs.push((ptr as *mut u8, Layout::new::<T>(), drop_ptr::<T>));
+        self.ptrs.push((__scope(), ptr as *mut u8, Layout::new::<T>(), drop_ptr::<T>));
         unsafe { &*ptr }
     }
     fn clear(&mut self) {
-        for (ptr, _layout, drop_fn) in self.ptrs.drain(..) {
+        for (_, ptr, _layout, drop_fn) in self.ptrs.drain(..) {
+            drop_fn(ptr);
+        }
+    }
+    /// Drops what was stored for `task`.
+    fn clear_scope(&mut self, task: &str) {
+        let (ended, live) = std::mem::take(&mut self.ptrs)
+            .into_iter()
+            .partition(|(scope, ..)| scope.as_deref() == Some(task));
+        self.ptrs = live;
+        let ended: Vec<_> = ended;
+        for (_, ptr, _layout, drop_fn) in ended {
             drop_fn(ptr);
         }
     }
@@ -644,7 +679,7 @@ impl Generate for exports::test::host::types::Counter {
     fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
         {
             let __c = proxy::util::gamma::choices(
-                &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+                &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
                 false,
                 &g.used,
             );
@@ -917,12 +952,13 @@ impl Relate for exports::test::host::types::Perms {}
 impl Relate for exports::test::host::types::Counter {
     const HAS: bool = true;
     fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-        let handle = proxy::util::gamma::relate(
-            &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+        let handle = __gamma::relate(
+            &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             self.get::<MockedResource>().id,
             false,
             s,
             e.map(|e| e.unwrap_handle()).as_deref(),
+            __scope().as_deref(),
         );
         Value::make_handle(handle.into())
     }
@@ -930,25 +966,23 @@ impl Relate for exports::test::host::types::Counter {
 impl<'a> Relate for exports::test::host::types::CounterBorrow<'a> {
     const HAS: bool = true;
     fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-        let handle = proxy::util::gamma::relate(
-            &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+        let handle = __gamma::relate(
+            &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             self.get::<MockedResource>().id,
             true,
             s,
             e.map(|e| e.unwrap_handle()).as_deref(),
+            __scope().as_deref(),
         );
         Value::make_handle(handle.into())
     }
 }
 /// The side that sends a value.
 #[allow(unused_imports)]
-use proxy::util::gamma::Sender;
+use __gamma::Sender;
 #[allow(dead_code)]
-fn __ty(
-    owner: proxy::util::gamma::Owner,
-    name: &str,
-) -> proxy::util::gamma::ResourceType {
-    proxy::util::gamma::ResourceType {
+fn __ty(owner: __gamma::Owner, name: &str) -> __gamma::ResourceType {
+    __gamma::ResourceType {
         owner,
         name: name.to_string(),
     }
@@ -957,7 +991,7 @@ fn __ty(
 /// components' own panics have no message.
 #[allow(dead_code)]
 fn __fail(message: String) -> ! {
-    proxy::util::gamma::fail(&message);
+    __gamma::fail(&message);
     unreachable!()
 }
 #[allow(dead_code)]

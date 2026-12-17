@@ -2,31 +2,59 @@ mod bindings;
 use bindings::*;
 struct Stub;
 bindings::export!(Stub with_types_in bindings);
+thread_local! {
+    #[doc =
+    r" The task whose export call the exports component takes the arguments of: Γ's"]
+    #[doc = r" scope for the host's lends in them. `None` everywhere else."] static
+    __SCOPE : std::cell::RefCell < Option < String >> = const {
+    std::cell::RefCell::new(None) };
+}
+#[allow(dead_code)]
+fn __scope() -> Option<String> {
+    __SCOPE.with_borrow(Clone::clone)
+}
+#[allow(dead_code)]
+fn __set_scope(task: Option<&str>) {
+    __SCOPE.set(task.map(str::to_string));
+}
+/// A Γ result, or the trap of its error.
+#[allow(dead_code)]
+fn __expect<T>(result: Result<T, String>) -> T {
+    result
+        .unwrap_or_else(|e| {
+            __gamma::fail(&e);
+            unreachable!()
+        })
+}
+use proxy::util::gamma as __gamma;
 impl exports::test::guest::api::Guest for Stub {
     type Session = wrapped_test::guest::api::Session;
     fn run(
         p: exports::test::guest::api::Point,
         c: &exports::test::guest::api::Counter,
     ) -> Vec<u8> {
+        let __call = proxy::recorder::export_record::open_export();
+        __set_scope(Some(&__call));
         let mut params: Vec<String> = Vec::new();
         let p = p.to_proxy();
         params.push(wasm_wave::to_string(&Relate::synth(&p, Sender::Host)).unwrap());
         let c = c.to_proxy();
         params.push(wasm_wave::to_string(&Relate::synth(&c, Sender::Host)).unwrap());
-        proxy::recorder::record::record_args(
-            Some("test:guest/api@0.1.0.run"),
+        __set_scope(None);
+        proxy::recorder::export_record::export(
+            &__call,
+            "test:guest/api@0.1.0.run",
             &params,
-            true,
         );
-        let __start = proxy::recorder::record::now();
+        let __start = proxy::util::debug::now();
         let res = wrapped_test::guest::api::run(&p, &c);
-        let __time = proxy::recorder::record::now() - __start;
-        let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
-            .unwrap();
-        proxy::recorder::record::record_ret(
-            Some("test:guest/api@0.1.0.run"),
-            Some(&wave_res),
-            true,
+        let __time = proxy::util::debug::now() - __start;
+        let __ret = Some(
+            wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap(),
+        );
+        proxy::recorder::export_record::export_ret(
+            &__call,
+            __ret.as_deref(),
             Some(__time),
         );
         res.to_proxy()
@@ -34,23 +62,26 @@ impl exports::test::guest::api::Guest for Stub {
     fn classify(
         s: exports::test::guest::api::Shape,
     ) -> ::core::option::Option<exports::test::guest::api::Point> {
+        let __call = proxy::recorder::export_record::open_export();
+        __set_scope(Some(&__call));
         let mut params: Vec<String> = Vec::new();
         let s = s.to_proxy();
         params.push(wasm_wave::to_string(&Relate::synth(&s, Sender::Host)).unwrap());
-        proxy::recorder::record::record_args(
-            Some("test:guest/api@0.1.0.classify"),
+        __set_scope(None);
+        proxy::recorder::export_record::export(
+            &__call,
+            "test:guest/api@0.1.0.classify",
             &params,
-            true,
         );
-        let __start = proxy::recorder::record::now();
+        let __start = proxy::util::debug::now();
         let res = wrapped_test::guest::api::classify(&s);
-        let __time = proxy::recorder::record::now() - __start;
-        let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
-            .unwrap();
-        proxy::recorder::record::record_ret(
-            Some("test:guest/api@0.1.0.classify"),
-            Some(&wave_res),
-            true,
+        let __time = proxy::util::debug::now() - __start;
+        let __ret = Some(
+            wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap(),
+        );
+        proxy::recorder::export_record::export_ret(
+            &__call,
+            __ret.as_deref(),
             Some(__time),
         );
         res.to_proxy()
@@ -58,67 +89,76 @@ impl exports::test::guest::api::Guest for Stub {
     fn begin(
         c: exports::test::guest::api::Counter,
     ) -> exports::test::guest::api::Session {
+        let __call = proxy::recorder::export_record::open_export();
+        __set_scope(Some(&__call));
         let mut params: Vec<String> = Vec::new();
         let c = c.to_proxy();
         params.push(wasm_wave::to_string(&Relate::synth(&c, Sender::Host)).unwrap());
-        proxy::recorder::record::record_args(
-            Some("test:guest/api@0.1.0.begin"),
+        __set_scope(None);
+        proxy::recorder::export_record::export(
+            &__call,
+            "test:guest/api@0.1.0.begin",
             &params,
-            true,
         );
-        let __start = proxy::recorder::record::now();
+        let __start = proxy::util::debug::now();
         let res = wrapped_test::guest::api::begin(c);
-        let __time = proxy::recorder::record::now() - __start;
-        let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
-            .unwrap();
-        proxy::recorder::record::record_ret(
-            Some("test:guest/api@0.1.0.begin"),
-            Some(&wave_res),
-            true,
+        let __time = proxy::util::debug::now() - __start;
+        let __ret = Some(
+            wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap(),
+        );
+        proxy::recorder::export_record::export_ret(
+            &__call,
+            __ret.as_deref(),
             Some(__time),
         );
         res.to_proxy()
     }
     fn end(s: exports::test::guest::api::Session) -> String {
+        let __call = proxy::recorder::export_record::open_export();
+        __set_scope(Some(&__call));
         let mut params: Vec<String> = Vec::new();
         let s = s.to_proxy();
         params.push(wasm_wave::to_string(&Relate::synth(&s, Sender::Host)).unwrap());
-        proxy::recorder::record::record_args(
-            Some("test:guest/api@0.1.0.end"),
+        __set_scope(None);
+        proxy::recorder::export_record::export(
+            &__call,
+            "test:guest/api@0.1.0.end",
             &params,
-            true,
         );
-        let __start = proxy::recorder::record::now();
+        let __start = proxy::util::debug::now();
         let res = wrapped_test::guest::api::end(s);
-        let __time = proxy::recorder::record::now() - __start;
-        let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
-            .unwrap();
-        proxy::recorder::record::record_ret(
-            Some("test:guest/api@0.1.0.end"),
-            Some(&wave_res),
-            true,
+        let __time = proxy::util::debug::now() - __start;
+        let __ret = Some(
+            wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap(),
+        );
+        proxy::recorder::export_record::export_ret(
+            &__call,
+            __ret.as_deref(),
             Some(__time),
         );
         res.to_proxy()
     }
     fn peek(s: exports::test::guest::api::SessionBorrow<'_>) -> String {
+        let __call = proxy::recorder::export_record::open_export();
+        __set_scope(Some(&__call));
         let mut params: Vec<String> = Vec::new();
         let s = s.to_proxy();
         params.push(wasm_wave::to_string(&Relate::synth(&s, Sender::Host)).unwrap());
-        proxy::recorder::record::record_args(
-            Some("test:guest/api@0.1.0.peek"),
+        __set_scope(None);
+        proxy::recorder::export_record::export(
+            &__call,
+            "test:guest/api@0.1.0.peek",
             &params,
-            true,
         );
-        let __start = proxy::recorder::record::now();
+        let __start = proxy::util::debug::now();
         let res = wrapped_test::guest::api::peek(&s);
-        let __time = proxy::recorder::record::now() - __start;
-        let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
-            .unwrap();
-        proxy::recorder::record::record_ret(
-            Some("test:guest/api@0.1.0.peek"),
-            Some(&wave_res),
-            true,
+        let __time = proxy::util::debug::now() - __start;
+        let __ret = Some(
+            wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap(),
+        );
+        proxy::recorder::export_record::export_ret(
+            &__call,
+            __ret.as_deref(),
             Some(__time),
         );
         res.to_proxy()
@@ -126,45 +166,51 @@ impl exports::test::guest::api::Guest for Stub {
 }
 impl exports::test::guest::api::GuestSession for wrapped_test::guest::api::Session {
     fn new(name: String) -> Self {
+        let __call = proxy::recorder::export_record::open_export();
+        __set_scope(Some(&__call));
         let mut params: Vec<String> = Vec::new();
         let name = name.to_proxy();
         params.push(wasm_wave::to_string(&Relate::synth(&name, Sender::Host)).unwrap());
-        proxy::recorder::record::record_args(
-            Some("new test:guest/api/session@0.1.0"),
+        __set_scope(None);
+        proxy::recorder::export_record::export(
+            &__call,
+            "new test:guest/api/session@0.1.0",
             &params,
-            true,
         );
-        let __start = proxy::recorder::record::now();
+        let __start = proxy::util::debug::now();
         let res = Self::new(&name);
-        let __time = proxy::recorder::record::now() - __start;
-        let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
-            .unwrap();
-        proxy::recorder::record::record_ret(
-            Some("new test:guest/api/session@0.1.0"),
-            Some(&wave_res),
-            true,
+        let __time = proxy::util::debug::now() - __start;
+        let __ret = Some(
+            wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap(),
+        );
+        proxy::recorder::export_record::export_ret(
+            &__call,
+            __ret.as_deref(),
             Some(__time),
         );
         res
     }
     fn name(&self) -> String {
+        let __call = proxy::recorder::export_record::open_export();
+        __set_scope(Some(&__call));
         let params: Vec<String> = vec![
             wasm_wave::to_string(& Relate::synth(& self, Sender::Host)).unwrap()
         ];
-        proxy::recorder::record::record_args(
-            Some("test:guest/api/session@0.1.0.name"),
+        __set_scope(None);
+        proxy::recorder::export_record::export(
+            &__call,
+            "test:guest/api/session@0.1.0.name",
             &params,
-            true,
         );
-        let __start = proxy::recorder::record::now();
+        let __start = proxy::util::debug::now();
         let res = self.name();
-        let __time = proxy::recorder::record::now() - __start;
-        let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
-            .unwrap();
-        proxy::recorder::record::record_ret(
-            Some("test:guest/api/session@0.1.0.name"),
-            Some(&wave_res),
-            true,
+        let __time = proxy::util::debug::now() - __start;
+        let __ret = Some(
+            wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap(),
+        );
+        proxy::recorder::export_record::export_ret(
+            &__call,
+            __ret.as_deref(),
             Some(__time),
         );
         res.to_proxy()
@@ -172,7 +218,7 @@ impl exports::test::guest::api::GuestSession for wrapped_test::guest::api::Sessi
     unsafe fn resource_from_raw_(handle: *mut Option<Self>) -> Option<Self> {
         if let Some(res) = *unsafe { Box::from_raw(handle) } {
             let wave = wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap();
-            proxy::recorder::record::record_drop(&wave, true);
+            proxy::recorder::export_record::host_drop(&wave);
             drop(res);
         }
         None
@@ -183,45 +229,51 @@ impl exports::test::guest::tally::Guest for Stub {
 }
 impl exports::test::guest::tally::GuestCounter for wrapped_test::guest::tally::Counter {
     fn new(start: u32) -> Self {
+        let __call = proxy::recorder::export_record::open_export();
+        __set_scope(Some(&__call));
         let mut params: Vec<String> = Vec::new();
         let start = start.to_proxy();
         params.push(wasm_wave::to_string(&Relate::synth(&start, Sender::Host)).unwrap());
-        proxy::recorder::record::record_args(
-            Some("new test:guest/tally/counter@0.1.0"),
+        __set_scope(None);
+        proxy::recorder::export_record::export(
+            &__call,
+            "new test:guest/tally/counter@0.1.0",
             &params,
-            true,
         );
-        let __start = proxy::recorder::record::now();
+        let __start = proxy::util::debug::now();
         let res = Self::new(start);
-        let __time = proxy::recorder::record::now() - __start;
-        let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
-            .unwrap();
-        proxy::recorder::record::record_ret(
-            Some("new test:guest/tally/counter@0.1.0"),
-            Some(&wave_res),
-            true,
+        let __time = proxy::util::debug::now() - __start;
+        let __ret = Some(
+            wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap(),
+        );
+        proxy::recorder::export_record::export_ret(
+            &__call,
+            __ret.as_deref(),
             Some(__time),
         );
         res
     }
     fn get(&self) -> u32 {
+        let __call = proxy::recorder::export_record::open_export();
+        __set_scope(Some(&__call));
         let params: Vec<String> = vec![
             wasm_wave::to_string(& Relate::synth(& self, Sender::Host)).unwrap()
         ];
-        proxy::recorder::record::record_args(
-            Some("test:guest/tally/counter@0.1.0.get"),
+        __set_scope(None);
+        proxy::recorder::export_record::export(
+            &__call,
+            "test:guest/tally/counter@0.1.0.get",
             &params,
-            true,
         );
-        let __start = proxy::recorder::record::now();
+        let __start = proxy::util::debug::now();
         let res = self.get();
-        let __time = proxy::recorder::record::now() - __start;
-        let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
-            .unwrap();
-        proxy::recorder::record::record_ret(
-            Some("test:guest/tally/counter@0.1.0.get"),
-            Some(&wave_res),
-            true,
+        let __time = proxy::util::debug::now() - __start;
+        let __ret = Some(
+            wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap(),
+        );
+        proxy::recorder::export_record::export_ret(
+            &__call,
+            __ret.as_deref(),
             Some(__time),
         );
         res.to_proxy()
@@ -229,7 +281,7 @@ impl exports::test::guest::tally::GuestCounter for wrapped_test::guest::tally::C
     unsafe fn resource_from_raw_(handle: *mut Option<Self>) -> Option<Self> {
         if let Some(res) = *unsafe { Box::from_raw(handle) } {
             let wave = wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap();
-            proxy::recorder::record::record_drop(&wave, true);
+            proxy::recorder::export_record::host_drop(&wave);
             drop(res);
         }
         None
@@ -1430,12 +1482,13 @@ impl<
 impl Relate for exports::test::guest::api::Session {
     const HAS: bool = true;
     fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-        let handle = proxy::util::gamma::relate(
-            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/api@0.1.0.session"),
+        let handle = __gamma::relate(
+            &__ty(__gamma::Owner::Guest, "test:guest/api@0.1.0.session"),
             self.get::<wrapped_test::guest::api::Session>().handle(),
             false,
             s,
             e.map(|e| e.unwrap_handle()).as_deref(),
+            __scope().as_deref(),
         );
         Value::make_handle(handle.into())
     }
@@ -1443,12 +1496,13 @@ impl Relate for exports::test::guest::api::Session {
 impl<'a> Relate for exports::test::guest::api::SessionBorrow<'a> {
     const HAS: bool = true;
     fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-        let handle = proxy::util::gamma::relate(
-            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/api@0.1.0.session"),
+        let handle = __gamma::relate(
+            &__ty(__gamma::Owner::Guest, "test:guest/api@0.1.0.session"),
             self.get::<wrapped_test::guest::api::Session>().handle(),
             true,
             s,
             e.map(|e| e.unwrap_handle()).as_deref(),
+            __scope().as_deref(),
         );
         Value::make_handle(handle.into())
     }
@@ -1456,12 +1510,13 @@ impl<'a> Relate for exports::test::guest::api::SessionBorrow<'a> {
 impl Relate for exports::test::guest::tally::Counter {
     const HAS: bool = true;
     fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-        let handle = proxy::util::gamma::relate(
-            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
+        let handle = __gamma::relate(
+            &__ty(__gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
             self.get::<wrapped_test::guest::tally::Counter>().handle(),
             false,
             s,
             e.map(|e| e.unwrap_handle()).as_deref(),
+            __scope().as_deref(),
         );
         Value::make_handle(handle.into())
     }
@@ -1469,12 +1524,13 @@ impl Relate for exports::test::guest::tally::Counter {
 impl<'a> Relate for exports::test::guest::tally::CounterBorrow<'a> {
     const HAS: bool = true;
     fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-        let handle = proxy::util::gamma::relate(
-            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
+        let handle = __gamma::relate(
+            &__ty(__gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
             self.get::<wrapped_test::guest::tally::Counter>().handle(),
             true,
             s,
             e.map(|e| e.unwrap_handle()).as_deref(),
+            __scope().as_deref(),
         );
         Value::make_handle(handle.into())
     }
@@ -1570,12 +1626,13 @@ impl Relate for test::host::types::Perms {}
 impl Relate for test::host::types::Counter {
     const HAS: bool = true;
     fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-        let handle = proxy::util::gamma::relate(
-            &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+        let handle = __gamma::relate(
+            &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             self.handle(),
             false,
             s,
             e.map(|e| e.unwrap_handle()).as_deref(),
+            __scope().as_deref(),
         );
         Value::make_handle(handle.into())
     }
@@ -1583,12 +1640,13 @@ impl Relate for test::host::types::Counter {
 impl<'a> Relate for &'a test::host::types::Counter {
     const HAS: bool = true;
     fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-        let handle = proxy::util::gamma::relate(
-            &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+        let handle = __gamma::relate(
+            &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             self.handle(),
             true,
             s,
             e.map(|e| e.unwrap_handle()).as_deref(),
+            __scope().as_deref(),
         );
         Value::make_handle(handle.into())
     }
@@ -1596,12 +1654,13 @@ impl<'a> Relate for &'a test::host::types::Counter {
 impl Relate for wrapped_test::guest::api::Session {
     const HAS: bool = true;
     fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-        let handle = proxy::util::gamma::relate(
-            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/api@0.1.0.session"),
+        let handle = __gamma::relate(
+            &__ty(__gamma::Owner::Guest, "test:guest/api@0.1.0.session"),
             self.handle(),
             false,
             s,
             e.map(|e| e.unwrap_handle()).as_deref(),
+            __scope().as_deref(),
         );
         Value::make_handle(handle.into())
     }
@@ -1609,12 +1668,13 @@ impl Relate for wrapped_test::guest::api::Session {
 impl<'a> Relate for &'a wrapped_test::guest::api::Session {
     const HAS: bool = true;
     fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-        let handle = proxy::util::gamma::relate(
-            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/api@0.1.0.session"),
+        let handle = __gamma::relate(
+            &__ty(__gamma::Owner::Guest, "test:guest/api@0.1.0.session"),
             self.handle(),
             true,
             s,
             e.map(|e| e.unwrap_handle()).as_deref(),
+            __scope().as_deref(),
         );
         Value::make_handle(handle.into())
     }
@@ -1622,12 +1682,13 @@ impl<'a> Relate for &'a wrapped_test::guest::api::Session {
 impl Relate for wrapped_test::guest::tally::Counter {
     const HAS: bool = true;
     fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-        let handle = proxy::util::gamma::relate(
-            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
+        let handle = __gamma::relate(
+            &__ty(__gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
             self.handle(),
             false,
             s,
             e.map(|e| e.unwrap_handle()).as_deref(),
+            __scope().as_deref(),
         );
         Value::make_handle(handle.into())
     }
@@ -1635,12 +1696,13 @@ impl Relate for wrapped_test::guest::tally::Counter {
 impl<'a> Relate for &'a wrapped_test::guest::tally::Counter {
     const HAS: bool = true;
     fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-        let handle = proxy::util::gamma::relate(
-            &__ty(proxy::util::gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
+        let handle = __gamma::relate(
+            &__ty(__gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
             self.handle(),
             true,
             s,
             e.map(|e| e.unwrap_handle()).as_deref(),
+            __scope().as_deref(),
         );
         Value::make_handle(handle.into())
     }
@@ -1648,12 +1710,13 @@ impl<'a> Relate for &'a wrapped_test::guest::tally::Counter {
 impl Relate for wrapped_test::host::types::Counter {
     const HAS: bool = true;
     fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-        let handle = proxy::util::gamma::relate(
-            &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+        let handle = __gamma::relate(
+            &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             proxy::conversion::conversion::get_id_wrapped_test_host_types_counter(self),
             false,
             s,
             e.map(|e| e.unwrap_handle()).as_deref(),
+            __scope().as_deref(),
         );
         Value::make_handle(handle.into())
     }
@@ -1661,25 +1724,23 @@ impl Relate for wrapped_test::host::types::Counter {
 impl<'a> Relate for &'a wrapped_test::host::types::Counter {
     const HAS: bool = true;
     fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-        let handle = proxy::util::gamma::relate(
-            &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+        let handle = __gamma::relate(
+            &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             proxy::conversion::conversion::get_id_wrapped_test_host_types_counter(self),
             true,
             s,
             e.map(|e| e.unwrap_handle()).as_deref(),
+            __scope().as_deref(),
         );
         Value::make_handle(handle.into())
     }
 }
 /// The side that sends a value.
 #[allow(unused_imports)]
-use proxy::util::gamma::Sender;
+use __gamma::Sender;
 #[allow(dead_code)]
-fn __ty(
-    owner: proxy::util::gamma::Owner,
-    name: &str,
-) -> proxy::util::gamma::ResourceType {
-    proxy::util::gamma::ResourceType {
+fn __ty(owner: __gamma::Owner, name: &str) -> __gamma::ResourceType {
+    __gamma::ResourceType {
         owner,
         name: name.to_string(),
     }
@@ -1688,7 +1749,7 @@ fn __ty(
 /// components' own panics have no message.
 #[allow(dead_code)]
 fn __fail(message: String) -> ! {
-    proxy::util::gamma::fail(&message);
+    __gamma::fail(&message);
     unreachable!()
 }
 #[allow(dead_code)]

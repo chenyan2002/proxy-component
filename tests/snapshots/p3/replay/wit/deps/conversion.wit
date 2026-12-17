@@ -1,0 +1,2 @@
+package proxy:conversion;
+interface conversion {}

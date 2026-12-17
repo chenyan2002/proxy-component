@@ -1,7 +1,7 @@
-use crate::codegen::util::make_path;
-use crate::codegen::wit::WitType;
 use crate::Mode;
 use crate::codegen::State;
+use crate::codegen::util::make_path;
+use crate::codegen::wit::WitType;
 use crate::traits::{Trait, resource};
 use quote::quote;
 use syn::{Item, ItemEnum, ItemStruct, parse_quote};
@@ -78,8 +78,20 @@ impl Trait for WaveTrait<'_> {
         });
         if self.parses_values() && self.mocks_host() {
             // Elab, with the label from the trace's value.
-            let own = resource::elab(module_path, &resource.ident, wit, false, quote! { &self.unwrap_handle() });
-            let borrow = resource::elab(module_path, &resource.ident, wit, true, quote! { &self.unwrap_handle() });
+            let own = resource::elab(
+                module_path,
+                &resource.ident,
+                wit,
+                false,
+                quote! { &self.unwrap_handle() },
+            );
+            let borrow = resource::elab(
+                module_path,
+                &resource.ident,
+                wit,
+                true,
+                quote! { &self.unwrap_handle() },
+            );
             res.push(parse_quote! {
                 impl ToRust<#resource_path> for Value {
                     fn to_rust(&self) -> #resource_path {
@@ -293,10 +305,11 @@ impl Trait for WaveTrait<'_> {
         let mocked_resource = if self.mocks_host() {
             quote! {
                 use std::{alloc::Layout, cell::RefCell};
-                // Used to store borrowed resources when calling proxy::conversion during ToRust trait
+                // Used to store borrowed resources when calling proxy::conversion during ToRust
+                // trait, for the task whose arguments they are in (`__scope`)
                 #[allow(dead_code)]
                 struct ScopedAlloc {
-                    ptrs: Vec<(*mut u8, Layout, fn(*mut u8))>,
+                    ptrs: Vec<(Option<String>, *mut u8, Layout, fn(*mut u8))>,
                 }
                 thread_local! {
                     static SCOPED_ALLOC: RefCell<ScopedAlloc> = RefCell::new(ScopedAlloc::new());
@@ -313,6 +326,7 @@ impl Trait for WaveTrait<'_> {
                             drop(unsafe { Box::from_raw(ptr as *mut T) });
                         }
                         self.ptrs.push((
+                            __scope(),
                             ptr as *mut u8,
                             Layout::new::<T>(),
                             drop_ptr::<T>,
@@ -320,7 +334,18 @@ impl Trait for WaveTrait<'_> {
                         unsafe { &*ptr }
                     }
                     fn clear(&mut self) {
-                        for (ptr, _layout, drop_fn) in self.ptrs.drain(..) {
+                        for (_, ptr, _layout, drop_fn) in self.ptrs.drain(..) {
+                            drop_fn(ptr);
+                        }
+                    }
+                    /// Drops what was stored for `task`.
+                    fn clear_scope(&mut self, task: &str) {
+                        let (ended, live) = std::mem::take(&mut self.ptrs)
+                            .into_iter()
+                            .partition(|(scope, ..)| scope.as_deref() == Some(task));
+                        self.ptrs = live;
+                        let ended: Vec<_> = ended;
+                        for (_, ptr, _layout, drop_fn) in ended {
                             drop_fn(ptr);
                         }
                     }

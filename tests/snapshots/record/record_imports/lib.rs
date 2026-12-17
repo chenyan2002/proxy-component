@@ -2,6 +2,68 @@ mod bindings;
 use bindings::*;
 struct Stub;
 bindings::export!(Stub with_types_in bindings);
+thread_local! {
+    #[doc =
+    r" The task whose export call the exports component takes the arguments of: Γ's"]
+    #[doc = r" scope for the host's lends in them. `None` everywhere else."] static
+    __SCOPE : std::cell::RefCell < Option < String >> = const {
+    std::cell::RefCell::new(None) };
+}
+#[allow(dead_code)]
+fn __scope() -> Option<String> {
+    __SCOPE.with_borrow(Clone::clone)
+}
+#[allow(dead_code)]
+fn __set_scope(task: Option<&str>) {
+    __SCOPE.set(task.map(str::to_string));
+}
+/// A Γ result, or the trap of its error.
+#[allow(dead_code)]
+fn __expect<T>(result: Result<T, String>) -> T {
+    result
+        .unwrap_or_else(|e| {
+            __gamma::fail(&e);
+            unreachable!()
+        })
+}
+use proxy::util::gamma as __gamma;
+/// The runtime's host.
+struct Io;
+impl abi_proxy::component::Host for Io {
+    const REPLAY: bool = false;
+    const SITES: &'static [(&'static str, u32, &'static [&'static str])] = &[];
+    fn fail(message: &str) -> ! {
+        proxy::util::debug::eprint(message);
+        std::process::abort()
+    }
+    fn yield_now() {
+        wit_bindgen::yield_blocking();
+    }
+    fn now() -> u64 {
+        proxy::util::debug::now()
+    }
+    fn exit(code: i32) -> ! {
+        proxy::util::debug::exit(code);
+        std::process::abort()
+    }
+}
+impl exports::proxy::abi::hooks::Guest for Stub {
+    fn before(site: u32, thread: u32, a: u32, b: u32, c: u32) {
+        abi_proxy::component::before::<Io>(site, thread, a, b, c)
+    }
+    fn after(site: u32, thread: u32, a: u32, b: u32, c: u32, result: u64) {
+        abi_proxy::component::after::<Io>(site, thread, a, b, c, result)
+    }
+    fn event(site: u32, thread: u32, set: u32, code: u32, payload: Vec<(u32, u32)>) {
+        abi_proxy::component::event::<Io>(site, thread, set, code, &payload)
+    }
+    fn next_capture() -> u32 {
+        abi_proxy::component::next_capture::<Io>()
+    }
+    fn capture_region() -> u64 {
+        abi_proxy::component::capture_region::<Io>()
+    }
+}
 impl exports::proxy::conversion::conversion::Guest for Stub {
     fn get_wrapped_test_host_types_counter(
         x: exports::proxy::conversion::conversion::HostTestHostTypesCounter,
@@ -19,6 +81,20 @@ impl exports::proxy::conversion::conversion::Guest for Stub {
         x.to_proxy().handle()
     }
 }
+impl exports::proxy::recorder::export_record::Guest for Stub {
+    fn open_export() -> String {
+        abi_proxy::component::open_export::<Io>()
+    }
+    fn export(task: String, method: String, args: Vec<String>) {
+        abi_proxy::component::export::<Io>(&task, &method, args)
+    }
+    fn export_ret(task: String, ret: Option<String>, time: Option<u64>) {
+        abi_proxy::component::export_ret::<Io>(&task, ret, time)
+    }
+    fn host_drop(handle: String) {
+        abi_proxy::component::host_drop::<Io>(&handle)
+    }
+}
 impl exports::wrapped_test::host::types::Guest for Stub {
     type Counter = test::host::types::Counter;
     fn make_point(x: i32, y: i32) -> exports::wrapped_test::host::types::Point {
@@ -27,21 +103,16 @@ impl exports::wrapped_test::host::types::Guest for Stub {
         params.push(wasm_wave::to_string(&Relate::synth(&x, Sender::Guest)).unwrap());
         let y = y.to_proxy();
         params.push(wasm_wave::to_string(&Relate::synth(&y, Sender::Guest)).unwrap());
-        proxy::recorder::record::record_args(
-            Some("test:host/types@0.1.0.make-point"),
-            &params,
-            false,
-        );
-        let __start = proxy::recorder::record::now();
+        let __call = abi_proxy::component::call::<
+            Io,
+        >("test:host/types@0.1.0.make-point", params);
+        let __start = proxy::util::debug::now();
         let res = test::host::types::make_point(x, y);
-        let __time = proxy::recorder::record::now() - __start;
-        let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap();
-        proxy::recorder::record::record_ret(
-            Some("test:host/types@0.1.0.make-point"),
-            Some(&wave_res),
-            false,
-            Some(__time),
+        let __time = proxy::util::debug::now() - __start;
+        let __ret = Some(
+            wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap(),
         );
+        abi_proxy::component::ret::<Io>(&__call, __ret, __time);
         res.to_proxy()
     }
     fn check(
@@ -53,21 +124,16 @@ impl exports::wrapped_test::host::types::Guest for Stub {
         params.push(wasm_wave::to_string(&Relate::synth(&p, Sender::Guest)).unwrap());
         let c = c.to_proxy();
         params.push(wasm_wave::to_string(&Relate::synth(&c, Sender::Guest)).unwrap());
-        proxy::recorder::record::record_args(
-            Some("test:host/types@0.1.0.check"),
-            &params,
-            false,
-        );
-        let __start = proxy::recorder::record::now();
+        let __call = abi_proxy::component::call::<
+            Io,
+        >("test:host/types@0.1.0.check", params);
+        let __start = proxy::util::debug::now();
         let res = test::host::types::check(p, c);
-        let __time = proxy::recorder::record::now() - __start;
-        let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap();
-        proxy::recorder::record::record_ret(
-            Some("test:host/types@0.1.0.check"),
-            Some(&wave_res),
-            false,
-            Some(__time),
+        let __time = proxy::util::debug::now() - __start;
+        let __ret = Some(
+            wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap(),
         );
+        abi_proxy::component::ret::<Io>(&__call, __ret, __time);
         res.to_proxy()
     }
     fn open(
@@ -76,21 +142,16 @@ impl exports::wrapped_test::host::types::Guest for Stub {
         let mut params: Vec<String> = Vec::new();
         let name = name.to_proxy();
         params.push(wasm_wave::to_string(&Relate::synth(&name, Sender::Guest)).unwrap());
-        proxy::recorder::record::record_args(
-            Some("test:host/types@0.1.0.open"),
-            &params,
-            false,
-        );
-        let __start = proxy::recorder::record::now();
+        let __call = abi_proxy::component::call::<
+            Io,
+        >("test:host/types@0.1.0.open", params);
+        let __start = proxy::util::debug::now();
         let res = test::host::types::open(&name);
-        let __time = proxy::recorder::record::now() - __start;
-        let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap();
-        proxy::recorder::record::record_ret(
-            Some("test:host/types@0.1.0.open"),
-            Some(&wave_res),
-            false,
-            Some(__time),
+        let __time = proxy::util::debug::now() - __start;
+        let __ret = Some(
+            wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap(),
         );
+        abi_proxy::component::ret::<Io>(&__call, __ret, __time);
         res.to_proxy()
     }
 }
@@ -100,42 +161,32 @@ impl exports::wrapped_test::host::types::GuestCounter for test::host::types::Cou
         let start = start.to_proxy();
         params
             .push(wasm_wave::to_string(&Relate::synth(&start, Sender::Guest)).unwrap());
-        proxy::recorder::record::record_args(
-            Some("new test:host/types/counter@0.1.0"),
-            &params,
-            false,
-        );
-        let __start = proxy::recorder::record::now();
+        let __call = abi_proxy::component::call::<
+            Io,
+        >("new test:host/types/counter@0.1.0", params);
+        let __start = proxy::util::debug::now();
         let res = Self::new(start);
-        let __time = proxy::recorder::record::now() - __start;
-        let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap();
-        proxy::recorder::record::record_ret(
-            Some("new test:host/types/counter@0.1.0"),
-            Some(&wave_res),
-            false,
-            Some(__time),
+        let __time = proxy::util::debug::now() - __start;
+        let __ret = Some(
+            wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap(),
         );
+        abi_proxy::component::ret::<Io>(&__call, __ret, __time);
         res
     }
     fn get(&self) -> u32 {
         let params: Vec<String> = vec![
             wasm_wave::to_string(& Relate::synth(& self, Sender::Guest)).unwrap()
         ];
-        proxy::recorder::record::record_args(
-            Some("test:host/types/counter@0.1.0.get"),
-            &params,
-            false,
-        );
-        let __start = proxy::recorder::record::now();
+        let __call = abi_proxy::component::call::<
+            Io,
+        >("test:host/types/counter@0.1.0.get", params);
+        let __start = proxy::util::debug::now();
         let res = self.get();
-        let __time = proxy::recorder::record::now() - __start;
-        let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap();
-        proxy::recorder::record::record_ret(
-            Some("test:host/types/counter@0.1.0.get"),
-            Some(&wave_res),
-            false,
-            Some(__time),
+        let __time = proxy::util::debug::now() - __start;
+        let __ret = Some(
+            wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap(),
         );
+        abi_proxy::component::ret::<Io>(&__call, __ret, __time);
         res.to_proxy()
     }
     fn add(&self, n: u32) -> () {
@@ -144,20 +195,14 @@ impl exports::wrapped_test::host::types::GuestCounter for test::host::types::Cou
         ];
         let n = n.to_proxy();
         params.push(wasm_wave::to_string(&Relate::synth(&n, Sender::Guest)).unwrap());
-        proxy::recorder::record::record_args(
-            Some("test:host/types/counter@0.1.0.add"),
-            &params,
-            false,
-        );
-        let __start = proxy::recorder::record::now();
+        let __call = abi_proxy::component::call::<
+            Io,
+        >("test:host/types/counter@0.1.0.add", params);
+        let __start = proxy::util::debug::now();
         self.add(n);
-        let __time = proxy::recorder::record::now() - __start;
-        proxy::recorder::record::record_ret(
-            Some("test:host/types/counter@0.1.0.add"),
-            None,
-            false,
-            Some(__time),
-        );
+        let __time = proxy::util::debug::now() - __start;
+        let __ret: Option<String> = None;
+        abi_proxy::component::ret::<Io>(&__call, __ret, __time);
     }
     fn merge(
         a: exports::wrapped_test::host::types::CounterBorrow<'_>,
@@ -168,28 +213,23 @@ impl exports::wrapped_test::host::types::GuestCounter for test::host::types::Cou
         params.push(wasm_wave::to_string(&Relate::synth(&a, Sender::Guest)).unwrap());
         let b = b.to_proxy();
         params.push(wasm_wave::to_string(&Relate::synth(&b, Sender::Guest)).unwrap());
-        proxy::recorder::record::record_args(
-            Some("test:host/types/counter@0.1.0.merge"),
-            &params,
-            false,
-        );
-        let __start = proxy::recorder::record::now();
+        let __call = abi_proxy::component::call::<
+            Io,
+        >("test:host/types/counter@0.1.0.merge", params);
+        let __start = proxy::util::debug::now();
         let res = Self::merge(&a, b);
-        let __time = proxy::recorder::record::now() - __start;
-        let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap();
-        proxy::recorder::record::record_ret(
-            Some("test:host/types/counter@0.1.0.merge"),
-            Some(&wave_res),
-            false,
-            Some(__time),
+        let __time = proxy::util::debug::now() - __start;
+        let __ret = Some(
+            wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap(),
         );
+        abi_proxy::component::ret::<Io>(&__call, __ret, __time);
         res.to_proxy()
     }
     unsafe fn resource_from_raw_(handle: *mut Option<Self>) -> Option<Self> {
         if let Some(res) = *unsafe { Box::from_raw(handle) } {
             let wave = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
                 .unwrap();
-            proxy::recorder::record::record_drop(&wave, false);
+            abi_proxy::component::guest_drop::<Io>(&wave);
             drop(res);
         }
         None
@@ -200,20 +240,14 @@ impl exports::wrapped_test::log0_1_0::sink::Guest for Stub {
         let mut params: Vec<String> = Vec::new();
         let msg = msg.to_proxy();
         params.push(wasm_wave::to_string(&Relate::synth(&msg, Sender::Guest)).unwrap());
-        proxy::recorder::record::record_args(
-            Some("test:log/sink@0.1.0.write"),
-            &params,
-            false,
-        );
-        let __start = proxy::recorder::record::now();
+        let __call = abi_proxy::component::call::<
+            Io,
+        >("test:log/sink@0.1.0.write", params);
+        let __start = proxy::util::debug::now();
         test::log0_1_0::sink::write(&msg);
-        let __time = proxy::recorder::record::now() - __start;
-        proxy::recorder::record::record_ret(
-            Some("test:log/sink@0.1.0.write"),
-            None,
-            false,
-            Some(__time),
-        );
+        let __time = proxy::util::debug::now() - __start;
+        let __ret: Option<String> = None;
+        abi_proxy::component::ret::<Io>(&__call, __ret, __time);
     }
 }
 impl exports::wrapped_test::log0_2_0::sink::Guest for Stub {
@@ -221,21 +255,16 @@ impl exports::wrapped_test::log0_2_0::sink::Guest for Stub {
         let mut params: Vec<String> = Vec::new();
         let msg = msg.to_proxy();
         params.push(wasm_wave::to_string(&Relate::synth(&msg, Sender::Guest)).unwrap());
-        proxy::recorder::record::record_args(
-            Some("test:log/sink@0.2.0.write"),
-            &params,
-            false,
-        );
-        let __start = proxy::recorder::record::now();
+        let __call = abi_proxy::component::call::<
+            Io,
+        >("test:log/sink@0.2.0.write", params);
+        let __start = proxy::util::debug::now();
         let res = test::log0_2_0::sink::write(&msg);
-        let __time = proxy::recorder::record::now() - __start;
-        let wave_res = wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap();
-        proxy::recorder::record::record_ret(
-            Some("test:log/sink@0.2.0.write"),
-            Some(&wave_res),
-            false,
-            Some(__time),
+        let __time = proxy::util::debug::now() - __start;
+        let __ret = Some(
+            wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap(),
         );
+        abi_proxy::component::ret::<Io>(&__call, __ret, __time);
         res.to_proxy()
     }
 }
@@ -1305,12 +1334,13 @@ impl<
 impl Relate for exports::wrapped_test::host::types::Counter {
     const HAS: bool = true;
     fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-        let handle = proxy::util::gamma::relate(
-            &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+        let handle = __gamma::relate(
+            &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             self.get::<test::host::types::Counter>().handle(),
             false,
             s,
             e.map(|e| e.unwrap_handle()).as_deref(),
+            __scope().as_deref(),
         );
         Value::make_handle(handle.into())
     }
@@ -1318,12 +1348,13 @@ impl Relate for exports::wrapped_test::host::types::Counter {
 impl<'a> Relate for exports::wrapped_test::host::types::CounterBorrow<'a> {
     const HAS: bool = true;
     fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-        let handle = proxy::util::gamma::relate(
-            &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+        let handle = __gamma::relate(
+            &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             self.get::<test::host::types::Counter>().handle(),
             true,
             s,
             e.map(|e| e.unwrap_handle()).as_deref(),
+            __scope().as_deref(),
         );
         Value::make_handle(handle.into())
     }
@@ -1419,12 +1450,13 @@ impl Relate for test::host::types::Perms {}
 impl Relate for test::host::types::Counter {
     const HAS: bool = true;
     fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-        let handle = proxy::util::gamma::relate(
-            &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+        let handle = __gamma::relate(
+            &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             self.handle(),
             false,
             s,
             e.map(|e| e.unwrap_handle()).as_deref(),
+            __scope().as_deref(),
         );
         Value::make_handle(handle.into())
     }
@@ -1432,25 +1464,23 @@ impl Relate for test::host::types::Counter {
 impl<'a> Relate for &'a test::host::types::Counter {
     const HAS: bool = true;
     fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-        let handle = proxy::util::gamma::relate(
-            &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+        let handle = __gamma::relate(
+            &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             self.handle(),
             true,
             s,
             e.map(|e| e.unwrap_handle()).as_deref(),
+            __scope().as_deref(),
         );
         Value::make_handle(handle.into())
     }
 }
 /// The side that sends a value.
 #[allow(unused_imports)]
-use proxy::util::gamma::Sender;
+use __gamma::Sender;
 #[allow(dead_code)]
-fn __ty(
-    owner: proxy::util::gamma::Owner,
-    name: &str,
-) -> proxy::util::gamma::ResourceType {
-    proxy::util::gamma::ResourceType {
+fn __ty(owner: __gamma::Owner, name: &str) -> __gamma::ResourceType {
+    __gamma::ResourceType {
         owner,
         name: name.to_string(),
     }
@@ -1459,7 +1489,7 @@ fn __ty(
 /// components' own panics have no message.
 #[allow(dead_code)]
 fn __fail(message: String) -> ! {
-    proxy::util::gamma::fail(&message);
+    __gamma::fail(&message);
     unreachable!()
 }
 #[allow(dead_code)]
