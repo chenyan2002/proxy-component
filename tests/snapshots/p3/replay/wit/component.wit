@@ -18,6 +18,7 @@ world exports {
   import proxy:recorder/export-replay@0.1.0;
   import proxy:util/gamma;
   import proxy:conversion/conversion;
+  import test:p3/host;
   import test:p3/api;
   export proxy:recorder/start@0.1.0;
 }

@@ -8,6 +8,7 @@ let main = new test:main {
   ...
 };
 let driver = new test:driver {
+  "test:p3/host": host["test:p3/host"],
   "test:p3/api": main["test:p3/api"],
   ...
 };

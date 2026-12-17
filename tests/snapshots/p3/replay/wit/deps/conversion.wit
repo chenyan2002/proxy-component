@@ -1,2 +1,6 @@
 package proxy:conversion;
-interface conversion {}
+interface conversion {
+  use test:p3/host.{counter as test-p3-host-counter};
+  get-mock-test-p3-host-counter: func() -> test-p3-host-counter;
+  get-id-test-p3-host-counter: func(x: borrow<test-p3-host-counter>) -> u32;
+}

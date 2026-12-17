@@ -1,2 +1,8 @@
 package proxy:conversion;
-interface conversion {}
+interface conversion {
+  use test:p3/host.{counter as host-test-p3-host-counter};
+  use wrapped-test:p3/host.{counter as wrapped-test-p3-host-counter};
+  get-wrapped-test-p3-host-counter: func(x: host-test-p3-host-counter) -> wrapped-test-p3-host-counter;
+  get-host-test-p3-host-counter: func(x: wrapped-test-p3-host-counter) -> host-test-p3-host-counter;
+  get-id-wrapped-test-p3-host-counter: func(x: borrow<wrapped-test-p3-host-counter>) -> u32;
+}

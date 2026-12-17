@@ -34,6 +34,7 @@ impl abi_proxy::component::Host for Io {
     const SITES: &'static [(&'static str, u32, &'static [&'static str])] = &[
         ("lower", 0u32, &["test:p3/host.get"]),
         ("lower-sync", 0u32, &["test:p3/host.get"]),
+        ("lower", 0u32, &["test:p3/host.read"]),
         ("waitable-set.wait", 0u32, &[]),
         ("waitable-set.poll", 0u32, &[]),
         ("subtask.drop", 0u32, &[]),
@@ -45,6 +46,9 @@ impl abi_proxy::component::Host for Io {
         ("callback", 0u32, &["test:p3/api.fetch"]),
         ("lift", 0u32, &["test:p3/api.block"]),
         ("lift", 0u32, &["test:p3/api.spin"]),
+        ("lift", 0u32, &["test:p3/api.peek"]),
+        ("lift", 0u32, &["test:p3/api.keep"]),
+        ("lift", 0u32, &["test:p3/api.fresh"]),
     ];
     fn fail(message: &str) -> ! {
         proxy::util::debug::eprint(message);
@@ -78,6 +82,18 @@ impl exports::proxy::abi::hooks::Guest for Stub {
         abi_proxy::component::capture_region::<Io>()
     }
 }
+impl exports::proxy::conversion::conversion::Guest for Stub {
+    fn get_mock_test_p3_host_counter() -> exports::proxy::conversion::conversion::TestP3HostCounter {
+        exports::proxy::conversion::conversion::TestP3HostCounter::new(
+            MockedResource::new(),
+        )
+    }
+    fn get_id_test_p3_host_counter(
+        x: exports::proxy::conversion::conversion::TestP3HostCounterBorrow<'_>,
+    ) -> u32 {
+        x.get::<MockedResource>().id
+    }
+}
 impl exports::proxy::recorder::export_replay::Guest for Stub {
     async fn next_export() -> Option<
         exports::proxy::recorder::export_replay::ExportEvent,
@@ -104,6 +120,7 @@ impl exports::proxy::recorder::export_replay::Guest for Stub {
     }
 }
 impl exports::test::p3::host::Guest for Stub {
+    type Counter = MockedResource;
     async fn get(x: u32) -> u32 {
         let __call = abi_proxy::component::replay_call::<Io>("test:p3/host.get");
         let __args = &__call.args;
@@ -125,6 +142,142 @@ impl exports::test::p3::host::Guest for Stub {
             });
         let __val = __parse(&<u32 as ValueTyped>::value_type(), &__wave);
         __val.to_rust()
+    }
+    fn make(x: u32) -> exports::test::p3::host::Counter {
+        let __call = abi_proxy::component::replay_call::<Io>("test:p3/host.make");
+        let __args = &__call.args;
+        if __args.len() != 1usize {
+            __fail(
+                format!(
+                    "{} takes {} arguments, the trace has {}", "test:p3/host.make",
+                    1usize, __args.len()
+                ),
+            );
+        }
+        Relate::check(&x, &__parse(&<u32 as ValueTyped>::value_type(), &__args[0usize]));
+        let __ret = __call.ret_sync();
+        let __wave = __ret
+            .unwrap_or_else(|| {
+                __fail(
+                    format!(
+                        "{} returns a value, the trace has none", "test:p3/host.make"
+                    ),
+                )
+            });
+        let __val = __parse(
+            &<exports::test::p3::host::Counter as ValueTyped>::value_type(),
+            &__wave,
+        );
+        __val.to_rust()
+    }
+    async fn read(c: exports::test::p3::host::CounterBorrow<'_>) -> u32 {
+        let __call = abi_proxy::component::replay_call::<Io>("test:p3/host.read");
+        let __args = &__call.args;
+        if __args.len() != 1usize {
+            __fail(
+                format!(
+                    "{} takes {} arguments, the trace has {}", "test:p3/host.read",
+                    1usize, __args.len()
+                ),
+            );
+        }
+        Relate::check(
+            &c,
+            &__parse(
+                &<exports::test::p3::host::CounterBorrow<
+                    '_,
+                > as ValueTyped>::value_type(),
+                &__args[0usize],
+            ),
+        );
+        let __ret = __call.ret().await;
+        let __wave = __ret
+            .unwrap_or_else(|| {
+                __fail(
+                    format!(
+                        "{} returns a value, the trace has none", "test:p3/host.read"
+                    ),
+                )
+            });
+        let __val = __parse(&<u32 as ValueTyped>::value_type(), &__wave);
+        __val.to_rust()
+    }
+}
+impl exports::test::p3::host::GuestCounter for MockedResource {
+    unsafe fn resource_from_raw_(handle: *mut Option<Self>) -> Option<Self> {
+        if let Some(res) = *unsafe { Box::from_raw(handle) } {
+            if __gamma::label_of(
+                    &__gamma::Kind::Resource(
+                        __ty(__gamma::Owner::Host, "test:p3/host.counter"),
+                    ),
+                    __gamma::Id::ProxyHandle(res.id),
+                )
+                .is_some()
+            {
+                let __e = __parse(
+                    &Type::handle("counter"),
+                    &abi_proxy::component::replay_guest_drop::<Io>(),
+                );
+                __gamma::relate(
+                    &__ty(__gamma::Owner::Host, "test:p3/host.counter"),
+                    res.id,
+                    false,
+                    Sender::Guest,
+                    Some(&__e.unwrap_handle()),
+                    None,
+                );
+            }
+        }
+        None
+    }
+}
+impl ValueTyped for exports::test::p3::host::Counter {
+    fn value_type() -> Type {
+        Type::handle("counter")
+    }
+}
+impl<'a> ValueTyped for exports::test::p3::host::CounterBorrow<'a> {
+    fn value_type() -> Type {
+        Type::handle("counter")
+    }
+}
+impl ToValue for exports::test::p3::host::Counter {
+    fn to_value(&self) -> Value {
+        unreachable!("a resource's trace form comes from Γ's rules")
+    }
+}
+impl<'a> ToValue for exports::test::p3::host::CounterBorrow<'a> {
+    fn to_value(&self) -> Value {
+        unreachable!("a resource's trace form comes from Γ's rules")
+    }
+}
+impl ToRust<exports::test::p3::host::Counter> for Value {
+    fn to_rust(&self) -> exports::test::p3::host::Counter {
+        {
+            let __gamma::Elaborated::New(__p) = __gamma::elab(
+                &self.unwrap_handle(),
+                &__ty(__gamma::Owner::Host, "test:p3/host.counter"),
+                false,
+                __scope().as_deref(),
+            ) else { unreachable!() };
+            let __m = MockedResource::new();
+            __expect(
+                __gamma::attach(
+                    &__p,
+                    &__gamma::Kind::Resource(
+                        __ty(__gamma::Owner::Host, "test:p3/host.counter"),
+                    ),
+                    __gamma::Id::ProxyHandle(__m.id),
+                ),
+            );
+            exports::test::p3::host::Counter::new(__m)
+        }
+    }
+}
+impl<'a> ToRust<exports::test::p3::host::CounterBorrow<'a>> for Value {
+    #[allow(unreachable_code, unused_variables)]
+    fn to_rust(&self) -> exports::test::p3::host::CounterBorrow<'a> {
+        unreachable!()
     }
 }
 #[allow(unused_imports)]
@@ -200,6 +353,34 @@ impl MockedResource {
 impl ValueTyped for MockedResource {
     fn value_type() -> Type {
         Type::handle("mocked-resource")
+    }
+}
+impl Relate for exports::test::p3::host::Counter {
+    const HAS: bool = true;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        let handle = __gamma::relate(
+            &__ty(__gamma::Owner::Host, "test:p3/host.counter"),
+            self.get::<MockedResource>().id,
+            false,
+            s,
+            e.map(|e| e.unwrap_handle()).as_deref(),
+            __scope().as_deref(),
+        );
+        Value::make_handle(handle.into())
+    }
+}
+impl<'a> Relate for exports::test::p3::host::CounterBorrow<'a> {
+    const HAS: bool = true;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        let handle = __gamma::relate(
+            &__ty(__gamma::Owner::Host, "test:p3/host.counter"),
+            self.get::<MockedResource>().id,
+            true,
+            s,
+            e.map(|e| e.unwrap_handle()).as_deref(),
+            __scope().as_deref(),
+        );
+        Value::make_handle(handle.into())
     }
 }
 /// The side that sends a value.

@@ -34,6 +34,7 @@ impl abi_proxy::component::Host for Io {
     const SITES: &'static [(&'static str, u32, &'static [&'static str])] = &[
         ("lower", 0u32, &["test:p3/host.get"]),
         ("lower-sync", 0u32, &["test:p3/host.get"]),
+        ("lower", 0u32, &["test:p3/host.read"]),
         ("waitable-set.wait", 0u32, &[]),
         ("waitable-set.poll", 0u32, &[]),
         ("subtask.drop", 0u32, &[]),
@@ -45,6 +46,9 @@ impl abi_proxy::component::Host for Io {
         ("callback", 0u32, &["test:p3/api.fetch"]),
         ("lift", 0u32, &["test:p3/api.block"]),
         ("lift", 0u32, &["test:p3/api.spin"]),
+        ("lift", 0u32, &["test:p3/api.peek"]),
+        ("lift", 0u32, &["test:p3/api.keep"]),
+        ("lift", 0u32, &["test:p3/api.fresh"]),
     ];
     fn fail(message: &str) -> ! {
         proxy::util::debug::eprint(message);
@@ -78,6 +82,23 @@ impl exports::proxy::abi::hooks::Guest for Stub {
         abi_proxy::component::capture_region::<Io>()
     }
 }
+impl exports::proxy::conversion::conversion::Guest for Stub {
+    fn get_wrapped_test_p3_host_counter(
+        x: exports::proxy::conversion::conversion::HostTestP3HostCounter,
+    ) -> exports::proxy::conversion::conversion::WrappedTestP3HostCounter {
+        x.to_proxy()
+    }
+    fn get_host_test_p3_host_counter(
+        x: exports::proxy::conversion::conversion::WrappedTestP3HostCounter,
+    ) -> exports::proxy::conversion::conversion::HostTestP3HostCounter {
+        x.to_proxy()
+    }
+    fn get_id_wrapped_test_p3_host_counter(
+        x: exports::proxy::conversion::conversion::WrappedTestP3HostCounterBorrow<'_>,
+    ) -> u32 {
+        x.to_proxy().handle()
+    }
+}
 impl exports::proxy::recorder::export_record::Guest for Stub {
     fn open_export() -> String {
         abi_proxy::component::open_export::<Io>()
@@ -93,6 +114,7 @@ impl exports::proxy::recorder::export_record::Guest for Stub {
     }
 }
 impl exports::wrapped_test::p3::host::Guest for Stub {
+    type Counter = test::p3::host::Counter;
     async fn get(x: u32) -> u32 {
         let mut params: Vec<String> = Vec::new();
         let x = x.to_proxy();
@@ -107,11 +129,115 @@ impl exports::wrapped_test::p3::host::Guest for Stub {
         abi_proxy::component::ret::<Io>(&__call, __ret, __time);
         res.to_proxy()
     }
+    fn make(x: u32) -> exports::wrapped_test::p3::host::Counter {
+        let mut params: Vec<String> = Vec::new();
+        let x = x.to_proxy();
+        params.push(wasm_wave::to_string(&Relate::synth(&x, Sender::Guest)).unwrap());
+        let __call = abi_proxy::component::call::<Io>("test:p3/host.make", params);
+        let __start = proxy::util::debug::now();
+        let res = test::p3::host::make(x);
+        let __time = proxy::util::debug::now() - __start;
+        let __ret = Some(
+            wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap(),
+        );
+        abi_proxy::component::ret::<Io>(&__call, __ret, __time);
+        res.to_proxy()
+    }
+    async fn read(c: exports::wrapped_test::p3::host::CounterBorrow<'_>) -> u32 {
+        let mut params: Vec<String> = Vec::new();
+        let c = c.to_proxy();
+        params.push(wasm_wave::to_string(&Relate::synth(&c, Sender::Guest)).unwrap());
+        let __call = abi_proxy::component::call::<Io>("test:p3/host.read", params);
+        let __start = proxy::util::debug::now();
+        let res = test::p3::host::read(&c).await;
+        let __time = proxy::util::debug::now() - __start;
+        let __ret = Some(
+            wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap(),
+        );
+        abi_proxy::component::ret::<Io>(&__call, __ret, __time);
+        res.to_proxy()
+    }
+}
+impl exports::wrapped_test::p3::host::GuestCounter for test::p3::host::Counter {
+    unsafe fn resource_from_raw_(handle: *mut Option<Self>) -> Option<Self> {
+        if let Some(res) = *unsafe { Box::from_raw(handle) } {
+            let wave = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
+                .unwrap();
+            abi_proxy::component::guest_drop::<Io>(&wave);
+            drop(res);
+        }
+        None
+    }
+}
+impl ValueTyped for exports::wrapped_test::p3::host::Counter {
+    fn value_type() -> Type {
+        Type::handle("counter")
+    }
+}
+impl<'a> ValueTyped for exports::wrapped_test::p3::host::CounterBorrow<'a> {
+    fn value_type() -> Type {
+        Type::handle("counter")
+    }
+}
+impl ToValue for exports::wrapped_test::p3::host::Counter {
+    fn to_value(&self) -> Value {
+        unreachable!("a resource's trace form comes from Γ's rules")
+    }
+}
+impl<'a> ToValue for exports::wrapped_test::p3::host::CounterBorrow<'a> {
+    fn to_value(&self) -> Value {
+        unreachable!("a resource's trace form comes from Γ's rules")
+    }
+}
+impl ValueTyped for test::p3::host::Counter {
+    fn value_type() -> Type {
+        Type::handle("counter")
+    }
+}
+impl<'a> ValueTyped for &'a test::p3::host::Counter {
+    fn value_type() -> Type {
+        Type::handle("counter")
+    }
+}
+impl ToValue for test::p3::host::Counter {
+    fn to_value(&self) -> Value {
+        unreachable!("a resource's trace form comes from Γ's rules")
+    }
+}
+impl<'a> ToValue for &'a test::p3::host::Counter {
+    fn to_value(&self) -> Value {
+        unreachable!("a resource's trace form comes from Γ's rules")
+    }
 }
 #[allow(unused_imports)]
 use wasm_wave::{
     wasm::WasmValue, value::{Value, Type, convert::{ToRust, ToValue, ValueTyped}},
 };
+impl ToProxy for exports::wrapped_test::p3::host::Counter {
+    type Output = test::p3::host::Counter;
+    fn to_proxy(self) -> Self::Output {
+        self.into_inner()
+    }
+}
+impl<'a> ToProxy for exports::wrapped_test::p3::host::CounterBorrow<'a> {
+    type Output = &'a test::p3::host::Counter;
+    fn to_proxy(self) -> Self::Output {
+        type T = test::p3::host::Counter;
+        self.get::<T>()
+    }
+}
+impl ToProxy for test::p3::host::Counter {
+    type Output = exports::wrapped_test::p3::host::Counter;
+    fn to_proxy(self) -> Self::Output {
+        Self::Output::new(self)
+    }
+}
+impl<'a> ToProxy for &'a test::p3::host::Counter {
+    type Output = exports::wrapped_test::p3::host::CounterBorrow<'a>;
+    fn to_proxy(self) -> Self::Output {
+        unsafe { Self::Output::lift(self as *const _ as *const u8) }
+    }
+}
 trait ToProxy: Sized {
     type Output;
     fn to_proxy(self) -> Self::Output;
@@ -971,6 +1097,62 @@ impl<
             >,
         >(x) else { unreachable!() };
         Ok(x)
+    }
+}
+impl Relate for exports::wrapped_test::p3::host::Counter {
+    const HAS: bool = true;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        let handle = __gamma::relate(
+            &__ty(__gamma::Owner::Host, "test:p3/host.counter"),
+            self.get::<test::p3::host::Counter>().handle(),
+            false,
+            s,
+            e.map(|e| e.unwrap_handle()).as_deref(),
+            __scope().as_deref(),
+        );
+        Value::make_handle(handle.into())
+    }
+}
+impl<'a> Relate for exports::wrapped_test::p3::host::CounterBorrow<'a> {
+    const HAS: bool = true;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        let handle = __gamma::relate(
+            &__ty(__gamma::Owner::Host, "test:p3/host.counter"),
+            self.get::<test::p3::host::Counter>().handle(),
+            true,
+            s,
+            e.map(|e| e.unwrap_handle()).as_deref(),
+            __scope().as_deref(),
+        );
+        Value::make_handle(handle.into())
+    }
+}
+impl Relate for test::p3::host::Counter {
+    const HAS: bool = true;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        let handle = __gamma::relate(
+            &__ty(__gamma::Owner::Host, "test:p3/host.counter"),
+            self.handle(),
+            false,
+            s,
+            e.map(|e| e.unwrap_handle()).as_deref(),
+            __scope().as_deref(),
+        );
+        Value::make_handle(handle.into())
+    }
+}
+impl<'a> Relate for &'a test::p3::host::Counter {
+    const HAS: bool = true;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        let handle = __gamma::relate(
+            &__ty(__gamma::Owner::Host, "test:p3/host.counter"),
+            self.handle(),
+            true,
+            s,
+            e.map(|e| e.unwrap_handle()).as_deref(),
+            __scope().as_deref(),
+        );
+        Value::make_handle(handle.into())
     }
 }
 /// The side that sends a value.

@@ -131,13 +131,19 @@ test-p3:
 	wac compose $(P3)/compose.wac -d test:host=$(P3_OUT)/host.wasm -d test:main=composed.wasm -d test:driver=$(P3_OUT)/driver.wasm -o $(P3_OUT)/record.wasm
 	$(WASMTIME) --invoke 'run()' $(P3_OUT)/record.wasm > $(P3_OUT)/record.out
 	# The driver's results, the same as without the proxies, after the trace
-	tail -1 $(P3_OUT)/record.out | grep -qx '(1020, 1040, 1050, 1030, 8, 1091)'
+	tail -1 $(P3_OUT)/record.out | grep -qx '(1020, 1040, 1050, 1030, 8, 1091, 10, 20, 30, 40, 50)'
 	grep '^{' $(P3_OUT)/record.out > $(P3_OUT)/trace.out
 	# A result at once, one delivered by a wait, one the caller blocked for, and a poll that hits
 	grep -q '"Ret":{"subtask":"#subtask-1","ret":"10"[,}]' $(P3_OUT)/trace.out
 	grep -q '"Deliver":{"source":"#subtask-2","ret":"1010"}' $(P3_OUT)/trace.out
 	grep -q '"Ret":{"subtask":"#subtask-6","ret":"1030"[,}]' $(P3_OUT)/trace.out
 	grep -q '"Poll":"#subtask-7"' $(P3_OUT)/trace.out
+	# The host's counter given to an export, lent on to an import, and dropped by the guest
+	grep -q '"Export":{"method":"test:p3/api.keep","args":\["#counter-1"\]}' $(P3_OUT)/trace.out
+	grep -q '"method":"test:p3/host.read","args":\["#borrow-counter-1"\]' $(P3_OUT)/trace.out
+	grep -q '"GuestDrop":"#counter-1"' $(P3_OUT)/trace.out
+	# A counter the guest makes
+	grep -q '"Ret":{"subtask":"#subtask-[0-9]*","ret":"#counter-4"' $(P3_OUT)/trace.out
 	$(INSTRUMENT) -m replay $(P3_OUT)/guest.wasm
 	$(WASMTIME) --invoke 'start()' composed.wasm < $(P3_OUT)/trace.out
 	# A replay checks the guest's calls against the trace ...
@@ -153,6 +159,14 @@ test-p3:
 	echo '{"task":"#task-1","Yield":null}' >> $(P3_OUT)/longer.out
 	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3_OUT)/longer.out 2> $(P3_OUT)/longer.err
 	grep -q 'the run ended before the trace.s {"task":"#task-1","Yield":null}' $(P3_OUT)/longer.err
+	# Overlapping exports lent a borrow: #c is lent to task 1 and, once task 1 has returned, to
+	# task 3, while #d is lent to task 2
+	$(WASMTIME) --invoke 'start()' composed.wasm < $(P3)/lend.trace
+	# Lending #c to task 3 before task 1 has returned fails
+	sed -e '7,8d' $(P3)/lend.trace > $(P3_OUT)/twice.trace
+	sed -n '7,8p' $(P3)/lend.trace >> $(P3_OUT)/twice.trace
+	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3_OUT)/twice.trace 2> $(P3_OUT)/twice.err
+	grep -q '#c is already bound' $(P3_OUT)/twice.err
 
 test-dialog:
 	rm tests/composed.wasm || true

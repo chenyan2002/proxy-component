@@ -170,6 +170,88 @@ impl exports::proxy::recorder::start::Guest for Stub {
                         });
                     __check_ret(&res, &__wave);
                 }
+                "test:p3/api.peek" => {
+                    if args.len() != 1usize {
+                        __fail(
+                            format!(
+                                "{} takes {} arguments, the trace has {}",
+                                "test:p3/api.peek", 1usize, args.len()
+                            ),
+                        );
+                    }
+                    __set_scope(Some(&task));
+                    let c: &test::p3::api::Counter = __parse(
+                            &<&test::p3::api::Counter as ValueTyped>::value_type(),
+                            &args[0usize],
+                        )
+                        .to_rust();
+                    __set_scope(None);
+                    let res = test::p3::api::peek(c).await;
+                    let __wave = proxy::recorder::export_replay::export_ret(&task)
+                        .unwrap_or_else(|| {
+                            __fail(
+                                format!(
+                                    "{} returns a value, the trace has none", "test:p3/api.peek"
+                                ),
+                            )
+                        });
+                    __check_ret(&res, &__wave);
+                }
+                "test:p3/api.keep" => {
+                    if args.len() != 1usize {
+                        __fail(
+                            format!(
+                                "{} takes {} arguments, the trace has {}",
+                                "test:p3/api.keep", 1usize, args.len()
+                            ),
+                        );
+                    }
+                    __set_scope(Some(&task));
+                    let c: test::p3::api::Counter = __parse(
+                            &<test::p3::api::Counter as ValueTyped>::value_type(),
+                            &args[0usize],
+                        )
+                        .to_rust();
+                    __set_scope(None);
+                    let res = test::p3::api::keep(c).await;
+                    let __wave = proxy::recorder::export_replay::export_ret(&task)
+                        .unwrap_or_else(|| {
+                            __fail(
+                                format!(
+                                    "{} returns a value, the trace has none", "test:p3/api.keep"
+                                ),
+                            )
+                        });
+                    __check_ret(&res, &__wave);
+                }
+                "test:p3/api.fresh" => {
+                    if args.len() != 1usize {
+                        __fail(
+                            format!(
+                                "{} takes {} arguments, the trace has {}",
+                                "test:p3/api.fresh", 1usize, args.len()
+                            ),
+                        );
+                    }
+                    __set_scope(Some(&task));
+                    let x: u32 = __parse(
+                            &<u32 as ValueTyped>::value_type(),
+                            &args[0usize],
+                        )
+                        .to_rust();
+                    __set_scope(None);
+                    let res = test::p3::api::fresh(x).await;
+                    let __wave = proxy::recorder::export_replay::export_ret(&task)
+                        .unwrap_or_else(|| {
+                            __fail(
+                                format!(
+                                    "{} returns a value, the trace has none",
+                                    "test:p3/api.fresh"
+                                ),
+                            )
+                        });
+                    __check_ret(&res, &__wave);
+                }
                 _ => {
                     __fail(
                         format!(
@@ -200,6 +282,77 @@ impl exports::proxy::recorder::start::Guest for Stub {
             call.await;
         }
         proxy::recorder::export_replay::finish();
+    }
+}
+impl ValueTyped for test::p3::host::Counter {
+    fn value_type() -> Type {
+        Type::handle("counter")
+    }
+}
+impl<'a> ValueTyped for &'a test::p3::host::Counter {
+    fn value_type() -> Type {
+        Type::handle("counter")
+    }
+}
+impl ToValue for test::p3::host::Counter {
+    fn to_value(&self) -> Value {
+        unreachable!("a resource's trace form comes from Γ's rules")
+    }
+}
+impl<'a> ToValue for &'a test::p3::host::Counter {
+    fn to_value(&self) -> Value {
+        unreachable!("a resource's trace form comes from Γ's rules")
+    }
+}
+impl ToRust<test::p3::host::Counter> for Value {
+    fn to_rust(&self) -> test::p3::host::Counter {
+        {
+            let __gamma::Elaborated::New(__p) = __gamma::elab(
+                &self.unwrap_handle(),
+                &__ty(__gamma::Owner::Host, "test:p3/host.counter"),
+                false,
+                __scope().as_deref(),
+            ) else { unreachable!() };
+            let __r = proxy::conversion::conversion::get_mock_test_p3_host_counter();
+            __expect(
+                __gamma::attach(
+                    &__p,
+                    &__gamma::Kind::Resource(
+                        __ty(__gamma::Owner::Host, "test:p3/host.counter"),
+                    ),
+                    __gamma::Id::ProxyHandle(
+                        proxy::conversion::conversion::get_id_test_p3_host_counter(&__r),
+                    ),
+                ),
+            );
+            __r
+        }
+    }
+}
+impl<'a> ToRust<&'a test::p3::host::Counter> for Value {
+    #[allow(unreachable_code, unused_variables)]
+    fn to_rust(&self) -> &'a test::p3::host::Counter {
+        {
+            let __gamma::Elaborated::New(__p) = __gamma::elab(
+                &self.unwrap_handle(),
+                &__ty(__gamma::Owner::Host, "test:p3/host.counter"),
+                true,
+                __scope().as_deref(),
+            ) else { unreachable!() };
+            let __r = proxy::conversion::conversion::get_mock_test_p3_host_counter();
+            __expect(
+                __gamma::attach(
+                    &__p,
+                    &__gamma::Kind::Resource(
+                        __ty(__gamma::Owner::Host, "test:p3/host.counter"),
+                    ),
+                    __gamma::Id::ProxyHandle(
+                        proxy::conversion::conversion::get_id_test_p3_host_counter(&__r),
+                    ),
+                ),
+            );
+            SCOPED_ALLOC.with(|alloc| alloc.borrow_mut().alloc(__r))
+        }
     }
 }
 #[allow(unused_imports)]
@@ -275,6 +428,34 @@ impl MockedResource {
 impl ValueTyped for MockedResource {
     fn value_type() -> Type {
         Type::handle("mocked-resource")
+    }
+}
+impl Relate for test::p3::host::Counter {
+    const HAS: bool = true;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        let handle = __gamma::relate(
+            &__ty(__gamma::Owner::Host, "test:p3/host.counter"),
+            proxy::conversion::conversion::get_id_test_p3_host_counter(self),
+            false,
+            s,
+            e.map(|e| e.unwrap_handle()).as_deref(),
+            __scope().as_deref(),
+        );
+        Value::make_handle(handle.into())
+    }
+}
+impl<'a> Relate for &'a test::p3::host::Counter {
+    const HAS: bool = true;
+    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+        let handle = __gamma::relate(
+            &__ty(__gamma::Owner::Host, "test:p3/host.counter"),
+            proxy::conversion::conversion::get_id_test_p3_host_counter(self),
+            true,
+            s,
+            e.map(|e| e.unwrap_handle()).as_deref(),
+            __scope().as_deref(),
+        );
+        Value::make_handle(handle.into())
     }
 }
 /// The side that sends a value.

@@ -555,8 +555,15 @@ Either way the exports proxy sets the task as the scope while it takes the argum
 the runtime ends the task's lends at its `ExportRet` (`end-scope`). The lent mocks of a replay
 are dropped per task too.
 
-Not yet supported in a P3 guest: resources, which the CLI rejects. Fuzz and dialog are out of
-date for every guest: they wrote their sessions through `proxy:recorder/record`, which is
+A P3 guest may have resources. In `make test-p3`, overlapping async exports of the fixture take
+the host's resource as an own handle or make one, and lend it on to an async import. The
+fixture's `lend.trace` replays overlapping exports that the host lends a borrow to: a label
+lent to one task is free again once that task has returned, while another task's lend is still
+live, and lending it to a second task before the first has returned fails. A record cannot yet
+pass a borrow of a host resource to an export, in a P2 guest either: the exports proxy has no
+way to lend the guest a wrapped borrow (`ToProxy` for `&` a host resource is `unreachable!()`).
+
+Fuzz and dialog are out of date for every guest: they wrote their sessions through `proxy:recorder/record`, which is
 removed, and are out of `make test` until they run on the runtime. With `--use-host-recorder`, the host provides only `proxy:util/debug`, and
 `proxy-component run --trace` gives the recorder the trace as stdin.
 

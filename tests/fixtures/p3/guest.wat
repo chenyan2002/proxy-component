@@ -7,15 +7,29 @@
 ;; - `block` (stackful): a synchronous call of `get(x + 100)`, which blocks.
 ;; - `spin` (stackful): `get(x + 100)` is pending. It yields until the host has answered, so a
 ;;   poll gets the return. Returns it + 1.
+;; With the host's resource `counter`, whose async `read` is always pending, each of these
+;; lends its counter on to `read`, waits, drops the counter and returns the read's result:
+;; - `peek(c)` (stackful): c is lent to the export.
+;; - `keep(c)` (stackful): c is the guest's own.
+;; - `fresh(x)` (stackful): the guest makes its own counter with the synchronous `make(x)`.
 (component
   (import "test:p3/host" (instance $host
-    (export "get" (func async (param "x" u32) (result u32)))))
+    (export "counter" (type $counter (sub resource)))
+    (export "get" (func async (param "x" u32) (result u32)))
+    (export "make" (func (param "x" u32) (result (own $counter))))
+    (export "read" (func async (param "c" (borrow $counter)) (result u32)))))
+  (alias export $host "counter" (type $counter))
   (alias export $host "get" (func $get))
+  (alias export $host "make" (func $make))
+  (alias export $host "read" (func $read))
   (core module $base (memory (export "mem") 1))
   (core instance $b (instantiate $base))
   (alias core export $b "mem" (core memory $mem))
   (canon lower (func $get) async (memory $mem) (core func $get_async))
   (canon lower (func $get) (core func $get_sync))
+  (canon lower (func $make) (core func $make_c))
+  (canon lower (func $read) async (memory $mem) (core func $read_a))
+  (canon resource.drop $counter (core func $rdrop))
   (canon waitable-set.new (core func $new))
   (canon waitable.join (core func $join))
   (canon waitable-set.wait (memory $mem) (core func $wait))
@@ -40,6 +54,9 @@
     (import "" "ctx_set" (func $ctx_set (param i32)))
     (import "" "get_sync" (func $get_sync (param i32) (result i32)))
     (import "" "yield" (func $yield (result i32)))
+    (import "" "make" (func $make (param i32) (result i32)))
+    (import "" "read" (func $read (param i32 i32) (result i32)))
+    (import "" "rdrop" (func $rdrop (param i32)))
     ;; A task's two results and its event, at 64 * (x & 0xff).
     (func (export "run") (param $x i32) (local $base i32) (local $state i32) (local $sub i32) (local $set i32)
       (local.set $base (i32.shl (i32.and (local.get $x) (i32.const 0xff)) (i32.const 6)))
@@ -109,13 +126,36 @@
       (if (i32.ne (i32.load (i32.add (local.get $base) (i32.const 12))) (i32.const 2)) (then unreachable))
       (call $drop (local.get $sub))
       (call $close (local.get $set))
-      (call $return (i32.add (i32.load (local.get $base)) (i32.const 1)))))
+      (call $return (i32.add (i32.load (local.get $base)) (i32.const 1))))
+    ;; Reads the counter of handle h, waits for the result, drops h and returns the result.
+    ;; The result and the event are at 1024 + 64 * h.
+    (func $read_and_drop (param $h i32) (local $base i32) (local $state i32) (local $sub i32) (local $set i32)
+      (local.set $base (i32.add (i32.const 1024) (i32.shl (local.get $h) (i32.const 6))))
+      ;; STARTED.
+      (local.set $state (call $read (local.get $h) (local.get $base)))
+      (if (i32.ne (i32.and (local.get $state) (i32.const 15)) (i32.const 1)) (then unreachable))
+      (local.set $sub (i32.shr_u (local.get $state) (i32.const 4)))
+      (local.set $set (call $new))
+      (call $join (local.get $sub) (local.get $set))
+      ;; SUBTASK, RETURNED.
+      (if (i32.ne (call $wait (local.get $set) (i32.add (local.get $base) (i32.const 8))) (i32.const 1))
+        (then unreachable))
+      (if (i32.ne (i32.load (i32.add (local.get $base) (i32.const 12))) (i32.const 2)) (then unreachable))
+      (call $drop (local.get $sub))
+      (call $close (local.get $set))
+      ;; A borrow must be dropped before task.return.
+      (call $rdrop (local.get $h))
+      (call $return (i32.load (local.get $base))))
+    (func (export "peek") (param $h i32) (call $read_and_drop (local.get $h)))
+    (func (export "keep") (param $h i32) (call $read_and_drop (local.get $h)))
+    (func (export "fresh") (param $x i32) (call $read_and_drop (call $make (local.get $x)))))
   (core instance $g (instantiate $guest (with "" (instance
     (export "mem" (memory $mem)) (export "get" (func $get_async)) (export "new" (func $new))
     (export "join" (func $join)) (export "wait" (func $wait)) (export "poll" (func $poll))
     (export "drop" (func $drop)) (export "close" (func $close)) (export "return" (func $return))
     (export "ctx_get" (func $ctx_get)) (export "ctx_set" (func $ctx_set))
-    (export "get_sync" (func $get_sync)) (export "yield" (func $yield))))))
+    (export "get_sync" (func $get_sync)) (export "yield" (func $yield))
+    (export "make" (func $make_c)) (export "read" (func $read_a)) (export "rdrop" (func $rdrop))))))
   (func $run async (param "x" u32) (result u32)
     (canon lift (core func $g "run") async))
   (func $tick async (param "x" u32) (result u32)
@@ -126,7 +166,32 @@
     (canon lift (core func $g "block") async))
   (func $spin async (param "x" u32) (result u32)
     (canon lift (core func $g "spin") async))
-  (instance $api
+  (func $peek async (param "c" (borrow $counter)) (result u32)
+    (canon lift (core func $g "peek") async))
+  (func $keep async (param "c" (own $counter)) (result u32)
+    (canon lift (core func $g "keep") async))
+  (func $fresh async (param "x" u32) (result u32)
+    (canon lift (core func $g "fresh") async))
+  ;; Re-exports the host's `counter` with the functions, as wit-component does, so that the
+  ;; interface uses the host's type.
+  (component $shim
+    (import "counter" (type $t (sub resource)))
+    (import "run" (func $run async (param "x" u32) (result u32)))
+    (import "tick" (func $tick async (param "x" u32) (result u32)))
+    (import "fetch" (func $fetch async (param "x" u32) (result u32)))
+    (import "block" (func $block async (param "x" u32) (result u32)))
+    (import "spin" (func $spin async (param "x" u32) (result u32)))
+    (import "peek" (func $peek async (param "c" (borrow $t)) (result u32)))
+    (import "keep" (func $keep async (param "c" (own $t)) (result u32)))
+    (import "fresh" (func $fresh async (param "x" u32) (result u32)))
+    (export $e "counter" (type $t))
     (export "run" (func $run)) (export "tick" (func $tick)) (export "fetch" (func $fetch))
-    (export "block" (func $block)) (export "spin" (func $spin)))
+    (export "block" (func $block)) (export "spin" (func $spin))
+    (export "peek" (func $peek) (func async (param "c" (borrow $e)) (result u32)))
+    (export "keep" (func $keep) (func async (param "c" (own $e)) (result u32)))
+    (export "fresh" (func $fresh)))
+  (instance $api (instantiate $shim
+    (with "counter" (type $counter)) (with "run" (func $run)) (with "tick" (func $tick))
+    (with "fetch" (func $fetch)) (with "block" (func $block)) (with "spin" (func $spin))
+    (with "peek" (func $peek)) (with "keep" (func $keep)) (with "fresh" (func $fresh))))
   (export "test:p3/api" (instance $api)))

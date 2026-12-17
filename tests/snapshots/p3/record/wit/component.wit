@@ -19,6 +19,8 @@ world exports {
   import proxy:recorder/export-record@0.1.0;
   import proxy:util/gamma;
   import proxy:conversion/conversion;
+  import wrapped-test:p3/host;
   import wrapped-test:p3/api;
+  import test:p3/host;
   export test:p3/api;
 }
