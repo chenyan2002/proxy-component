@@ -10,7 +10,7 @@
 //! a view had moved one. Spilled forms are passed as `(ptr, 1)` to a `list` of the view: an
 //! async lowering's parameters past four flat values, and an async lowering's result area.
 use wasmtime::component::{Component, Linker};
-use wasmtime::{Config, Engine, Result, Store};
+use wasmtime::{Result, Store};
 
 const GUEST: &str = r#"(component
   (component $p
@@ -247,12 +247,7 @@ const GUEST: &str = r#"(component
 
 /// Runs the guest; returns its ends (r1, r2, r3, the result end h) and the proxy's log.
 fn run() -> Result<([u32; 4], Vec<u32>)> {
-    let mut config = Config::new();
-    config
-        .wasm_component_model_async(true)
-        .wasm_component_model_async_stackful(true)
-        .wasm_component_model_threading(true);
-    let engine = Engine::new(&config)?;
+    let engine = super::engine()?;
     let component = Component::new(&engine, wat::parse_str(GUEST)?)?;
     let linker = Linker::<()>::new(&engine);
     let mut store = Store::new(&engine, ());

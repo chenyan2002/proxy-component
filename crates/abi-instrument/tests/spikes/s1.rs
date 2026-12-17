@@ -4,7 +4,7 @@
 //! tries to run the parked task, then polls for the subtask at once. The poll must see
 //! `get` RETURNED with the delivered value.
 use wasmtime::component::{Component, Linker};
-use wasmtime::{Config, Engine, Result, Store};
+use wasmtime::{Result, Store};
 
 const PROXY: &str = r#"(component $proxy
     (core module $mem (memory (export "mem") 1))
@@ -96,21 +96,6 @@ const GUEST_THREADS: &str = r#"(core type $start (func (param i32)))
     (canon thread.new-indirect $start (core table $tbl "t") (core func $tnew))
     (canon thread.resume-later (core func $later))"#;
 
-const GUEST_NO_THREADS: &str = r#"(core module $stub
-      (func (export "tnew") (param i32 i32) (result i32) unreachable)
-      (func (export "later") (param i32) unreachable))
-    (core instance $gstub (instantiate $stub))
-    (alias core export $gstub "tnew" (core func $tnew))
-    (alias core export $gstub "later" (core func $later))"#;
-
-// Without the threads feature: no index, and promotion is never tried.
-const NO_THREADS: &str = r#"(core module $stub
-      (func (export "index") (result i32) i32.const 0)
-      (func (export "promote") (param i32) (result i32) unreachable))
-    (core instance $stub (instantiate $stub))
-    (alias core export $stub "index" (core func $index))
-    (alias core export $stub "promote" (core func $promote))"#;
-
 const GUEST: &str = r#"(component $guest
     (import "get" (func $get async (result u32)))
     (import "deliver" (func $deliver (param "v" u32) (param "how" u32) (result u32)))
@@ -167,19 +152,9 @@ const GUEST: &str = r#"(component $guest
     (func (export "run") async (param "how" u32) (result $report)
       (canon lift (core func $i "run") async)))"#;
 
-fn component(get: &str, threads: bool) -> String {
-    let proxy = PROXY.replace(
-        "THREAD_BUILTINS",
-        if threads { THREADS } else { NO_THREADS },
-    );
-    let guest = GUEST.replace(
-        "GUEST_THREADS",
-        if threads {
-            GUEST_THREADS
-        } else {
-            GUEST_NO_THREADS
-        },
-    );
+fn component(get: &str) -> String {
+    let proxy = PROXY.replace("THREAD_BUILTINS", THREADS);
+    let guest = GUEST.replace("GUEST_THREADS", GUEST_THREADS);
     format!(
         r#"(component
   {proxy}
@@ -204,14 +179,9 @@ struct Seen {
     sibling_ran: u32,
 }
 
-fn run(get: &str, threads: bool, how: u32) -> Result<Seen> {
-    let mut config = Config::new();
-    config
-        .wasm_component_model_async(true)
-        .wasm_component_model_async_stackful(true)
-        .wasm_component_model_threading(threads);
-    let engine = Engine::new(&config)?;
-    let component = Component::new(&engine, wat::parse_str(component(get, threads))?)?;
+fn run(get: &str, how: u32) -> Result<Seen> {
+    let engine = super::engine()?;
+    let component = Component::new(&engine, wat::parse_str(component(get))?)?;
     let linker = Linker::<()>::new(&engine);
     let mut store = Store::new(&engine, ());
     futures::executor::block_on(async {
@@ -240,14 +210,12 @@ const SIBLING: u32 = 16;
 #[test]
 fn without_a_switch_the_poll_misses_the_delivery() -> Result<()> {
     for get in ["get-cb", "get-stackful"] {
-        for threads in [true, false] {
-            let seen = run(get, threads, NONE)?;
-            assert_eq!(
-                (seen.started, seen.hook, seen.poll),
-                (1, 0, 0),
-                "{get}: {seen:?}"
-            );
-        }
+        let seen = run(get, NONE)?;
+        assert_eq!(
+            (seen.started, seen.hook, seen.poll),
+            (1, 0, 0),
+            "{get}: {seen:?}"
+        );
     }
     Ok(())
 }
@@ -255,9 +223,9 @@ fn without_a_switch_the_poll_misses_the_delivery() -> Result<()> {
 #[test]
 fn one_switch_in_the_hook_returns_the_parked_call() -> Result<()> {
     for get in ["get-cb", "get-stackful"] {
-        for (threads, how) in [(true, PROMOTE), (true, YIELD_LOOP), (false, YIELD_LOOP)] {
-            let seen = run(get, threads, how)?;
-            println!("{get} threads={threads} how={how}: {seen:?}");
+        for how in [PROMOTE, YIELD_LOOP] {
+            let seen = run(get, how)?;
+            println!("{get} how={how}: {seen:?}");
             // STARTED, done after one switch, SUBTASK event, RETURNED, the value.
             let expected = Seen {
                 started: 1,
@@ -267,7 +235,7 @@ fn one_switch_in_the_hook_returns_the_parked_call() -> Result<()> {
                 value: 42,
                 sibling_ran: 0,
             };
-            assert_eq!(seen, expected, "{get} threads={threads} how={how}");
+            assert_eq!(seen, expected, "{get} how={how}");
         }
     }
     Ok(())
@@ -277,7 +245,7 @@ fn one_switch_in_the_hook_returns_the_parked_call() -> Result<()> {
 fn the_hook_switch_never_runs_guest_code() -> Result<()> {
     for get in ["get-cb", "get-stackful"] {
         for how in [PROMOTE, YIELD_LOOP] {
-            let seen = run(get, true, how | SIBLING)?;
+            let seen = run(get, how | SIBLING)?;
             assert_eq!(seen.value, 42, "{get} how={how}: {seen:?}");
             // The ready sibling waits for the guest's own yield.
             assert_eq!(seen.sibling_ran, 2, "{get} how={how}: {seen:?}");

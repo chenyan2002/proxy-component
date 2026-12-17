@@ -4,7 +4,7 @@
 //! stackfully with `waitable-set.wait`, or by returning WAIT from a callback-lifted entry.
 //! Competing work is a ready sibling thread, or another task that keeps yielding.
 use wasmtime::component::{Component, Linker};
-use wasmtime::{Config, Engine, Result, Store};
+use wasmtime::{Result, Store};
 
 const GUEST: &str = r#"(component
   (core module $base (memory (export "mem") 1) (table (export "t") 1 funcref))
@@ -111,12 +111,7 @@ type Report = ((u32, u32, u32, u32, u32),);
 
 /// Wait in `export`, with a ready sibling thread and, if `spin`, a task already yielding.
 fn run(export: &str, sibling: bool, spin: bool) -> Result<Seen> {
-    let mut config = Config::new();
-    config
-        .wasm_component_model_async(true)
-        .wasm_component_model_async_stackful(true)
-        .wasm_component_model_threading(true);
-    let engine = Engine::new(&config)?;
+    let engine = super::engine()?;
     let component = Component::new(&engine, wat::parse_str(GUEST)?)?;
     let linker = Linker::<()>::new(&engine);
     let mut store = Store::new(&engine, ());

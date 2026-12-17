@@ -1,7 +1,8 @@
-//! Spike S7 of docs/p3-thin-abi.md: does stock Wasmtime accept `thread.index` in a guest
-//! that uses no other thread built-in, and does it tell tasks apart across callbacks?
+//! Spike S7 of docs/p3-thin-abi.md: does `thread.index` tell tasks apart across callbacks?
+//! (Stock Wasmtime accepts it only with `component-model-threading`, which every host of an
+//! instrumented guest enables.)
 use wasmtime::component::{Component, Linker};
-use wasmtime::{Config, Engine, Result, Store};
+use wasmtime::{Result, Store};
 
 // A callback-lifted export that logs `thread.index` at entry and at each of three
 // callbacks, keeping its task id in context slot 0. It uses no other thread built-in.
@@ -40,37 +41,9 @@ const GUEST: &str = r#"(component
   (func (export "run") async (param "task" u32) (result u32)
     (canon lift (core func $i "run") async (callback (core func $i "callback")))))"#;
 
-/// The configuration of `wasmtime serve -W component-model-async`.
-fn stock() -> Config {
-    let mut config = Config::new();
-    config.wasm_component_model_async(true);
-    config
-}
-
 #[test]
-fn stock_wasmtime_rejects_thread_index_alone() -> Result<()> {
-    let guest = wat::parse_str(GUEST)?;
-    let Err(err) = Component::new(&Engine::new(&stock())?, &guest) else {
-        panic!("stock Wasmtime accepted thread.index");
-    };
-    let err = format!("{err:?}");
-    assert!(err.contains("threading feature"), "{err}");
-    // It is the only obstacle: the same guest with a constant in its place compiles.
-    let without = GUEST.replace(
-        "(canon thread.index (core func $index))",
-        r#"(core module $zero (func (export "z") (result i32) i32.const 0))
-  (core instance $zero (instantiate $zero))
-  (alias core export $zero "z" (core func $index))"#,
-    );
-    Component::new(&Engine::new(&stock())?, &wat::parse_str(&without)?)?;
-    Ok(())
-}
-
-#[test]
-fn with_threading_each_task_keeps_its_own_index() -> Result<()> {
-    let mut config = stock();
-    config.wasm_component_model_threading(true);
-    let engine = Engine::new(&config)?;
+fn each_task_keeps_its_own_index() -> Result<()> {
+    let engine = super::engine()?;
     let component = Component::new(&engine, wat::parse_str(GUEST)?)?;
     let mut linker = Linker::<Vec<(u32, u32, u32)>>::new(&engine);
     linker

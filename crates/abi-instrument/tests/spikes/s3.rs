@@ -6,7 +6,7 @@
 //! `thread.yield` between polls, and a callback. Results are a `u32`, a `string` (which the
 //! caller's `realloc` places), and a `future<u32>` (a handle in the caller's table).
 use wasmtime::component::{Component, Linker};
-use wasmtime::{Config, Engine, Result, Store};
+use wasmtime::{Result, Store};
 
 const SENTINEL: u32 = 0x7777;
 
@@ -220,12 +220,7 @@ const HELLO: u32 = (5 << 8) | b'h' as u32;
 
 /// Calls `export` with `args` and returns its report.
 fn run(export: &str, args: &[u32]) -> Result<Report> {
-    let mut config = Config::new();
-    config
-        .wasm_component_model_async(true)
-        .wasm_component_model_async_stackful(true)
-        .wasm_component_model_threading(true);
-    let engine = Engine::new(&config)?;
+    let engine = super::engine()?;
     let component = Component::new(&engine, wat::parse_str(GUEST)?)?;
     let linker = Linker::<()>::new(&engine);
     let mut store = Store::new(&engine, ());

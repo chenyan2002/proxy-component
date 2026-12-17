@@ -171,7 +171,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "spike-s5"
+name = "spike-streams"
 version = "0.0.0"
 dependencies = [
  "wit-bindgen",

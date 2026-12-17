@@ -1,0 +1,18 @@
+# The stream proxy of the spikes in tests/spikes/streams.rs, which builds it for
+# wasm32-unknown-unknown. Not a workspace member: it is a guest, built on its own.
+[workspace]
+
+[package]
+name = "spike-streams"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = "0.63.0"
+
+[profile.release]
+opt-level = "s"

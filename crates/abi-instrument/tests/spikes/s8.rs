@@ -7,19 +7,11 @@
 //! - **Borrows.** An async export is lent a borrow. Must the guest drop it before
 //!   `task.return`, or only before the task exits? And does the caller's resource stay lent
 //!   until then? That tells which event ends a lend scope.
+use super::engine;
 use std::sync::mpsc;
 use std::time::Duration;
 use wasmtime::component::{Component, Linker};
-use wasmtime::{Config, Engine, Result, Store};
-
-fn engine() -> Result<Engine> {
-    let mut config = Config::new();
-    config
-        .wasm_component_model_async(true)
-        .wasm_component_model_async_stackful(true)
-        .wasm_component_model_threading(true);
-    Engine::new(&config)
-}
+use wasmtime::{Result, Store};
 
 /// Runs `f` on its own thread, so that a deadlock fails the test instead of hanging it.
 fn within<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {

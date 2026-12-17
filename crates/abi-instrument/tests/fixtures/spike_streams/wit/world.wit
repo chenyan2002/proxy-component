@@ -1,0 +1,37 @@
+package spike:streams;
+
+/// A proxy that works on streams and futures with the raw vtable operations only, never
+/// wit-bindgen's async runtime. Every relay step is logged through `log`, which the host shares
+/// with the driver, so the two sides' steps land in one ordered log.
+world proxy {
+  import log: func(x: u32);
+
+  // Relays (S9, S10): each returns a stream at once and relays it in a cooperative thread it
+  // creates and leaves running.
+
+  /// A relay writes 1..=n, one item per write.
+  export produce: func(n: u32) -> stream<u8>;
+  /// A relay copies `s` to the returned stream: reads of up to 4 items, each written on with
+  /// one raw write per partial transfer.
+  export forward: func(s: stream<u8>) -> stream<u8>;
+  /// `produce` from an async function.
+  export produce-async: async func(n: u32) -> stream<u8>;
+  /// Does nothing: is a relay run during a sync call into the proxy?
+  export ping: func();
+
+  // Endpoint operations (S5): each `begin` starts a raw operation, and the matching `collect`,
+  // called later, polls a private waitable set for its completion.
+
+  /// Starts reading `n` bytes from `s`; returns the raw status.
+  export begin-read: func(s: stream<u8>, n: u32) -> u32;
+  /// Polls the private set: [event code, count, bytes read...].
+  export collect-read: func() -> list<u8>;
+  /// Makes a stream and starts writing [1, 2, 3] to it; returns its readable end.
+  export open-write: func() -> stream<u8>;
+  /// Polls the private set: event code << 16 | count.
+  export collect-write: func() -> u32;
+  /// Starts reading `f`; returns the raw status.
+  export begin-future: func(f: future<u32>) -> u32;
+  /// Polls the private set: event code << 16 | the value read.
+  export collect-future: func() -> u32;
+}
