@@ -11,6 +11,7 @@ wasmparser.workspace = true
 
 [dev-dependencies]
 wat.workspace = true
+wit-component.workspace = true
 wasmtime = { workspace = true, features = ["component-model-async", "cranelift", "std"] }
 futures = "0.3"
 # Hosts tests/wasi_http_p3.wasm.

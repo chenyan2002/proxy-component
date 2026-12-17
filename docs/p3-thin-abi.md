@@ -434,6 +434,37 @@ instance, so the hook cannot open a guest turn the trace lacks. **Decision:** th
 hook uses `thread.yield-then-promote` to the parked task's thread and loops on `thread.yield`
 until that task has returned.
 
+**S2 result** (`crates/abi-instrument/tests/spike_s2.rs`, Wasmtime 51.0.1). Yes. The guest
+imports each original and its view, with every `stream` replaced by `slot { slot: u32 }`,
+and one core module imports both lowerings at the same core type. Instantiation succeeds for
+a bare end and a `u32` (`i32 i32`), `option` (`i32 i32`), `result<_, string>` (`i32 i32 i32`)
+and `list` (`i32 i32`). Each view, called with the original's core values, sees the guest's
+own handle numbers in the original's positions. The two spilled forms work as `(ptr, 1)` to
+a `list` of the view: an async lowering's parameters past four flat values, read as one
+`tuple<u32, u32, u32, u32, slot>`, and an async lowering's result area. Afterwards the guest
+still owns every end: it moves two with the originals and drops the rest. Moving or dropping
+an end traps if the end isn't the guest's. The proxy's own numbers for the moved ends differ
+from the guest's, and a later end reuses a moved one's slot. **Decision:** the view hooks take
+the adapter's core parameters unchanged. Spilled parameters and result areas go as `(ptr, 1)`
+to a `list` of the view. The memory fallback is not built.
+
+**S3 result** (`crates/abi-instrument/tests/spike_s3.rs`, Wasmtime 51.0.1). Yes. A
+callback-lifted callee yields before `task.return`, so the guest's async call is STARTED.
+The guest fills the result area with a sentinel first.
+- **Before the event:** the area still holds the sentinel when the guest waits, and the
+  guest's `realloc` hasn't run.
+- **At RETURNED:** a `u32`, a `string` and a `future<u32>` are all in place when the event
+  arrives, whether through a stackful `waitable-set.wait` or a callback. The string has been
+  placed by the guest's `realloc`, and the future is a live handle in the guest's table (it
+  can be dropped).
+- **Polling between `thread.yield`s:** the area changes in the same turn as the poll that
+  returns the event, never in an earlier one. The callee's `task.return` writes the result
+  and queues the event together.
+
+**Decision:** a lowering's result is read, and its ends bound, at its RETURNED delivery: in
+the `event` or callback `before` hook, or in the lowering's `after` hook when it returns at
+once. Binding at first use is not built.
+
 **S4 result** (`crates/abi-instrument/tests/spike_s4.rs`, Wasmtime 51.0.1). Yes. The guest
 completes a future read inside its own instance, so the read's event is pending in a set, then
 waits on that set. It waits once with a stackful `waitable-set.wait` and once by returning
@@ -447,6 +478,28 @@ callbacks done when the wait began, finished all 50 after it, and the sibling ra
 continues the same thread. The fallback (publish from the previous turn end only when no other
 thread is ready) is not built. The Limits entry stays: the spec allows a switch here, and replay
 diagnoses it at the next turn start if a runtime takes one.
+
+**S5 result** (`crates/abi-instrument/tests/spike_s5.rs`, Wasmtime 51.0.1, wit-bindgen 0.63).
+Yes. The proxy is a wit-bindgen crate (`tests/fixtures/spike_s5`) with sync exports only.
+- **Starting:** each `begin` export starts a stream read, a stream write or a future read
+  through the payload's generated vtable (`<T as wit_stream::StreamPayload>::VTABLE`,
+  `wit_future::FuturePayload`), and gets BLOCKED. It joins the end to a private waitable set.
+- **Completing:** between the calls, a WAT driver completes the operation from its own end at
+  once.
+- **Collecting:** the later `collect` export polls the set. It gets STREAM_READ (4 bytes, in
+  the buffer), STREAM_WRITE (3) or FUTURE_READ (the value), for the parked end.
+
+None of this uses wit-bindgen's async runtime or a task to await in. What the proxy has to do
+itself:
+- take the end out of its typed wrapper, with `StreamReader::take_handle` or by forgetting a
+  `StreamWriter`, so that wit-bindgen doesn't drop the end;
+- keep the buffer alive until the completion is collected;
+- declare `[waitable-set-new]`, `[waitable-join]` and `[waitable-set-poll]` from `$root`
+  itself, because wit-bindgen's `WaitableSet` is private.
+
+The vtables live in wit-bindgen's `async` feature, which the workspace's wit-bindgen
+dependency does not enable yet. **Decision:** `Endpoint` is built on the generated vtables.
+Generating the endpoint intrinsics ourselves is not needed.
 
 **S7 result** (`crates/abi-instrument/tests/spike_s7.rs`, Wasmtime 51.0.1). Stock Wasmtime,
 as configured by `wasmtime serve -W component-model-async`, rejects `thread.index` at compile
@@ -471,7 +524,7 @@ proxy with no locking beyond the runtime's. A task's lend scope ends at its `Exp
 the exports proxy reports with the task's label (`export-ret`), so Γ needs no `end-scope` of
 its own, and no hook. Γ calls from the exports proxy name their task, since exports overlap.
 
-The scalar future prototype already shows the pieces S5 builds on: a write left pending by one
+The scalar future prototype already shows the pieces S5 confirms: a write left pending by one
 hook and collected by another, and a typed observer over guest memory.
 
 ## Implementation plan
@@ -581,4 +634,5 @@ resource-race fixtures pass.
 diagnostics for unsupported schedules, the optional yield gate. Move fuzz and dialog onto the
 same runtime. Add the stock-Wasmtime tests to `make test` and CI.
 
-S1 and S4 gated step 2, and both pass. S2, S3 and S5 gate step 3. S6 gates step 4.
+S1 and S4 gated step 2, and both pass. S2, S3 and S5 gated step 3, and all three pass. S6 gates
+step 4.

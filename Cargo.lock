@@ -18,6 +18,7 @@ dependencies = [
  "wasmtime-wasi",
  "wasmtime-wasi-http",
  "wat",
+ "wit-component 0.262.0",
 ]
 
 [[package]]
