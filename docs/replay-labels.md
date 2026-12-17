@@ -46,15 +46,16 @@ Replay, fuzz and dialog play the host. Record sits between the real host and the
 
 | Term | Meaning |
 |---|---|
-| τ | What a label is bound to, its kind: a resource type of the guest's world (its owner and its qualified WIT name), or one of the guest's objects, `task`, `subtask` or `thread`. |
+| τ | What a label is bound to, its kind: a resource type of the guest's world (its owner and its qualified WIT name), one of the guest's objects, `task`, `subtask` or `thread`, or a `stream` or `future`. A stream's payload type is not part of τ: every site that meets an end knows it statically. |
 | owner(τ) | For a resource type, `Host` if τ is in an interface the guest imports, `Guest` if in one it exports. The owner creates and destroys the resources of τ. |
 | handle value | A value of handle type in the trace: `#L` (own) or `#borrow-L` (borrow). |
 | label L | The variable a handle value refers to. `#c` and `#borrow-c` both refer to `c`. |
 | sender S | The side that sends a trace entry's values: the guest for `Call`, `ExportRet` and `GuestDrop`, the host for `Ret`, `Deliver`, `Export` and `HostDrop`. |
-| identity ι | What names a bound thing in the run, one of three. A **proxy handle**, for a resource: the proxy's number for it. A **guest handle**, for a subtask: its index in a guest instance's handle table, as for a stream or future end. A **thread index**, for a task (its implicit thread) or a thread: its index in a guest instance's thread table. A guest handle or thread index names one live binding. A proxy handle names one resource of its type, which has two labels if the host sent it twice. |
+| location ι | Where a bound thing is in the run, one of four. A **proxy handle**, for a resource: the proxy's number for it. A **guest handle**, for a subtask: its index in a guest instance's handle table. A **thread index**, for a task (its implicit thread) or a thread: its index in a guest instance's thread table. An **end pair**, for a stream or future: where each of its two ends is (see [Streams and futures](#streams-and-futures)). Only an end pair changes while its label is bound; the others stay put for the binding's life. A guest handle, whether a subtask's or a stream end's, or a thread index is the location of one live binding. A proxy handle names one resource of its type, which has two labels if the host sent it twice. |
 | task T | The guest's side of one export call. A subtask or thread runs in one, and a lend is made to one. |
 | object | A task, subtask or thread: the guest's own, numbered in its tables, and never in a value. |
-| occurrence | A resource crossing the boundary inside a value: its type, own or borrow, its label (how the trace names it) and its identity (the resource in the run). Written `(#L, ι) : τ` or `(#borrow-L, ι) : borrow<τ>`. |
+| stream S | The stream or future the guest is a party to, with a **readable** and a **writable end** (the end kinds). A relay's own stream to the outside is never bound: S is the guest's stream, whether the guest made it or the proxy did, to relay one the host made. |
+| occurrence | A resource crossing the boundary inside a value: its type, own or borrow, its label (how the trace names it) and its location (where the resource is in the run). Written `(#L, ι) : τ` or `(#borrow-L, ι) : borrow<τ>`. |
 
 Both parts of a resource type matter. Its name tells apart resources of the same owner,
 including two with the same short name, e.g. `counter` in two interfaces. Its owner tells apart
@@ -67,12 +68,13 @@ the imported and exported copies of one interface, which have the same name.
     | Γ, L : τ = ι          a resource held by the side that is not owner(τ), or a task
     | Γ, L : &τ = ι @ T     a resource that owner(τ) = Host lent to the guest's task T, until T returns
     | Γ, L : τ = ι @ T      a subtask or thread, of the task T it runs in
+    | Γ, L : τ = ⟨r, w⟩     a stream or future, at the pair of where its readable and writable ends are, or – once dropped
 ```
 
-Every binding has one shape: its kind τ, its identity ι, and the task `@ T` it belongs to. The
-identity is attached where it becomes visible, so it may not be known yet, written `ι = ?`:
+Every binding has one shape: its kind τ, its location ι, and the task `@ T` it belongs to. The
+location is attached where it becomes visible, so it may not be known yet, written `ι = ?`:
 
-- Elab binds `L : τ = ?` before the resource is made, and its identity is attached once it is.
+- Elab binds `L : τ = ?` before the resource is made, and its location is attached once it is.
 - An object is bound `L : τ = ?` when the forwarding code sees its call, and its guest handle
   or thread index is attached when a hook first sees it. A subtask that returns at once never gets one.
 
@@ -101,7 +103,7 @@ Trace        Γ ⊢ t ⊣ Γ′       the trace entries t run from Γ to Γ′
 ### Values and occurrences
 
 A value crosses the boundary unchanged. The trace writes each resource in it as a handle value
-`#L`, while the run has the resource itself, named by its identity ι. Pairing the two by
+`#L`, while the run has the resource itself, at its location ι. Pairing the two by
 position gives the value's occurrences, `occ(value)`, in print order. The WIT type fixes where
 those positions are and whether each is own or borrow. A value applies its occurrences to Γ
 from left to right:
@@ -151,9 +153,9 @@ The remaining cases have no rule, so they are errors:
 When Elab makes a new resource, its Bind concludes `L : τ = ?` instead, and leaves ι to Attach
 below.
 
-### Identities
+### Locations
 
-An identity is attached after its label is bound, whatever τ, and keeps the binding's `@ T` if
+A location is attached after its label is bound, whatever τ, and keeps the binding's `@ T` if
 it has one:
 
 ```
@@ -162,9 +164,11 @@ Attach ────────────────────────�
          Γ ⊢ attach L = ι ⊣ Γ₀, L : τ = ι @ T
 ```
 
-ι fits τ when it is a proxy handle for a resource, a guest handle for a subtask, and a thread
-index for a task or thread. The guest's identities are unique because it reuses a thread index
-or a handle only once its object is gone. So a hook's `(instance, thread index)` names one live task or thread, and through `@ T`
+ι fits τ when it is a proxy handle for a resource, a guest handle for a subtask, a thread
+index for a task or thread, and an end pair for a stream or future. An end pair is not
+attached: Open S binds it, and its ends are placed one at a time (below). The guest's
+locations are unique because it reuses a thread index or a handle only once its object is
+gone. So a hook's `(instance, thread index)` names one live task or thread, and through `@ T`
 the task every entry runs in. Proxy handles are not: Bind may give one resource a second label.
 
 ### Object rules
@@ -184,8 +188,69 @@ Close  ────────────────────────�
 
 A task is opened by its `Export` and closed at its exit, which can come after its `ExportRet`.
 A subtask is opened by its `Call` and closed by its `Ret` or `Deliver`. A thread is opened at
-its creation and closed at its exit. When the identity is known at once, as a spawned thread's
+its creation and closed at its exit. When the location is known at once, as a spawned thread's
 index is, Open and Attach are one step.
+
+### Streams and futures
+
+A stream or future S is bound like an object, by the runtime and never by a resource rule. Its
+location is an end pair `⟨r, w⟩`, where each of its ends is now, and unlike every other
+location it moves: the guest's handle for an end changes whenever the end leaves the guest or
+arrives, and the proxy renumbers its own whenever it moves. So its label is its only stable
+name. Each end, while it exists, has a place, and is `–` once dropped:
+
+```
+place ::= guest(h)     in the guest, at its handle h, in the same table as subtasks'
+        | out          out of the guest: held by a relay, an endpoint, or a value in flight
+```
+
+S is in no task: it outlives the call it crosses in, as a response body is written after
+`handle` returns. Its label lasts until both ends are dropped. The proxy's handle for an end is
+renumbered whenever the end moves between tables, so Γ keeps only the guest's; the relay or the
+endpoint that holds the proxy's end keeps the label.
+
+```
+          L ∉ dom(Γ)    τ = stream or future
+Open S  ──────────────────────────────────────
+          Γ ⊢ open L : τ ⊣ Γ, L : τ = ⟨out, out⟩
+
+          Γ = Γ₀, L : τ = ends    ends(e) = out    h ∉ Γ₀
+Place   ─────────────────────────────────────────────────
+          Γ ⊢ place L.e = h ⊣ Γ₀, L : τ = ends[e ↦ guest(h)]
+
+          Γ = Γ₀, L : τ = ends    ends(e) = guest(h)
+Leave   ──────────────────────────────────────────────
+          Γ ⊢ leave h ⊣ Γ₀, L : τ = ends[e ↦ out]
+
+          Γ = Γ₀, L : τ = ends    ends(e) = out    ends′ = ends[e ↦ –]    ends′ ≠ ⟨–, –⟩
+Drop    ──────────────────────────────────────────────────────────────────────────────
+          Γ ⊢ drop L.e ⊣ Γ₀, L : τ = ends′
+
+          Γ = Γ₀, L : τ = ends    ends(e) = out    ends[e ↦ –] = ⟨–, –⟩
+Last    ──────────────────────────────────────────────────
+          Γ ⊢ drop L.e ⊣ Γ₀
+```
+
+`h ∉ Γ₀` is the guest-handle uniqueness of Attach, over subtasks' handles and the handles
+ends are at now together. A wait's event on h, and a view's slot, find S through the
+end at h. Where
+the rules apply:
+
+- **The proxy gives the guest an end** (an import result, an export argument): the forwarding
+  code opens L, or the relay does for a stream it makes to relay the host's, and the view at
+  the lowering or lift places the end at the guest's handle.
+- **The guest makes a stream** (`stream.new`, `future.new`): Open, then Place of both ends.
+- **The guest sends an end** (an import argument, an export result): the view finds L by the
+  handle, and Leave takes the end out. The trace names L.
+- **An end moves between nested guest instances:** Leave in the caller's instance at its
+  lowering, Place in the callee's at its lift.
+- **The guest drops an end:** Leave, then Drop, at the drop's `before` hook, so that the guest
+  can reuse h in the same turn. The relay or endpoint's drop of its own end is Drop alone.
+- **A wait or poll returns a stream or future event** on h: the end at h names its source,
+  whatever its payload type.
+
+A trace names S only by its label, `#stream-N` or `#future-N`. Its ends are a runtime fact:
+they never appear in the trace, and replay recomputes them from the guest's own handles.
 
 ### Modes
 
@@ -208,9 +273,9 @@ Each tool runs one mode for the values the guest sends (import arguments, export
 | **replay** | Check | Elab, L from the trace |
 | **fuzz, dialog** | Synth | Elab, L chosen |
 
-Record observes both sides and chooses nothing, so every identity comes from the run and every
+Record observes both sides and chooses nothing, so every location comes from the run and every
 label from Γ. Replay is record's inverse for the host's values: the trace gives the labels, and
-Elab produces the identities. Fuzz and dialog choose the host's labels themselves: a free label
+Elab produces the locations. Fuzz and dialog choose the host's labels themselves: a free label
 for a resource of the host's, and, for one of the guest's, a label bound and made at its type
 that the call doesn't already use. With none, the call isn't made.
 
@@ -218,7 +283,7 @@ Objects follow the same split: record opens them under fresh labels, replay unde
 
 Three consequences:
 
-- **Synth's Move and Borrow have exactly one answer** because identities are distinct per
+- **Synth's Move and Borrow have exactly one answer** because locations are distinct per
   type: finding L with `L : τ = ι ∈ Γ` is a reverse lookup with one result. So a trace that
   record writes never has two live resources under one label.
 - **Labels are chosen before the rules apply.** Fuzz and dialog first build a call's values in
@@ -286,9 +351,9 @@ T-Trace  ──────────   for any Γ (affine)
 
 ## Future work
 
-- **P3 futures and streams** are labeled like resources, and follow the same linear rules. An
-  end is named by its guest handle, as a subtask is: the proxy's handle for it is
-  renumbered whenever the end moves between tables.
+- **P3 futures and streams** have Γ's bindings and rules ([above](#streams-and-futures)), but
+  no tool uses them yet: the views, the relays and the trace lines come with step 3 of
+  [p3-thin-abi.md](p3-thin-abi.md).
 - **Fuzz and dialog** reach Γ through `proxy:util/gamma` with no task, so their lends fail
   until they run on the runtime. Record and replay lend to the export call's task, which the
   exports proxy names while it takes the call's arguments; the runtime ends the task's lends at

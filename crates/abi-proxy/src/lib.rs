@@ -51,7 +51,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 
 use futures_channel::oneshot;
-use gamma::{Id, Kind, Slot};
+use gamma::{Kind, Location, Slot};
 use label::{Label, Subtask, Task, Thread};
 use trace::{Call as CallLine, Deliver, Event, ExportCall, ExportRet, Line, Ret, Step};
 
@@ -204,9 +204,9 @@ pub trait Context {
         label: Option<&str>,
         task: Option<&str>,
     ) -> Result<String, Error>;
-    fn attach(&mut self, label: &str, kind: Kind, id: Id) -> Result<(), Error>;
+    fn attach(&mut self, label: &str, kind: Kind, location: Location) -> Result<(), Error>;
     fn close(&mut self, label: &str, kind: Kind) -> Result<(), Error>;
-    fn label_of(&self, kind: Kind, id: Id) -> Option<String>;
+    fn label_of(&self, kind: Kind, location: Location) -> Option<String>;
     /// Ends the lends to `task`.
     fn end_scope(&mut self, task: &str);
     fn running(&self, slot: Slot) -> Option<(String, Option<String>)>;
@@ -232,7 +232,7 @@ pub trait Context {
 /// runtime holds (each type borrows as its `str`, without `#`). Γ's resource labels stay
 /// strings: they are in WAVE values.
 mod label {
-    use super::{Context, Error, Id, Kind, Slot};
+    use super::{Context, Error, Kind, Location, Slot};
     use std::borrow::Borrow;
     use std::fmt;
 
@@ -292,16 +292,20 @@ mod label {
         Ok(make(label))
     }
 
-    pub fn attach<L: Label>(ctx: &mut impl Context, label: &L, id: Id) -> Result<(), Error> {
-        ctx.attach(label.as_str(), L::KIND, id)
+    pub fn attach<L: Label>(
+        ctx: &mut impl Context,
+        label: &L,
+        location: Location,
+    ) -> Result<(), Error> {
+        ctx.attach(label.as_str(), L::KIND, location)
     }
 
     pub fn close<L: Label>(ctx: &mut impl Context, label: &L) -> Result<(), Error> {
         ctx.close(label.as_str(), L::KIND)
     }
 
-    pub fn label_of<L: Label>(ctx: &impl Context, id: Id) -> Option<L> {
-        ctx.label_of(L::KIND, id).map(make)
+    pub fn label_of<L: Label>(ctx: &impl Context, location: Location) -> Option<L> {
+        ctx.label_of(L::KIND, location).map(make)
     }
 
     /// The task and thread the guest's thread `slot` runs.
@@ -825,7 +829,7 @@ impl<C: Context> Runtime<C> {
                     }
                     task
                 };
-                label::attach(&mut self.ctx, &task, Id::Thread(slot))?;
+                label::attach(&mut self.ctx, &task, Location::Thread(slot))?;
                 self.current = Some(slot);
             }
             Op::Callback => {
@@ -922,7 +926,7 @@ impl<C: Context> Runtime<C> {
             RETURNED => self.returned(&subtask),
             STARTED => {
                 self.calls.get_mut(&subtask).unwrap().state = State::Started;
-                let handle = Id::GuestHandle(Slot::new(caller.instance, handle));
+                let handle = Location::GuestHandle(Slot::new(caller.instance, handle));
                 label::attach(&mut self.ctx, &subtask, handle)?;
                 Ok(())
             }
@@ -969,7 +973,10 @@ impl<C: Context> Runtime<C> {
         if code != EVENT_SUBTASK {
             fail!("event code {code} is not supported yet");
         }
-        match label::label_of(&self.ctx, Id::GuestHandle(Slot::new(slot.instance, index))) {
+        match label::label_of(
+            &self.ctx,
+            Location::GuestHandle(Slot::new(slot.instance, index)),
+        ) {
             Some(label) => Ok(label),
             None => fail!(
                 "the guest got an event of handle {index} in instance {}, which is no subtask the trace knows",

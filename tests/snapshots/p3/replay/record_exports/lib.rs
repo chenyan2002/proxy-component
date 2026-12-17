@@ -320,7 +320,7 @@ impl ToRust<test::p3::host::Counter> for Value {
                     &__gamma::Kind::Resource(
                         __ty(__gamma::Owner::Host, "test:p3/host.counter"),
                     ),
-                    __gamma::Id::ProxyHandle(
+                    __gamma::Location::ProxyHandle(
                         proxy::conversion::conversion::get_id_test_p3_host_counter(&__r),
                     ),
                 ),
@@ -346,7 +346,7 @@ impl<'a> ToRust<&'a test::p3::host::Counter> for Value {
                     &__gamma::Kind::Resource(
                         __ty(__gamma::Owner::Host, "test:p3/host.counter"),
                     ),
-                    __gamma::Id::ProxyHandle(
+                    __gamma::Location::ProxyHandle(
                         proxy::conversion::conversion::get_id_test_p3_host_counter(&__r),
                     ),
                 ),

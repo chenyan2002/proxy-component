@@ -265,7 +265,7 @@ impl exports::test::host::types::GuestCounter for MockedResource {
                     &__gamma::Kind::Resource(
                         __ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
                     ),
-                    __gamma::Id::ProxyHandle(__m.id),
+                    __gamma::Location::ProxyHandle(__m.id),
                 ),
             );
             __m
@@ -393,7 +393,7 @@ impl exports::test::host::types::GuestCounter for MockedResource {
                     &__gamma::Kind::Resource(
                         __ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
                     ),
-                    __gamma::Id::ProxyHandle(res.id),
+                    __gamma::Location::ProxyHandle(res.id),
                 )
                 .is_some()
             {
@@ -656,7 +656,7 @@ impl ToRust<exports::test::host::types::Counter> for Value {
                     &__gamma::Kind::Resource(
                         __ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
                     ),
-                    __gamma::Id::ProxyHandle(__m.id),
+                    __gamma::Location::ProxyHandle(__m.id),
                 ),
             );
             exports::test::host::types::Counter::new(__m)

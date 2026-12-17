@@ -102,7 +102,7 @@ impl State {
             unsafe fn resource_from_raw_(handle: *mut Option<Self>) -> Option<Self> {
                 // `None` if `into_inner` moved the resource out: not a drop.
                 if let Some(res) = *unsafe { Box::from_raw(handle) } {
-                    if __gamma::label_of(&__gamma::Kind::Resource(#ty), __gamma::Id::ProxyHandle(res.id)).is_some() {
+                    if __gamma::label_of(&__gamma::Kind::Resource(#ty), __gamma::Location::ProxyHandle(res.id)).is_some() {
                         let __e = __parse(&Type::handle(#wit_name), &abi_proxy::component::replay_guest_drop::<Io>());
                         __gamma::relate(&#ty, res.id, false, Sender::Guest, Some(&__e.unwrap_handle()), None);
                     }

@@ -210,8 +210,9 @@ below. As built, the first two, the cursor and Γ, are the recorder component's,
 runtime calls (see step 2): only the scheduling has to be in the imports proxy.
 
 - the cursor over the preloaded trace, or the recorder sink;
-- **Γ**, one map from labels to bindings of one shape: τ, one identity, and the task the
-  binding belongs to. The identity is attached where it becomes visible, and is one of:
+- **Γ**, one map from labels to bindings of one shape: τ, one location, and the task the
+  binding belongs to. The location is where the thing is in the run, is attached where it
+  becomes visible, and is one of:
   - `ProxyHandle`, for a resource: the proxy's number for it.
   - `GuestHandle`, for a subtask: its index in the guest instance's handle table.
   - `Thread`, for a task (its implicit thread) or a thread: its index in the guest instance's
@@ -220,12 +221,13 @@ runtime calls (see step 2): only the scheduling has to be in the imports proxy.
     nothing relates the two numberings. None is needed. A `Call` is the current turn's, a
     thread is in one call at a time, and the lowering's `after` attaches the handle to its
     thread's open call. The forwarding code keeps the label for the result.
-  - `Ends`, for a stream or future: the guest's handles for its readable and its writable
-    end, each while the guest holds it. They are in the same table as a subtask's. A
-    guest-made stream has both until one end leaves; one the guest got has one. The proxy's
-    handle for an end is renumbered whenever the end moves between tables, so it names nothing
-    for long, and Γ does not keep it: the relay or the endpoint that holds the proxy's end
-    keeps the label;
+  - `Pair`, for a stream or future (the guest's, never a relay's own): where each of its two
+    ends is now, in the guest at a handle, in the same table as a subtask's, or out of it,
+    until dropped. A guest-made stream has both in the guest until one end leaves; one the
+    guest got has one. It is the only location that moves while bound: the guest's handle for
+    an end changes whenever the end leaves or arrives, and the proxy's is renumbered whenever
+    the end moves between tables, so the label is its only stable name. Γ keeps the guest's
+    handles only; the relay or the endpoint that holds the proxy's end keeps the label;
 - **relays** (record): one per end the guest shares with the outside, a cooperative thread of
   the imports proxy (see [Recording](#recording));
 - **endpoints** (replay): the proxy's own end of every stream and future the guest shares, by
@@ -779,13 +781,23 @@ removed, and are out of `make test` until they run on the runtime. With `--use-h
 - the rewriter's views, before lowerings, at entries, before `task.return`, and of an async
   lowering's result at delivery through the capture path; the `stream.new` / `future.new` and
   drop hooks; no hooks on async stream and future operations, and no payload observers;
-- Γ's stream and future kinds, with the guest's two handles as identity;
+- Γ's stream and future kinds, at the pair of their ends' places;
 - `ToValue`, `Relate` and `ToProxy` for ends: a relay thread started where an end crosses,
   recursive for ends in items, converting items that carry a resource, on the same raw
   operations as `Endpoint`, with the thread built-ins declared by hand until wit-bindgen's
   thread API is ready;
 - the relay lines (`Write`, `Read`, `Done`, `HostDrop`) and stream deliveries;
 - replay's `Endpoint` (S5), Rule 2's relay case, and the checks of `Done`.
+
+*Done so far:* Γ's kinds `stream` and `future`, with no payload type, since every site knows
+it. They name the stream the guest is a party to, never a relay's own. Their location is an
+`end-pair`: where each end (`end-kind`, readable or writable) is now, in the guest at a handle
+or out of it, and none once dropped. It is the only location that moves while bound. `open` binds one in no task with both ends out. `attach-end` puts an end in the guest, `detach-end` takes the end at a guest handle
+out (sent or dropped), `drop-end` drops an end that is out, and the last drop consumes the
+label. `label-of` finds one by either end's handle,
+and `end-at` by a handle alone, for a wait's event. An end's handle shares the guest's table
+with subtasks, so attaching one checks it against both. The rules are in
+[replay-labels.md](replay-labels.md#streams-and-futures).
 
 *Done when* `make test-p3` covers a `stream<u8>`, a `future<u32>`, a `stream<stream<u8>>`, a
 future whose payload carries a resource, ends passed both ways, a guest-made stream, a dropped

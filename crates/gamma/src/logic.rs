@@ -42,8 +42,8 @@ impl Rule {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Binding {
     pub kind: Kind,
-    /// Its identity, once known.
-    pub id: Option<Id>,
+    /// Its location, once known. A stream or future has one from when it is bound.
+    pub location: Option<Location>,
     /// The task it belongs to: the one a resource is lent to, or the one a subtask or thread
     /// runs in.
     pub scope: Option<String>,
@@ -51,11 +51,17 @@ pub struct Binding {
 
 impl Binding {
     fn new(kind: Kind, scope: Option<&str>) -> Self {
+        let location = kind.has_ends().then(|| Location::Pair(EndPair::out()));
         Binding {
             kind,
-            id: None,
+            location,
             scope: scope.map(str::to_string),
         }
+    }
+    /// The guest handles it holds now: a subtask's, or a stream's or future's ends in the
+    /// guest.
+    fn handles(&self) -> impl Iterator<Item = Slot> {
+        self.location.into_iter().flat_map(|l| l.handles())
     }
     /// A resource lent for its scope, `L : &τ`.
     pub fn lent(&self) -> bool {
@@ -76,7 +82,7 @@ pub enum Error {
         bound: Kind,
         used: Kind,
     },
-    /// The label is bound, but its identity is not known yet.
+    /// The label is bound, but its location is not known yet.
     Unmade { label: String },
     /// A lent label is moved or dropped.
     Lent { label: String },
@@ -107,10 +113,25 @@ pub enum Error {
         kind: Kind,
         sender: Sender,
     },
-    /// The binding is given a second identity.
-    Attached { label: String, id: Id },
+    /// The binding is given a second location.
+    Attached { label: String, location: Location },
     /// The binding is given a guest slot that another live binding has.
-    Taken { label: String, id: Id, by: String },
+    Taken {
+        label: String,
+        location: Location,
+        by: String,
+    },
+    /// An end of a stream or future is used where it isn't: put in the guest, or dropped, where
+    /// it is `place`, or after it was dropped (`None`).
+    EndAt {
+        label: String,
+        end: EndKind,
+        place: Option<Place>,
+    },
+    /// The guest's handle names no stream or future end.
+    NoEnd { slot: Slot },
+    /// The label is not a stream or future, which has ends.
+    NoEnds { label: String, kind: Kind },
 }
 
 impl fmt::Display for Error {
@@ -188,11 +209,29 @@ impl fmt::Display for Error {
                     kind.name()
                 )
             }
-            Error::Attached { label, id } => {
-                write!(f, "#{label} already has its identity, and is given {id}")
+            Error::Attached { label, location } => {
+                write!(
+                    f,
+                    "#{label} already has its location, and is given {location}"
+                )
             }
-            Error::Taken { label, id, by } => {
-                write!(f, "#{label} is given {id}, which is #{by}'s")
+            Error::Taken {
+                label,
+                location,
+                by,
+            } => {
+                write!(f, "#{label} is given {location}, which is #{by}'s")
+            }
+            Error::EndAt { label, end, place } => {
+                write!(f, "#{label}'s {end} end is {}", place_text(*place))
+            }
+            Error::NoEnd { slot } => write!(
+                f,
+                "the guest's handle {} in instance {} is no stream or future end",
+                slot.index, slot.instance
+            ),
+            Error::NoEnds { label, kind } => {
+                write!(f, "#{label} is a {}, which has no ends", kind.name())
             }
         }
     }
@@ -304,11 +343,13 @@ impl Gamma {
             .map(|(label, binding)| (label.as_str(), binding))
     }
 
-    /// Binds a new `label` of `kind`, with no identity yet: Synth (`label` is `None`) takes a
+    /// Binds a new `label` of `kind`, with no location yet: Synth (`label` is `None`) takes a
     /// fresh one, e.g. `subtask-3`; Check and Elab take the trace's, which must be free. A
     /// thread runs in `task`, which must be a live task; a task runs in none. A subtask runs in
     /// `task`, or in none when no export is running: a call by a destructor of a resource the
-    /// host drops. Returns the label. Resources are bound by their rules instead.
+    /// host drops. A stream or future is in no task, as it outlives the call it crosses in, and
+    /// starts with both ends out of the guest. Returns the label. Resources are bound by their
+    /// rules instead.
     pub fn open(
         &mut self,
         kind: Kind,
@@ -322,6 +363,9 @@ impl Gamma {
         match kind {
             Kind::Task => assert!(task.is_none(), "a task runs in no task"),
             Kind::Thread => assert!(task.is_some(), "a thread runs in a task"),
+            Kind::Stream | Kind::Future => {
+                assert!(task.is_none(), "a {} is in no task", kind.prefix())
+            }
             _ => {}
         }
         if let Some(task) = task {
@@ -335,39 +379,59 @@ impl Gamma {
         Ok(label)
     }
 
-    /// Gives `label`, of `kind`, its identity `id`, once: a resource's proxy number once it is
+    /// Gives `label`, of `kind`, its location, once: a resource's proxy number once it is
     /// made, an object's slot once a hook sees it. A slot must be no other live binding's: the
-    /// guest reuses a thread index or a handle only after its object is gone.
-    pub fn attach(&mut self, label: &str, kind: &Kind, id: Id) -> Result<(), Error> {
-        assert!(kind.fits(&id), "{id} is no identity of a {kind}");
-        if self.get(label, kind)?.id.is_some() {
+    /// guest reuses a thread index or a handle only after its object is gone. A stream's or
+    /// future's ends are put in the guest one at a time instead, by [`Gamma::attach_end`].
+    pub fn attach(&mut self, label: &str, kind: &Kind, location: Location) -> Result<(), Error> {
+        assert!(
+            !kind.has_ends(),
+            "a {kind}'s ends are attached one at a time"
+        );
+        assert!(kind.fits(&location), "a {kind} is never at {location}");
+        if self.get(label, kind)?.location.is_some() {
             return Err(Error::Attached {
                 label: label.to_string(),
-                id,
+                location,
             });
         }
-        if id.slot().is_some()
-            && let Some(by) = self.holder(id)
-        {
-            return Err(Error::Taken {
-                label: label.to_string(),
-                id,
-                by: by.to_string(),
-            });
-        }
-        self.bindings.get_mut(label).unwrap().id = Some(id);
+        self.free(label, location)?;
+        self.bindings.get_mut(label).unwrap().location = Some(location);
         Ok(())
     }
 
-    /// A live binding of any kind that has the identity `id`.
-    fn holder(&self, id: Id) -> Option<&str> {
-        self.find(|b| b.id == Some(id))
+    /// Requires the guest slots of `location`, which `label` is to be at, to be no live
+    /// binding's.
+    fn free(&self, label: &str, location: Location) -> Result<(), Error> {
+        let by = match location {
+            Location::Thread(slot) => self.thread_holder(slot),
+            _ => location.handles().find_map(|slot| self.handle_holder(slot)),
+        };
+        match by {
+            Some(by) => Err(Error::Taken {
+                label: label.to_string(),
+                location,
+                by: by.to_string(),
+            }),
+            None => Ok(()),
+        }
+    }
+
+    /// The live binding that has the guest's handle `slot`: a subtask, or a stream or future
+    /// with an end there.
+    fn handle_holder(&self, slot: Slot) -> Option<&str> {
+        self.find(|b| b.handles().any(|s| s == slot))
+    }
+
+    /// The live task or thread that has the guest's thread index `slot`.
+    fn thread_holder(&self, slot: Slot) -> Option<&str> {
+        self.find(|b| b.location == Some(Location::Thread(slot)))
     }
 
     /// The task, and the spawned thread if it is one, that the guest's thread `slot` runs: what
     /// a hook's `thread` names. `None` if no live task or thread has the slot.
     pub fn running(&self, slot: Slot) -> Option<(&str, Option<&str>)> {
-        let label = self.holder(Id::Thread(slot))?;
+        let label = self.thread_holder(slot)?;
         let binding = &self.bindings[label];
         match binding.kind {
             Kind::Task => Some((label, None)),
@@ -402,14 +466,14 @@ impl Gamma {
         scope: Option<&str>,
     ) -> Result<(), Error> {
         let mut binding = Binding::new(Kind::Resource(ty.clone()), scope);
-        binding.id = Some(Id::ProxyHandle(id));
+        binding.location = Some(Location::ProxyHandle(id));
         self.insert(label, binding)
     }
 
-    /// The identity of a resource binding.
+    /// The proxy handle of a resource binding, its location.
     fn made(label: &str, binding: &Binding) -> Result<u32, Error> {
-        match binding.id {
-            Some(Id::ProxyHandle(id)) => Ok(id),
+        match binding.location {
+            Some(Location::ProxyHandle(id)) => Ok(id),
             _ => Err(Error::Unmade {
                 label: label.to_string(),
             }),
@@ -460,12 +524,115 @@ impl Gamma {
         Ok((ty, id))
     }
 
-    /// Γ⁻¹: the live label of `kind` bound to `id`, a resource lent or not. A host that sends
-    /// the same resource twice binds two labels to one identity; the first label, in order, is
+    /// Γ⁻¹: the live label of `kind` at `location`, a resource lent or not. A host that sends
+    /// the same resource twice binds two labels to one location; the first label, in order, is
     /// returned. The two handles are indistinguishable to the host, so either is right. A proxy
-    /// handle names a resource of each type, so the kind tells them apart.
-    pub fn label_of(&self, kind: &Kind, id: Id) -> Option<&str> {
-        self.find(|b| b.id == Some(id) && b.kind == *kind)
+    /// handle names a resource of each type, so the kind tells them apart. A stream or future
+    /// is found by the guest's handle of either end in the guest, `GuestHandle`.
+    pub fn label_of(&self, kind: &Kind, location: Location) -> Option<&str> {
+        self.find(|b| {
+            b.kind == *kind
+                && match (b.location, location) {
+                    (Some(Location::Pair(pair)), Location::GuestHandle(slot)) => {
+                        pair.at(slot).is_some()
+                    }
+                    (bound, _) => bound == Some(location),
+                }
+        })
+    }
+
+    // Stream and future ends.
+
+    /// The ends of the stream or future `label`, which must be live at `kind`.
+    fn ends_mut(&mut self, label: &str, kind: &Kind) -> Result<&mut EndPair, Error> {
+        assert!(kind.has_ends(), "a {kind} has no ends");
+        self.get(label, kind)?;
+        match &mut self.bindings.get_mut(label).unwrap().location {
+            Some(Location::Pair(pair)) => Ok(pair),
+            _ => unreachable!("a stream or future is bound with its ends"),
+        }
+    }
+
+    /// Puts `end` of the stream or future `label`, at `kind`, in the guest, at its handle
+    /// `slot`: where the guest receives the end, or makes it (`stream.new`, with both ends). The
+    /// end must be out of the guest, and the slot no other live binding's. On an error, Γ is
+    /// unchanged.
+    pub fn attach_end(
+        &mut self,
+        label: &str,
+        kind: &Kind,
+        end: EndKind,
+        slot: Slot,
+    ) -> Result<(), Error> {
+        let place = self.ends_mut(label, kind)?.get(end);
+        if place != Some(Place::Out) {
+            return Err(Error::EndAt {
+                label: label.to_string(),
+                end,
+                place,
+            });
+        }
+        self.free(label, Location::GuestHandle(slot))?;
+        self.ends_mut(label, kind)?
+            .set(end, Some(Place::Guest(slot)));
+        Ok(())
+    }
+
+    /// The stream or future end in the guest at its handle `slot`, of any payload type: what a
+    /// wait's stream or future event names. Its label, and which end it is.
+    pub fn end_at(&self, slot: Slot) -> Option<(&str, EndKind)> {
+        self.bindings
+            .iter()
+            .find_map(|(label, b)| match b.location {
+                Some(Location::Pair(pair)) => Some((label.as_str(), pair.at(slot)?)),
+                _ => None,
+            })
+    }
+
+    /// Takes the end at the guest's handle `slot` out of the guest: one the guest sends, or
+    /// drops (then [`Gamma::drop_end`]). The slot is free once it returns, for the guest to
+    /// reuse. Returns the end's label and which end it is.
+    pub fn detach_end(&mut self, slot: Slot) -> Result<(String, EndKind), Error> {
+        let (label, end) = self.end_at(slot).ok_or(Error::NoEnd { slot })?;
+        let label = label.to_string();
+        let kind = self.bindings[&label].kind.clone();
+        self.ends_mut(&label, &kind)?.set(end, Some(Place::Out));
+        Ok((label, end))
+    }
+
+    /// Drops `end` of the stream or future `label`, which must be out of the guest: the guest's
+    /// drop, once [`Gamma::detach_end`] took it out, or the drop of the proxy's end. Dropping
+    /// the last end consumes the label; returns whether it did.
+    pub fn drop_end(&mut self, label: &str, end: EndKind) -> Result<bool, Error> {
+        let kind = match self.bindings.get(label) {
+            None => {
+                return Err(Error::NotBound {
+                    label: label.to_string(),
+                });
+            }
+            Some(b) if !b.kind.has_ends() => {
+                return Err(Error::NoEnds {
+                    label: label.to_string(),
+                    kind: b.kind.clone(),
+                });
+            }
+            Some(b) => b.kind.clone(),
+        };
+        let ends = self.ends_mut(label, &kind)?;
+        let place = ends.get(end);
+        if place != Some(Place::Out) {
+            return Err(Error::EndAt {
+                label: label.to_string(),
+                end,
+                place,
+            });
+        }
+        ends.set(end, None);
+        let last = ends.readable.is_none() && ends.writable.is_none();
+        if last {
+            self.bindings.remove(label);
+        }
+        Ok(last)
     }
 
     /// Check (`expected`, the trace's handle value) or Synth (`None`) of an occurrence that
@@ -493,7 +660,7 @@ impl Gamma {
             None => match rule {
                 Rule::Bind | Rule::Lend => self.fresh(&Kind::Resource(ty.clone())),
                 Rule::Move | Rule::Borrow => self
-                    .label_of(&Kind::Resource(ty.clone()), Id::ProxyHandle(id))
+                    .label_of(&Kind::Resource(ty.clone()), Location::ProxyHandle(id))
                     .ok_or_else(|| Error::Unlabeled {
                         ty: ty.clone(),
                         sender,
@@ -511,7 +678,7 @@ impl Gamma {
                 if Self::made(&label, binding)? != id {
                     return Err(Error::Mismatch {
                         sent: self
-                            .label_of(&Kind::Resource(ty.clone()), Id::ProxyHandle(id))
+                            .label_of(&Kind::Resource(ty.clone()), Location::ProxyHandle(id))
                             .map(str::to_string),
                         label,
                         sender,
@@ -527,9 +694,9 @@ impl Gamma {
 
     /// Elab of an occurrence the host sends in the task `scope`, under the handle value
     /// `handle`, e.g. `c` or `borrow-c`, from the trace or chosen by the tool. Move and Borrow
-    /// return the identity bound to the label, and Move unbinds it. Bind and Lend bind the
-    /// label, which must be free, with no identity yet: the caller makes the resource and
-    /// gives its identity to [`Gamma::attach`]. On an error, Γ is unchanged.
+    /// return the proxy handle bound to the label, and Move unbinds it. Bind and Lend bind the
+    /// label, which must be free, with no location yet: the caller makes the resource and
+    /// gives its location to [`Gamma::attach`]. On an error, Γ is unchanged.
     pub fn elab(
         &mut self,
         handle: &str,
@@ -584,7 +751,7 @@ impl Gamma {
         self.bindings
             .iter()
             .filter(|(_, b)| {
-                matches!(&b.kind, Kind::Resource(t) if t == ty) && !b.lent() && b.id.is_some()
+                matches!(&b.kind, Kind::Resource(t) if t == ty) && !b.lent() && b.location.is_some()
             })
             .map(|(label, _)| label.as_str())
             .collect()
@@ -692,10 +859,16 @@ mod tests {
             g.lookup("r", &exported),
             Err(Error::WrongType { .. })
         ));
-        // Equal identities in the two spaces don't meet.
+        // Equal locations in the two spaces don't meet.
         g.bind("s", &exported, 3, None).unwrap();
-        assert_eq!(g.label_of(&imported.into(), Id::ProxyHandle(3)), Some("r"));
-        assert_eq!(g.label_of(&exported.into(), Id::ProxyHandle(3)), Some("s"));
+        assert_eq!(
+            g.label_of(&imported.into(), Location::ProxyHandle(3)),
+            Some("r")
+        );
+        assert_eq!(
+            g.label_of(&exported.into(), Location::ProxyHandle(3)),
+            Some("s")
+        );
     }
 
     #[test]
@@ -762,8 +935,14 @@ mod tests {
         g.bind("a", &session(), 1, None).unwrap();
         g.bind("c", &counter(), 1, None).unwrap();
         assert_eq!(g.live(&session()), vec!["a", "b"]);
-        assert_eq!(g.label_of(&session().into(), Id::ProxyHandle(2)), Some("b"));
-        assert_eq!(g.label_of(&counter().into(), Id::ProxyHandle(2)), None);
+        assert_eq!(
+            g.label_of(&session().into(), Location::ProxyHandle(2)),
+            Some("b")
+        );
+        assert_eq!(
+            g.label_of(&counter().into(), Location::ProxyHandle(2)),
+            None
+        );
     }
 
     #[test]
@@ -975,11 +1154,11 @@ mod tests {
             g.lookup("c", &counter()),
             Err(Error::Unmade { label: "c".into() })
         );
-        g.attach("c", &counter().into(), Id::ProxyHandle(1))
+        g.attach("c", &counter().into(), Location::ProxyHandle(1))
             .unwrap();
         assert_eq!(g.lookup("c", &counter()), Ok(1));
         assert!(matches!(
-            g.attach("c", &counter().into(), Id::ProxyHandle(2)),
+            g.attach("c", &counter().into(), Location::ProxyHandle(2)),
             Err(Error::Attached { .. })
         ));
         // Lend, for the task.
@@ -1067,13 +1246,13 @@ mod tests {
         g.bind("a", &counter(), 1, Some(T)).unwrap();
         let all: Vec<_> = g
             .bindings()
-            .map(|(l, b)| (l, b.id, b.scope.as_deref()))
+            .map(|(l, b)| (l, b.location, b.scope.as_deref()))
             .collect();
         assert_eq!(
             all,
             vec![
-                ("a", Some(Id::ProxyHandle(1)), Some(T)),
-                ("b", Some(Id::ProxyHandle(2)), None)
+                ("a", Some(Location::ProxyHandle(1)), Some(T)),
+                ("b", Some(Location::ProxyHandle(2)), None)
             ]
         );
     }
@@ -1085,15 +1264,15 @@ mod tests {
         let mut g = Gamma::new();
         let task = g.open(Kind::Task, None, None).unwrap();
         assert_eq!(task, "task-1");
-        g.attach(&task, &Kind::Task, Id::Thread(Slot::new(0, 1)))
+        g.attach(&task, &Kind::Task, Location::Thread(Slot::new(0, 1)))
             .unwrap();
         let sub = g.open(Kind::Subtask, None, Some(&task)).unwrap();
         let thread = g.open(Kind::Thread, None, Some(&task)).unwrap();
         assert_eq!((sub.as_str(), thread.as_str()), ("subtask-1", "thread-1"));
-        g.attach(&thread, &Kind::Thread, Id::Thread(Slot::new(0, 2)))
+        g.attach(&thread, &Kind::Thread, Location::Thread(Slot::new(0, 2)))
             .unwrap();
         // A subtask's handle and a thread index of the same number don't meet.
-        g.attach(&sub, &Kind::Subtask, Id::GuestHandle(Slot::new(0, 2)))
+        g.attach(&sub, &Kind::Subtask, Location::GuestHandle(Slot::new(0, 2)))
             .unwrap();
         assert_eq!(g.running(Slot::new(0, 1)), Some(("task-1", None)));
         assert_eq!(
@@ -1102,7 +1281,7 @@ mod tests {
         );
         assert_eq!(g.running(Slot::new(1, 1)), None);
         assert_eq!(
-            g.label_of(&Kind::Subtask, Id::GuestHandle(Slot::new(0, 2))),
+            g.label_of(&Kind::Subtask, Location::GuestHandle(Slot::new(0, 2))),
             Some("subtask-1")
         );
         // The slots are free once their objects are gone.
@@ -1110,7 +1289,7 @@ mod tests {
         assert_eq!(closed.scope.as_deref(), Some("task-1"));
         assert_eq!(g.running(Slot::new(0, 2)), None);
         let t2 = g.open(Kind::Thread, None, Some(&task)).unwrap();
-        g.attach(&t2, &Kind::Thread, Id::Thread(Slot::new(0, 2)))
+        g.attach(&t2, &Kind::Thread, Location::Thread(Slot::new(0, 2)))
             .unwrap();
         assert_eq!(t2, "thread-2");
     }
@@ -1121,7 +1300,7 @@ mod tests {
         let task = g.open(Kind::Task, None, None).unwrap();
         let sub = g.open(Kind::Subtask, None, Some(&task)).unwrap();
         let closed = g.close(&sub, &Kind::Subtask).unwrap();
-        assert_eq!(closed.id, None);
+        assert_eq!(closed.location, None);
     }
 
     #[test]
@@ -1200,7 +1379,7 @@ mod tests {
             .relate(&counter(), 2, true, Sender::Host, None, Some(&t2))
             .unwrap();
         g.end_lends(&t1);
-        let label = |id| g.label_of(&counter().into(), Id::ProxyHandle(id));
+        let label = |id| g.label_of(&counter().into(), Location::ProxyHandle(id));
         assert_eq!((label(1), label(2)), (None, b.strip_prefix("borrow-")));
         assert!(a.starts_with("borrow-"));
     }
@@ -1214,18 +1393,22 @@ mod tests {
         let sub = g.open(Kind::Subtask, None, Some(&task)).unwrap();
         let err = g.open(Kind::Thread, None, Some(&sub)).unwrap_err();
         assert_eq!(err.to_string(), "#subtask-1 is a subtask, used as a task");
-        g.attach(&sub, &Kind::Subtask, Id::GuestHandle(Slot::new(1, 3)))
+        g.attach(&sub, &Kind::Subtask, Location::GuestHandle(Slot::new(1, 3)))
             .unwrap();
         let err = g
-            .attach(&sub, &Kind::Subtask, Id::GuestHandle(Slot::new(1, 4)))
+            .attach(&sub, &Kind::Subtask, Location::GuestHandle(Slot::new(1, 4)))
             .unwrap_err();
         assert_eq!(
             err.to_string(),
-            "#subtask-1 already has its identity, and is given the guest's handle 4 in instance 1"
+            "#subtask-1 already has its location, and is given the guest's handle 4 in instance 1"
         );
         let other = g.open(Kind::Subtask, None, Some(&task)).unwrap();
         let err = g
-            .attach(&other, &Kind::Subtask, Id::GuestHandle(Slot::new(1, 3)))
+            .attach(
+                &other,
+                &Kind::Subtask,
+                Location::GuestHandle(Slot::new(1, 3)),
+            )
             .unwrap_err();
         assert_eq!(
             err.to_string(),
@@ -1233,16 +1416,206 @@ mod tests {
         );
         // A failed operation leaves Γ unchanged.
         assert_eq!(
-            g.binding(&sub).unwrap().id,
-            Some(Id::GuestHandle(Slot::new(1, 3)))
+            g.binding(&sub).unwrap().location,
+            Some(Location::GuestHandle(Slot::new(1, 3)))
         );
-        assert_eq!(g.binding(&other).unwrap().id, None);
+        assert_eq!(g.binding(&other).unwrap().location, None);
         assert!(matches!(
             g.close(&task, &Kind::Subtask),
             Err(Error::WrongType { .. })
         ));
         g.close(&task, &Kind::Task).unwrap();
         assert_eq!(g.bindings().count(), 2);
+    }
+
+    // Streams and futures.
+
+    fn bytes() -> Kind {
+        Kind::Stream
+    }
+    fn at(index: u32) -> Slot {
+        Slot::new(0, index)
+    }
+    fn ends(g: &Gamma, label: &str) -> EndPair {
+        match g.binding(label).unwrap().location {
+            Some(Location::Pair(pair)) => pair,
+            location => panic!("#{label} is at {location:?}"),
+        }
+    }
+
+    #[test]
+    fn a_stream_the_proxy_gives_the_guest() {
+        let mut g = Gamma::new();
+        let s = g.open(bytes(), None, None).unwrap();
+        assert_eq!(s, "stream-1");
+        assert_eq!(ends(&g, &s), EndPair::out());
+        // The relay keeps the writable end, and the guest gets the readable one.
+        g.attach_end(&s, &bytes(), EndKind::Readable, at(5))
+            .unwrap();
+        assert_eq!(
+            g.label_of(&bytes(), Location::GuestHandle(at(5))),
+            Some("stream-1")
+        );
+        assert_eq!(g.end_at(at(5)), Some(("stream-1", EndKind::Readable)));
+        assert_eq!(g.end_at(at(6)), None);
+        // Dropping one end leaves the label; dropping the last consumes it.
+        assert_eq!(g.detach_end(at(5)), Ok((s.clone(), EndKind::Readable)));
+        assert_eq!(g.end_at(at(5)), None);
+        assert_eq!(g.drop_end(&s, EndKind::Readable), Ok(false));
+        assert_eq!(ends(&g, &s).readable, None);
+        assert_eq!(g.drop_end(&s, EndKind::Writable), Ok(true));
+        assert_eq!(g.binding(&s), None);
+        assert_eq!(g.open(bytes(), None, None).unwrap(), "stream-2");
+    }
+
+    #[test]
+    fn a_stream_the_guest_makes() {
+        let mut g = Gamma::new();
+        let s = g.open(bytes(), None, None).unwrap();
+        g.attach_end(&s, &bytes(), EndKind::Readable, at(1))
+            .unwrap();
+        g.attach_end(&s, &bytes(), EndKind::Writable, at(2))
+            .unwrap();
+        // Either end finds it.
+        assert_eq!(
+            g.label_of(&bytes(), Location::GuestHandle(at(2))),
+            Some("stream-1")
+        );
+        assert_eq!(g.end_at(at(1)), Some(("stream-1", EndKind::Readable)));
+        // The guest sends the readable end out, then drops the writable one.
+        assert_eq!(g.detach_end(at(1)), Ok((s.clone(), EndKind::Readable)));
+        assert_eq!(g.label_of(&bytes(), Location::GuestHandle(at(1))), None);
+        assert_eq!(g.detach_end(at(2)), Ok((s.clone(), EndKind::Writable)));
+        assert_eq!(g.drop_end(&s, EndKind::Writable), Ok(false));
+        // The relay drops the readable end once it has passed everything on.
+        assert_eq!(g.drop_end(&s, EndKind::Readable), Ok(true));
+        assert_eq!(g.bindings().count(), 0);
+    }
+
+    #[test]
+    fn an_end_moves_between_instances() {
+        let mut g = Gamma::new();
+        let f = Kind::Future;
+        let label = g.open(f.clone(), None, None).unwrap();
+        assert_eq!(label, "future-1");
+        g.attach_end(&label, &f, EndKind::Readable, Slot::new(1, 3))
+            .unwrap();
+        // The caller's lowering takes it out of instance 1, and the callee's lift puts it in 2.
+        g.detach_end(Slot::new(1, 3)).unwrap();
+        g.attach_end(&label, &f, EndKind::Readable, Slot::new(2, 3))
+            .unwrap();
+        assert_eq!(g.end_at(Slot::new(1, 3)), None);
+        assert_eq!(
+            g.end_at(Slot::new(2, 3)),
+            Some(("future-1", EndKind::Readable))
+        );
+    }
+
+    #[test]
+    fn a_dropped_end_s_handle_is_reused() {
+        let mut g = Gamma::new();
+        let task = g.open(Kind::Task, None, None).unwrap();
+        let s = g.open(bytes(), None, None).unwrap();
+        g.attach_end(&s, &bytes(), EndKind::Readable, at(4))
+            .unwrap();
+        // A handle is a subtask's or an end's, not both.
+        let sub = g.open(Kind::Subtask, None, Some(&task)).unwrap();
+        let err = g
+            .attach(&sub, &Kind::Subtask, Location::GuestHandle(at(4)))
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "#subtask-1 is given the guest's handle 4 in instance 0, which is #stream-1's"
+        );
+        let t = g.open(bytes(), None, None).unwrap();
+        let err = g
+            .attach_end(&t, &bytes(), EndKind::Readable, at(4))
+            .unwrap_err();
+        assert!(matches!(err, Error::Taken { .. }));
+        // The guest drops the end, and its handle goes to the next one in the same turn.
+        let (label, end) = g.detach_end(at(4)).unwrap();
+        assert_eq!(g.drop_end(&label, end), Ok(false));
+        g.attach_end(&t, &bytes(), EndKind::Readable, at(4))
+            .unwrap();
+        assert_eq!(g.end_at(at(4)), Some(("stream-2", EndKind::Readable)));
+        // A thread index of the same number is in another table.
+        g.attach(&task, &Kind::Task, Location::Thread(at(4)))
+            .unwrap();
+    }
+
+    #[test]
+    fn a_stream_outlives_its_call() {
+        let mut g = Gamma::new();
+        let task = g.open(Kind::Task, None, None).unwrap();
+        let s = g.open(bytes(), None, None).unwrap();
+        assert_eq!(g.binding(&s).unwrap().scope, None);
+        g.end_lends(&task);
+        g.close(&task, &Kind::Task).unwrap();
+        assert!(g.binding(&s).is_some());
+    }
+
+    #[test]
+    fn end_misuses_are_errors() {
+        let mut g = Gamma::new();
+        let s = g.open(bytes(), None, None).unwrap();
+        g.attach_end(&s, &bytes(), EndKind::Readable, at(1))
+            .unwrap();
+        // An end in the guest is neither put there again, nor dropped from outside it.
+        let err = g
+            .attach_end(&s, &bytes(), EndKind::Readable, at(2))
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "#stream-1's readable end is in the guest, at its handle 1 in instance 0"
+        );
+        let err = g.drop_end(&s, EndKind::Readable).unwrap_err();
+        assert!(matches!(err, Error::EndAt { .. }));
+        g.drop_end(&s, EndKind::Writable).unwrap();
+        let err = g.drop_end(&s, EndKind::Writable).unwrap_err();
+        assert_eq!(err.to_string(), "#stream-1's writable end is dropped");
+        let err = g
+            .attach_end(&s, &bytes(), EndKind::Writable, at(3))
+            .unwrap_err();
+        assert!(matches!(err, Error::EndAt { .. }));
+        // Streams and futures don't meet.
+        let err = g
+            .attach_end(&s, &Kind::Future, EndKind::Readable, at(2))
+            .unwrap_err();
+        assert_eq!(err.to_string(), "#stream-1 is a stream, used as a future");
+        assert_eq!(
+            g.label_of(&Kind::Future, Location::GuestHandle(at(1))),
+            None
+        );
+        // A handle that is no end, and a label that has none.
+        let task = g.open(Kind::Task, None, None).unwrap();
+        let sub = g.open(Kind::Subtask, None, Some(&task)).unwrap();
+        g.attach(&sub, &Kind::Subtask, Location::GuestHandle(at(7)))
+            .unwrap();
+        let err = g.detach_end(at(7)).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "the guest's handle 7 in instance 0 is no stream or future end"
+        );
+        assert_eq!(
+            g.drop_end(&task, EndKind::Readable)
+                .unwrap_err()
+                .to_string(),
+            "#task-1 is a task, which has no ends"
+        );
+        assert_eq!(
+            g.drop_end("stream-9", EndKind::Readable),
+            Err(Error::NotBound {
+                label: "stream-9".into()
+            })
+        );
+        // A failed operation leaves Γ unchanged.
+        assert_eq!(
+            ends(&g, &s),
+            EndPair {
+                readable: Some(Place::Guest(at(1))),
+                writable: None
+            }
+        );
     }
 }
 
@@ -1287,11 +1660,21 @@ macro_rules! export_gamma {
                     if let $crate::Kind::Resource(ty) = &kind {
                         return Err(format!("a {ty} is bound by its rules"));
                     }
+                    if kind.has_ends() && scope.is_some() {
+                        return Err(format!("a {} is in no task", kind.name()));
+                    }
                     $crate::with(|g| g.open(kind, label.as_deref(), scope.as_deref()))
                         .map_err(|e| e.to_string())
                 }
-                fn attach(label: String, kind: $crate::Kind, id: $crate::Id) -> Result<(), String> {
-                    $crate::with(|g| g.attach(&label, &kind, id)).map_err(|e| e.to_string())
+                fn attach(
+                    label: String,
+                    kind: $crate::Kind,
+                    location: $crate::Location,
+                ) -> Result<(), String> {
+                    if kind.has_ends() {
+                        return Err(format!("a {}'s ends are attached one at a time", kind.name()));
+                    }
+                    $crate::with(|g| g.attach(&label, &kind, location)).map_err(|e| e.to_string())
                 }
                 fn close(label: String, kind: $crate::Kind) -> Result<(), String> {
                     if let $crate::Kind::Resource(ty) = &kind {
@@ -1299,11 +1682,32 @@ macro_rules! export_gamma {
                     }
                     $crate::with(|g| g.close(&label, &kind).map(drop)).map_err(|e| e.to_string())
                 }
-                fn label_of(kind: $crate::Kind, id: $crate::Id) -> Option<String> {
-                    $crate::with(|g| g.label_of(&kind, id).map(str::to_string))
+                fn label_of(kind: $crate::Kind, location: $crate::Location) -> Option<String> {
+                    $crate::with(|g| g.label_of(&kind, location).map(str::to_string))
                 }
                 fn end_scope(task: String) {
                     $crate::with(|g| g.end_lends(&task))
+                }
+                fn attach_end(
+                    label: String,
+                    kind: $crate::Kind,
+                    end: $crate::EndKind,
+                    slot: $crate::Slot,
+                ) -> Result<(), String> {
+                    if !kind.has_ends() {
+                        return Err(format!("a {} has no ends", kind.name()));
+                    }
+                    $crate::with(|g| g.attach_end(&label, &kind, end, slot))
+                        .map_err(|e| e.to_string())
+                }
+                fn detach_end(slot: $crate::Slot) -> Result<(String, $crate::EndKind), String> {
+                    $crate::with(|g| g.detach_end(slot)).map_err(|e| e.to_string())
+                }
+                fn drop_end(label: String, end: $crate::EndKind) -> Result<bool, String> {
+                    $crate::with(|g| g.drop_end(&label, end)).map_err(|e| e.to_string())
+                }
+                fn end_at(slot: $crate::Slot) -> Option<(String, $crate::EndKind)> {
+                    $crate::with(|g| g.end_at(slot).map(|(label, end)| (label.to_string(), end)))
                 }
                 fn relate(
                     ty: $crate::ResourceType,

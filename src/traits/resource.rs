@@ -122,7 +122,7 @@ pub fn elab(
     // The made resource's identity `id` for `__p`.
     let attach = |id: TokenStream| {
         quote! {
-            __expect(__gamma::attach(&__p, &__gamma::Kind::Resource(#ty), __gamma::Id::ProxyHandle(#id)));
+            __expect(__gamma::attach(&__p, &__gamma::Kind::Resource(#ty), __gamma::Location::ProxyHandle(#id)));
         }
     };
     // Move and Borrow: the identity of the resource the label is bound to.
@@ -191,7 +191,7 @@ pub fn elab_constructor(wit: &WitType, handle: TokenStream) -> TokenStream {
             unreachable!()
         };
         let __m = MockedResource::new();
-        __expect(__gamma::attach(&__p, &__gamma::Kind::Resource(#ty), __gamma::Id::ProxyHandle(__m.id)));
+        __expect(__gamma::attach(&__p, &__gamma::Kind::Resource(#ty), __gamma::Location::ProxyHandle(__m.id)));
         __m
     }}
 }

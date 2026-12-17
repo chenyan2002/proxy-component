@@ -43,22 +43,33 @@ interface gamma-types {
   /// A resource type of the guest's world, e.g. { host, "test:host/types@0.1.0.counter" }.
   record resource-type { owner: owner, name: string }
   /// τ: what a label is bound to. A task is the callee's side of an export call, a subtask the
-  /// caller's side of an import call, a thread one a task spawned.
-  variant kind { %resource(resource-type), task, subtask, thread }
+  /// caller's side of an import call, a thread one a task spawned. A stream or future is the
+  /// one the guest is a party to, whichever side made it; a relay's own stream to the outside
+  /// is not bound. Its payload type is the caller's to know, at every site, so it is not here.
+  variant kind { %resource(resource-type), task, subtask, thread, %stream, %future }
   /// An index in one of a guest instance's tables.
   record slot { instance: u32, index: u32 }
-  /// ι, what names a bound thing in the run: a resource by the proxy's handle for it, a subtask
-  /// by its handle, a task or thread by its thread index.
-  variant id { proxy-handle(u32), guest-handle(slot), thread(slot) }
+  /// Which of the two ends of a stream or future.
+  enum end-kind { readable, writable }
+  /// Where an end is: in the guest, at a handle in its table, or out of the guest, held by a
+  /// relay, an endpoint or a value in flight.
+  variant place { guest(slot), out }
+  /// Where each of a stream's or future's two ends is, while it exists: none once dropped.
+  record end-pair { readable: option<place>, writable: option<place> }
+  /// ι, where a bound thing is in the run: a resource at the proxy's handle for it, a subtask
+  /// at its handle, a task or thread at its thread index, a stream or future at its two ends.
+  /// Only a stream's or future's moves while it is bound, with its ends; an end in the guest is
+  /// at a handle in the same table as a subtask's.
+  variant location { proxy-handle(u32), guest-handle(slot), thread(slot), pair(end-pair) }
   /// The side that sends a value: the guest for import arguments, export results and its
   /// drops, the host for import results, export arguments and its drops.
   enum sender { host, guest }
   /// What Elab makes of an occurrence the host sends.
   variant elaborated {
-    /// Bind or Lend: the label, now bound with no identity. The caller makes the resource, then
+    /// Bind or Lend: the label, now bound with no location. The caller makes the resource, then
     /// `attach`es it.
     new(string),
-    /// Move or Borrow: the identity bound to the label, which Move unbinds.
+    /// Move or Borrow: the location bound to the label, which Move unbinds.
     existing(u32),
   }
 }
@@ -68,25 +79,43 @@ interface gamma-types {
 /// (crates/abi-proxy). The functions that return a `result` return the error of a premise that
 /// doesn't hold; the others trap.
 interface gamma {
-  use gamma-types.{owner, resource-type, kind, slot, id, sender, elaborated};
+  use gamma-types.{owner, resource-type, kind, slot, end-kind, location, sender, elaborated};
 
   // Bindings of every kind.
 
-  /// Binds a new label of an object `kind`, with no identity yet: a fresh one, or the trace's
+  /// Binds a new label of an object `kind`, with no location yet: a fresh one, or the trace's
   /// `label`, which must be free. A subtask or thread runs in the task `scope`. Returns the
   /// label. A resource is bound by its rules instead: `relate` and `elab`.
   open: func(kind: kind, label: option<string>, scope: option<string>) -> result<string, string>;
-  /// Gives `label` its identity, once: an object's once a hook sees it, a resource's once it is
+  /// Gives `label` its location, once: an object's once a hook sees it, a resource's once it is
   /// made after `elab`'s `new`.
-  attach: func(label: string, kind: kind, id: id) -> result<_, string>;
+  attach: func(label: string, kind: kind, location: location) -> result<_, string>;
   /// Consumes the object `label`, which must be live at `kind`. A resource's rules consume it
   /// instead, by Move.
   close: func(label: string, kind: kind) -> result<_, string>;
-  /// Γ⁻¹: the live label of `kind` bound to `id`.
-  label-of: func(kind: kind, id: id) -> option<string>;
+  /// Γ⁻¹: the live label of `kind` at `location`. A stream or future is at either end's
+  /// guest handle.
+  label-of: func(kind: kind, location: location) -> option<string>;
   /// Ends the lends to `task`: removes the resources lent to it. The runtime calls it when the
   /// task returns.
   end-scope: func(task: string);
+
+  // Stream and future ends. `open` binds a stream or future, in no task, with both ends out of
+  // the guest; a guest-made one then `attach-end`s both. An end the guest sends or drops leaves
+  // it by `detach-end`, and the label closes when its last end is dropped.
+
+  /// Puts `end` of the stream or future `label`, at `kind`, in the guest, at its handle `slot`:
+  /// the end was out of the guest, and the slot is no other live binding's.
+  attach-end: func(label: string, kind: kind, end: end-kind, slot: slot) -> result<_, string>;
+  /// Takes the end at the guest's handle `slot` out of the guest, where it was: one the guest
+  /// sends or drops. Returns its label and which end it is.
+  detach-end: func(slot: slot) -> result<tuple<string, end-kind>, string>;
+  /// Drops `end` of the stream or future `label`, which is out of the guest. Returns whether it
+  /// was the last, which consumes the label.
+  drop-end: func(label: string, end: end-kind) -> result<bool, string>;
+  /// The stream or future end at the guest's handle `slot`, of any payload type: what a wait's
+  /// stream or future event names.
+  end-at: func(slot: slot) -> option<tuple<string, end-kind>>;
 
   // The resource rules (Bind, Lend, Move, Borrow), each picked by the owner, own or borrow, and
   // the sender. A Lend lasts for the task `scope`, the export call the host lends to.

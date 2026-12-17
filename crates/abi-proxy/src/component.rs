@@ -13,7 +13,7 @@
 use std::cell::RefCell;
 
 use crate::{Context, Error, ExportEvent, Op, Reply, Runtime, Site};
-use gamma::{Id, Kind, Slot};
+use gamma::{Kind, Location, Slot};
 use trace::{Line, Step};
 
 mod bindings {
@@ -48,14 +48,14 @@ impl Context for Recorder {
     ) -> Result<String, Error> {
         wg::open(&kind, label, task).map_err(Error)
     }
-    fn attach(&mut self, label: &str, kind: Kind, id: Id) -> Result<(), Error> {
-        wg::attach(label, &kind, id).map_err(Error)
+    fn attach(&mut self, label: &str, kind: Kind, location: Location) -> Result<(), Error> {
+        wg::attach(label, &kind, location).map_err(Error)
     }
     fn close(&mut self, label: &str, kind: Kind) -> Result<(), Error> {
         wg::close(label, &kind).map_err(Error)
     }
-    fn label_of(&self, kind: Kind, id: Id) -> Option<String> {
-        wg::label_of(&kind, id)
+    fn label_of(&self, kind: Kind, location: Location) -> Option<String> {
+        wg::label_of(&kind, location)
     }
     fn end_scope(&mut self, task: &str) {
         wg::end_scope(task)

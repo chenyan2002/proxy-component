@@ -6,7 +6,7 @@ use abi_instrument::{INTERFACE, instrument};
 use abi_proxy::{Context, Error, Export, ExportEvent, Op, Runtime, Site};
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
-use gamma::{Gamma, Id, Kind, Slot};
+use gamma::{Gamma, Kind, Location, Slot};
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -74,14 +74,14 @@ impl Context for Local {
     ) -> Result<String, Error> {
         self.gamma.open(kind, label, task).map_err(gamma_err)
     }
-    fn attach(&mut self, label: &str, kind: Kind, id: Id) -> Result<(), Error> {
-        self.gamma.attach(label, &kind, id).map_err(gamma_err)
+    fn attach(&mut self, label: &str, kind: Kind, location: Location) -> Result<(), Error> {
+        self.gamma.attach(label, &kind, location).map_err(gamma_err)
     }
     fn close(&mut self, label: &str, kind: Kind) -> Result<(), Error> {
         self.gamma.close(label, &kind).map(drop).map_err(gamma_err)
     }
-    fn label_of(&self, kind: Kind, id: Id) -> Option<String> {
-        self.gamma.label_of(&kind, id).map(str::to_string)
+    fn label_of(&self, kind: Kind, location: Location) -> Option<String> {
+        self.gamma.label_of(&kind, location).map(str::to_string)
     }
     fn end_scope(&mut self, task: &str) {
         self.gamma.end_lends(task)
