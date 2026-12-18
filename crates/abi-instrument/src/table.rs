@@ -48,7 +48,8 @@ fn is_async(options: &[CanonicalOption]) -> bool {
 /// The hooks of a site, or `None` if it isn't observed. Not hooked: deterministic guest
 /// operations that replay never answers (sets, joins, `resume-later`, `thread.index`,
 /// backpressure, context, resources, error contexts, `task.cancel`), synchronous calls
-/// and exports, which the WIT proxies see, and post-return, which may not call imports.
+/// and exports, which the WIT proxies see, async stream and future transfers, which a relay
+/// sees, and post-return, which may not call imports.
 pub(crate) fn row(site: &Site) -> Result<Option<Row>> {
     Ok(Some(match (site.kind, &site.op) {
         (Kind::PostReturn, _) => return Ok(None),
@@ -86,6 +87,23 @@ pub(crate) fn row(site: &Site) -> Result<Option<Row>> {
             | Op::ThreadSuspendThenPromote
             | Op::ThreadYieldThenPromote,
         ) => AROUND,
+        // A relay is the guest's peer for every stream and future, and sees each transfer
+        // from its own end (S9), so the async forms are not hooked. A synchronous one blocks
+        // its caller: a turn boundary, like `lower-sync`.
+        (
+            _,
+            Op::StreamRead { options, .. }
+            | Op::StreamWrite { options, .. }
+            | Op::FutureRead { options, .. }
+            | Op::FutureWrite { options, .. },
+        ) if is_async(options) => return Ok(None),
+        (
+            _,
+            Op::StreamCancelRead { async_, .. }
+            | Op::StreamCancelWrite { async_, .. }
+            | Op::FutureCancelRead { async_, .. }
+            | Op::FutureCancelWrite { async_, .. },
+        ) if *async_ => return Ok(None),
         (
             _,
             Op::StreamRead { .. }
@@ -95,16 +113,20 @@ pub(crate) fn row(site: &Site) -> Result<Option<Row>> {
             | Op::StreamCancelRead { .. }
             | Op::StreamCancelWrite { .. }
             | Op::FutureCancelRead { .. }
-            | Op::FutureCancelWrite { .. }
-            | Op::SubtaskCancel { .. },
-        ) => Row {
+            | Op::FutureCancelWrite { .. },
+        ) => AROUND,
+        (_, Op::SubtaskCancel { .. }) => Row {
             drain: true,
             ..AROUND
         },
+        // Where Γ learns the handles of a guest-made stream's two ends, and where an end leaves
+        // the guest's table before the guest can reuse its handle.
         (_, Op::StreamNew { .. } | Op::FutureNew { .. }) => Row {
             after: true,
             ..NONE
         },
+        // Both ends leave the guest, as a drop's does.
+        (_, Op::StreamForward { .. } | Op::FutureForward { .. }) => BEFORE,
         (
             _,
             Op::StreamDropReadable { .. }
@@ -146,6 +168,8 @@ pub(crate) fn name(site: &Site) -> &'static str {
         (_, Op::FutureCancelRead { .. }) => "future.cancel-read",
         (_, Op::FutureCancelWrite { .. }) => "future.cancel-write",
         (_, Op::SubtaskCancel { .. }) => "subtask.cancel",
+        (_, Op::StreamForward { .. }) => "stream.forward",
+        (_, Op::FutureForward { .. }) => "future.forward",
         (_, Op::StreamNew { .. }) => "stream.new",
         (_, Op::FutureNew { .. }) => "future.new",
         (_, Op::StreamDropReadable { .. }) => "stream.drop-readable",

@@ -6,7 +6,7 @@ use abi_instrument::{INTERFACE, instrument};
 use abi_proxy::{Context, Error, Export, ExportEvent, Op, Runtime, Site};
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
-use gamma::{Gamma, Kind, Location, Slot};
+use gamma::{EndKind, Gamma, Kind, Location, Slot};
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -92,6 +92,23 @@ impl Context for Local {
     }
     fn has_task(&self) -> bool {
         self.gamma.bindings().any(|(_, b)| b.kind == Kind::Task)
+    }
+    fn attach_end(
+        &mut self,
+        label: &str,
+        kind: Kind,
+        end: EndKind,
+        slot: Slot,
+    ) -> Result<(), Error> {
+        self.gamma
+            .attach_end(label, &kind, end, slot)
+            .map_err(gamma_err)
+    }
+    fn detach_end(&mut self, slot: Slot) -> Result<(String, EndKind), Error> {
+        self.gamma.detach_end(slot).map_err(gamma_err)
+    }
+    fn drop_end(&mut self, label: &str, end: EndKind) -> Result<bool, Error> {
+        self.gamma.drop_end(label, end).map_err(gamma_err)
     }
     fn push(&mut self, line: Line) -> Result<(), Error> {
         match &mut self.trace {
@@ -626,6 +643,48 @@ mod runtime {
 
     fn json(lines: Vec<Line>) -> Vec<String> {
         lines.iter().map(trace::json).collect()
+    }
+
+    /// `stream.new` binds a stream with both ends at the guest's handles, a drop takes one out,
+    /// and the last drop consumes the label. A dropped end's handle is free for the next one.
+    #[test]
+    fn the_guest_makes_and_drops_streams_and_futures() {
+        let mut r = record_runtime(vec![
+            site("stream.new", &[]),
+            site("stream.drop-readable", &[]),
+            site("stream.drop-writable", &[]),
+            site("future.new", &[]),
+            site("future.drop-readable", &[]),
+        ]);
+        let ends = |r: u32, w: u32| (r as u64) | (w as u64) << 32;
+        let labels = |r: &Runtime<Local>| -> Vec<String> {
+            let mut l: Vec<_> = r
+                .ctx()
+                .gamma
+                .bindings()
+                .map(|(l, _)| l.to_string())
+                .collect();
+            l.sort();
+            l
+        };
+        r.after(0, 1, 0, 0, 0, ends(1, 2)).unwrap();
+        assert_eq!(labels(&r), ["stream-1"]);
+        r.before(1, 1, 1, 0, 0).unwrap();
+        // The readable end's handle is free again, for a new stream's end.
+        r.after(0, 1, 0, 0, 0, ends(1, 3)).unwrap();
+        assert_eq!(labels(&r), ["stream-1", "stream-2"]);
+        r.before(2, 1, 2, 0, 0).unwrap();
+        assert_eq!(labels(&r), ["stream-2"]);
+        // A drop of the wrong end, and of a handle that is no end, fail.
+        let wrong = r.before(2, 1, 1, 0, 0).unwrap_err();
+        assert_eq!(
+            wrong.0,
+            "the guest dropped #stream-2's readable end as a writable end"
+        );
+        assert!(r.before(1, 1, 9, 0, 0).is_err());
+        r.after(3, 1, 0, 0, 0, ends(4, 5)).unwrap();
+        r.before(4, 1, 4, 0, 0).unwrap();
+        assert_eq!(labels(&r), ["future-1", "stream-2"]);
     }
 
     #[test]

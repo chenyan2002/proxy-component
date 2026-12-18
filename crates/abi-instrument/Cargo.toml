@@ -8,10 +8,12 @@ description = "Interpose on the Canonical ABI of compiled WebAssembly components
 anyhow = "1"
 wasm-encoder.workspace = true
 wasmparser.workspace = true
+# Encode the type of proxy:abi/hooks from wit/hooks.wit.
+wit-component = { workspace = true, features = ["dummy-module"] }
+wit-parser.workspace = true
 
 [dev-dependencies]
 wat.workspace = true
-wit-component.workspace = true
 wasmtime = { workspace = true, features = ["component-model-async", "cranelift", "std"] }
 futures = "0.3"
 # Hosts tests/wasi_http_p3.wasm.

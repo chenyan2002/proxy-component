@@ -20,7 +20,8 @@ use rewrite::{Adapter, Child, Level};
 use table::Hook;
 use wasmparser::{CanonicalFunction, ValType};
 
-/// The WIT of the hook interface.
+/// The WIT of the hook interface: the one definition of the hooks. The rewriter encodes the
+/// type of the instance it imports from it, and the generated imports proxy implements it.
 pub const WIT: &str = include_str!("../wit/hooks.wit");
 /// The import name of the hook interface in a rewritten guest.
 pub const INTERFACE: &str = "proxy:abi/hooks";

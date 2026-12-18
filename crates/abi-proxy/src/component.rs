@@ -13,7 +13,7 @@
 use std::cell::RefCell;
 
 use crate::{Context, Error, ExportEvent, Op, Reply, Runtime, Site};
-use gamma::{Kind, Location, Slot};
+use gamma::{EndKind, Kind, Location, Slot};
 use trace::{Line, Step};
 
 mod bindings {
@@ -65,6 +65,21 @@ impl Context for Recorder {
     }
     fn has_task(&self) -> bool {
         wg::has_task()
+    }
+    fn attach_end(
+        &mut self,
+        label: &str,
+        kind: Kind,
+        end: EndKind,
+        slot: Slot,
+    ) -> Result<(), Error> {
+        wg::attach_end(label, &kind, end, slot).map_err(Error)
+    }
+    fn detach_end(&mut self, slot: Slot) -> Result<(String, EndKind), Error> {
+        wg::detach_end(slot).map_err(Error)
+    }
+    fn drop_end(&mut self, label: &str, end: EndKind) -> Result<bool, Error> {
+        wg::drop_end(label, end).map_err(Error)
     }
     fn push(&mut self, line: Line) -> Result<(), Error> {
         if self.replay {

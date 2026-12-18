@@ -797,7 +797,16 @@ out (sent or dropped), `drop-end` drops an end that is out, and the last drop co
 label. `label-of` finds one by either end's handle,
 and `end-at` by a handle alone, for a wait's event. An end's handle shares the guest's table
 with subtasks, so attaching one checks it against both. The rules are in
-[replay-labels.md](replay-labels.md#streams-and-futures).
+[replay-labels.md](replay-labels.md#streams-and-futures). The fixture is
+[`tests/fixtures/p3-stream`](../tests/fixtures/p3-stream): a host-made `stream<u8>` the guest
+reads, drops and gets again at the same handle; a guest-made one it writes to `sum`; a
+`future<u32>`; and an export that reads a stream its caller made. `make test-p3-stream` runs it
+without the proxies for now. It joins `tests/fixtures/p3` once it records and replays. The rewriter no longer
+hooks the async stream and future reads, writes and cancels; their synchronous forms keep
+`before` and `after`, as turn boundaries, and `stream.forward` / `future.forward` get `before`.
+The runtime binds a guest-made stream or future at `stream.new` / `future.new` and lets go of
+an end at its drop. The views are not built yet, so an end the guest receives or sends is not
+yet bound.
 
 *Done when* `make test-p3` covers a `stream<u8>`, a `future<u32>`, a `stream<stream<u8>>`, a
 future whose payload carries a resource, ends passed both ways, a guest-made stream, a dropped

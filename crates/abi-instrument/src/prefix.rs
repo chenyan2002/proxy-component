@@ -3,7 +3,8 @@
 //! that tells the child its site base.
 use crate::adapter::{I32, Imports, finish, site_id, support, trampoline_table};
 use crate::rewrite::Prefix;
-use crate::{INSTANCE, INTERFACE};
+use crate::{INSTANCE, INTERFACE, WIT};
+use std::sync::OnceLock;
 use wasm_encoder::{
     Alias, CanonicalFunctionSection, Component, ComponentAliasSection, ComponentExportKind,
     ComponentExportSection, ComponentImportSection, ComponentSectionId, ComponentTypeRef,
@@ -11,45 +12,48 @@ use wasm_encoder::{
     InstanceType, ModuleArg, NestedComponentSection, PrimitiveValType, RawSection,
 };
 
-fn hook_type() -> InstanceType {
-    use ComponentValType::{Primitive, Type};
-    let u32 = Primitive(PrimitiveValType::U32);
-    let u64 = Primitive(PrimitiveValType::U64);
-    let mut ty = InstanceType::new();
-    ty.ty().defined_type().tuple([u32, u32]);
-    ty.ty().defined_type().list(Type(0));
-    let head = [("site", u32), ("thread", u32)];
-    let abc = [("a", u32), ("b", u32), ("c", u32)];
-    ty.ty()
-        .function()
-        .params([head[0], head[1], abc[0], abc[1], abc[2]])
-        .result(None);
-    ty.ty()
-        .function()
-        .params([head[0], head[1], abc[0], abc[1], abc[2], ("result", u64)])
-        .result(None);
-    ty.ty()
-        .function()
-        .params([
-            head[0],
-            head[1],
-            ("set", u32),
-            ("code", u32),
-            ("payload", Type(1)),
-        ])
-        .result(None);
-    ty.ty()
-        .function()
-        .params::<_, ComponentValType>([])
-        .result(Some(u32));
-    ty.ty()
-        .function()
-        .params::<_, ComponentValType>([])
-        .result(Some(u64));
-    for (i, name) in HOOKS.iter().enumerate() {
-        ty.export(*name, ComponentTypeRef::Func(2 + i as u32));
+/// The type section of [`INTERFACE`], with its one instance type, as wit-component encodes
+/// an import of it from `wit/hooks.wit`. So the hooks have one definition, the WIT, which the
+/// generated imports proxy implements.
+fn hooks_type_section() -> &'static [u8] {
+    static SECTION: OnceLock<Vec<u8>> = OnceLock::new();
+    SECTION.get_or_init(|| encode_hooks_type().expect("wit/hooks.wit encodes as an import"))
+}
+
+fn encode_hooks_type() -> anyhow::Result<Vec<u8>> {
+    use wit_component::{ComponentEncoder, StringEncoding, embed_component_metadata};
+    let mut resolve = wit_parser::Resolve::default();
+    let world = "hooks-import";
+    let wit = format!("{WIT}\nworld {world} {{ import hooks; }}\n");
+    let package = resolve.push_str("hooks.wit", &wit)?;
+    let world = resolve.select_world(&[package], Some(world))?;
+    let mut module =
+        wit_component::dummy_module(&resolve, world, wit_parser::ManglingAndAbi::Standard32);
+    embed_component_metadata(&mut module, &resolve, world, StringEncoding::UTF8, false)?;
+    let component = ComponentEncoder::default().module(&module)?.encode()?;
+    // The first section: the instance type, which the import section after it imports.
+    let mut section = None;
+    for payload in wasmparser::Parser::new(0).parse_all(&component) {
+        match payload? {
+            wasmparser::Payload::Version { .. } => {}
+            wasmparser::Payload::ComponentTypeSection(types) if section.is_none() => {
+                anyhow::ensure!(types.count() == 1, "expected one type for the hooks");
+                let range = types.range();
+                section = Some(component[range.start as usize..range.end as usize].to_vec());
+            }
+            wasmparser::Payload::ComponentImportSection(imports) => {
+                let import = imports.into_iter().next().transpose()?;
+                anyhow::ensure!(
+                    matches!(import, Some(i) if i.name.name == INTERFACE
+                        && i.ty == wasmparser::ComponentTypeRef::Instance(0)),
+                    "expected the hooks to import first"
+                );
+                return section.ok_or_else(|| anyhow::anyhow!("no type for the hooks"));
+            }
+            _ => anyhow::bail!("expected the hooks' type, then their import"),
+        }
     }
-    ty
+    anyhow::bail!("the hooks are not imported")
 }
 
 /// The component instances every prefix imports: the hooks and, if nested, the base.
@@ -58,7 +62,7 @@ pub(crate) const BASE_INSTANCE: u32 = 1;
 /// The component function a site's event hook is lowered from.
 pub(crate) const EVENT: u32 = 2;
 
-// Component functions 0..5 of the prefix, in this order.
+// Component functions 0..5 of the prefix, aliased by name in this order.
 const HOOKS: [&str; 5] = ["before", "after", "event", "next-capture", "capture-region"];
 
 /// `(instance (export "base" (func (result u32))))`: the type of [`INSTANCE`].
@@ -146,12 +150,15 @@ fn wrapper(parent: bool, offset: u32) -> Component {
 /// build the core instance `hooks` that every adapter imports from.
 pub(crate) fn prefix(nested: bool, own: Option<u32>, bases: &[u32]) -> Prefix {
     let mut c = Component::new();
-    let mut types = ComponentTypeSection::new();
-    types.instance(&hook_type());
+    c.section(&RawSection {
+        id: ComponentSectionId::Type.into(),
+        data: hooks_type_section(),
+    });
     if nested {
+        let mut types = ComponentTypeSection::new();
         types.instance(&base_type());
+        c.section(&types);
     }
-    c.section(&types);
     let mut imports = ComponentImportSection::new();
     imports.import(INTERFACE, ComponentTypeRef::Instance(0));
     if nested {

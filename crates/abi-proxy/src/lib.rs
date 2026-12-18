@@ -35,8 +35,9 @@
 //! published. An `ExportRet` is the exports proxy's, which sees a return when it is next
 //! scheduled, so it is checked against the task's next line whenever it comes.
 //!
-//! This first slice handles async calls, waits, polls, yields and callbacks. Streams, futures,
-//! spawned threads and cancellation are rejected with [`Error`].
+//! This first slice handles async calls, waits, polls, yields and callbacks, and the ends of the
+//! streams and futures the guest makes and drops. Transfers on streams and futures, spawned
+//! threads and cancellation are rejected with [`Error`].
 //!
 //! Γ and the trace are the [`Context`]'s: the recorder component's in a composition (see
 //! [`component`]), which also holds a replay's cursor, or an in-process one in the tests. The
@@ -51,7 +52,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 
 use futures_channel::oneshot;
-use gamma::{Kind, Location, Slot};
+use gamma::{EndKind, Kind, Location, Slot};
 use label::{Label, Subtask, Task, Thread};
 use trace::{Call as CallLine, Deliver, Event, ExportCall, ExportRet, Line, Ret, Step};
 
@@ -71,6 +72,11 @@ pub enum Op {
     /// `thread.yield` and the other built-ins that yield and come back.
     Yield,
     SubtaskDrop,
+    /// `stream.new` or `future.new`: the guest makes one, of `Kind::Stream` or `Kind::Future`,
+    /// with both ends in its table.
+    New(Kind),
+    /// The guest drops an end of a stream or future.
+    DropEnd(Kind, EndKind),
     /// Any other built-in, by name: not supported yet.
     Other(String),
 }
@@ -87,6 +93,12 @@ impl Op {
             "waitable-set.poll" => Op::Poll,
             "thread.yield" | "thread.yield-then-resume" | "thread.yield-then-promote" => Op::Yield,
             "subtask.drop" => Op::SubtaskDrop,
+            "stream.new" => Op::New(Kind::Stream),
+            "future.new" => Op::New(Kind::Future),
+            "stream.drop-readable" => Op::DropEnd(Kind::Stream, EndKind::Readable),
+            "stream.drop-writable" => Op::DropEnd(Kind::Stream, EndKind::Writable),
+            "future.drop-readable" => Op::DropEnd(Kind::Future, EndKind::Readable),
+            "future.drop-writable" => Op::DropEnd(Kind::Future, EndKind::Writable),
             other => Op::Other(other.to_string()),
         }
     }
@@ -212,6 +224,18 @@ pub trait Context {
     fn running(&self, slot: Slot) -> Option<(String, Option<String>)>;
     /// Whether a task is live.
     fn has_task(&self) -> bool;
+    /// Puts `end` of the stream or future `label` in the guest at `slot`.
+    fn attach_end(
+        &mut self,
+        label: &str,
+        kind: Kind,
+        end: EndKind,
+        slot: Slot,
+    ) -> Result<(), Error>;
+    /// Takes the end at `slot` out of the guest: its label and which end it is.
+    fn detach_end(&mut self, slot: Slot) -> Result<(String, EndKind), Error>;
+    /// Drops `end` of `label`, which is out of the guest. Whether it was the last.
+    fn drop_end(&mut self, label: &str, end: EndKind) -> Result<bool, Error>;
 
     // The trace (see `trace::Cursor`).
     /// Record: writes `line`. Replay: checks it against the trace, and consumes the trace's.
@@ -854,7 +878,25 @@ impl<C: Context> Runtime<C> {
             }
             Op::Poll => self.publish()?,
             Op::SubtaskDrop => {}
+            // The handle is free once the drop returns, so Γ lets go of it first. A drop of the
+            // wrong end traps in the guest right after.
+            Op::DropEnd(_, end) => {
+                let (label, dropped) = self.ctx.detach_end(Slot::new(slot.instance, a))?;
+                if dropped != end {
+                    let name = |e| match e {
+                        EndKind::Readable => "readable",
+                        EndKind::Writable => "writable",
+                    };
+                    fail!(
+                        "the guest dropped #{label}'s {} end as a {} end",
+                        name(dropped),
+                        name(end)
+                    );
+                }
+                self.ctx.drop_end(&label, end)?;
+            }
             Op::Lower => fail!("an async lowering has no before hook"),
+            Op::New(_) => fail!("{:?} has no before hook", site.op),
             Op::Other(name) => fail!("{name} is not supported yet"),
         }
         Ok(())
@@ -901,7 +943,19 @@ impl<C: Context> Runtime<C> {
                 self.push(&at, Event::Resume)?;
                 self.current = Some(slot);
             }
-            Op::Wait | Op::Poll | Op::SubtaskDrop => {
+            // Both ends of a stream or future the guest makes are in its table: the readable
+            // end's handle, then the writable end's.
+            Op::New(kind) => {
+                let label = self.ctx.open(kind.clone(), None, None)?;
+                for (end, handle) in [
+                    (EndKind::Readable, result as u32),
+                    (EndKind::Writable, (result >> 32) as u32),
+                ] {
+                    let at = Slot::new(slot.instance, handle);
+                    self.ctx.attach_end(&label, kind.clone(), end, at)?;
+                }
+            }
+            Op::Wait | Op::Poll | Op::SubtaskDrop | Op::DropEnd(..) => {
                 fail!("{:?} has no after hook", site.op)
             }
             Op::Other(name) => fail!("{name} is not supported yet"),

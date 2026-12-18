@@ -176,13 +176,7 @@ fn future_wait_inline() -> Result<()> {
         "
         lift before t1 0 0 0
         thread.new-indirect after t1 0 1 0 -> 0x2
-        future.read before t1 1 8 0
-        future.read after t1 1 8 0 -> 0x0
         future.drop-readable before t1 1 0 0
-        future.read before t1 3 0 0
-        future.read after t1 3 0 0 -> 0xffffffff
-        future.read before t1 2 4 0
-        future.read after t1 2 4 0 -> 0xffffffff
         waitable-set.poll before t1 1 16 0
         waitable-set.poll event t1 set=1 code=0 0 0
         waitable-set.wait before t1 1 16 0
@@ -209,13 +203,7 @@ fn future_callback() -> Result<()> {
         "
         lift before t1 0 0 0
         thread.new-indirect after t1 0 1 0 -> 0x2
-        future.read before t1 1 8 0
-        future.read after t1 1 8 0 -> 0x0
         future.drop-readable before t1 1 0 0
-        future.read before t1 3 0 0
-        future.read after t1 3 0 0 -> 0xffffffff
-        future.read before t1 2 4 0
-        future.read after t1 2 4 0 -> 0xffffffff
         waitable-set.poll before t1 1 16 0
         waitable-set.poll event t1 set=1 code=0 0 0
         lift after t1 0 0 0 -> 0x12
@@ -242,13 +230,7 @@ fn future_yield_runs_the_sibling() -> Result<()> {
         "
         lift before t1 0 0 0
         thread.new-indirect after t1 0 1 0 -> 0x2
-        future.read before t1 1 8 0
-        future.read after t1 1 8 0 -> 0x0
         future.drop-readable before t1 1 0 0
-        future.read before t1 3 0 0
-        future.read after t1 3 0 0 -> 0xffffffff
-        future.read before t1 2 4 0
-        future.read after t1 2 4 0 -> 0xffffffff
         waitable-set.poll before t1 1 16 0
         waitable-set.poll event t1 set=1 code=0 0 0
         thread.yield before t1 0 0 0
@@ -279,18 +261,12 @@ fn stream_with_cancel_and_retry() -> Result<()> {
         lift before t1 0 0 0
         stream.new@1 after t1 0 0 0 -> 0x200000001
         thread.new-indirect@1 after t1 0 2 0 -> 0x2
-        stream.read before t1 1 0 2
-        stream.read after t1 1 0 2 -> 0xffffffff
         stream.cancel-read before t1 1 0 0
         stream.cancel-read after t1 1 0 0 -> 0x2
         thread.yield before t1 0 0 0
         thread-start@1 before t2 2 0 0
         stream.write@1 before t2 2 0 2
         thread.yield after t1 0 0 0 -> 0x0
-        stream.read before t1 1 0 2
-        stream.read after t1 1 0 2 -> 0x20
-        stream.read before t1 1 8 1
-        stream.read after t1 1 8 1 -> 0xffffffff
         waitable-set.wait before t1 2 16 0
         stream.write@1 after t2 2 0 2 -> 0x20
         stream.write@1 before t2 2 8 1
@@ -673,7 +649,6 @@ fn site_list_names_each_hooked_operation() -> Result<()> {
             "thread-start",
             "thread.suspend",
             "thread.yield",
-            "future.read",
             "future.drop-readable",
             "waitable-set.wait",
             "waitable-set.poll",
