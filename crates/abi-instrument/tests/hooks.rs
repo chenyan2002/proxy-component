@@ -71,10 +71,6 @@ fn link_hooks(linker: &mut Linker<Log>) -> Result<()> {
             Ok(())
         },
     )?;
-    i.func_wrap("next-capture", |_, (): ()| Ok((0u32,)))?;
-    i.func_wrap("capture-region", |_, (): ()| -> Result<(u64,)> {
-        wasmtime::bail!("no capture was requested")
-    })?;
     Ok(())
 }
 
@@ -176,7 +172,6 @@ fn future_wait_inline() -> Result<()> {
         "
         lift before t1 0 0 0
         thread.new-indirect after t1 0 1 0 -> 0x2
-        future.drop-readable before t1 1 0 0
         waitable-set.poll before t1 1 16 0
         waitable-set.poll event t1 set=1 code=0 0 0
         waitable-set.wait before t1 1 16 0
@@ -187,8 +182,6 @@ fn future_wait_inline() -> Result<()> {
         thread-start before t2 1 0 0
         thread-start after t2 1 0 0 -> 0x0
         waitable-set.wait event t1 set=1 code=4 2 0
-        future.drop-readable before t1 3 0 0
-        future.drop-readable before t1 2 0 0
         lift after t1 0 0 0 -> 0x0
         ",
     );
@@ -203,7 +196,6 @@ fn future_callback() -> Result<()> {
         "
         lift before t1 0 0 0
         thread.new-indirect after t1 0 1 0 -> 0x2
-        future.drop-readable before t1 1 0 0
         waitable-set.poll before t1 1 16 0
         waitable-set.poll event t1 set=1 code=0 0 0
         lift after t1 0 0 0 -> 0x12
@@ -214,8 +206,6 @@ fn future_callback() -> Result<()> {
         thread-start before t2 1 0 0
         thread-start after t2 1 0 0 -> 0x0
         waitable-set.wait event t1 set=1 code=4 3 0
-        future.drop-readable before t1 3 0 0
-        future.drop-readable before t1 2 0 0
         callback after t1 4 2 0 -> 0x0
         ",
     );
@@ -230,7 +220,6 @@ fn future_yield_runs_the_sibling() -> Result<()> {
         "
         lift before t1 0 0 0
         thread.new-indirect after t1 0 1 0 -> 0x2
-        future.drop-readable before t1 1 0 0
         waitable-set.poll before t1 1 16 0
         waitable-set.poll event t1 set=1 code=0 0 0
         thread.yield before t1 0 0 0
@@ -243,8 +232,6 @@ fn future_yield_runs_the_sibling() -> Result<()> {
         waitable-set.poll event t1 set=1 code=0 0 0
         waitable-set.wait before t1 1 16 0
         waitable-set.wait event t1 set=1 code=4 2 0
-        future.drop-readable before t1 3 0 0
-        future.drop-readable before t1 2 0 0
         callback after t1 4 3 0 -> 0x0
         ",
     );
@@ -259,7 +246,6 @@ fn stream_with_cancel_and_retry() -> Result<()> {
         &lines,
         "
         lift before t1 0 0 0
-        stream.new@1 after t1 0 0 0 -> 0x200000001
         thread.new-indirect@1 after t1 0 2 0 -> 0x2
         stream.cancel-read before t1 1 0 0
         stream.cancel-read after t1 1 0 0 -> 0x2
@@ -271,10 +257,8 @@ fn stream_with_cancel_and_retry() -> Result<()> {
         stream.write@1 after t2 2 0 2 -> 0x20
         stream.write@1 before t2 2 8 1
         stream.write@1 after t2 2 8 1 -> 0x10
-        stream.drop-writable@1 before t2 2 0 0
         thread-start@1 after t2 2 0 0 -> 0x0
         waitable-set.wait event t1 set=2 code=2 1 17
-        stream.drop-readable before t1 1 0 0
         lift after t1 0 0 0 -> 0x0
         ",
     );
@@ -649,7 +633,6 @@ fn site_list_names_each_hooked_operation() -> Result<()> {
             "thread-start",
             "thread.suspend",
             "thread.yield",
-            "future.drop-readable",
             "waitable-set.wait",
             "waitable-set.poll",
             "lift",

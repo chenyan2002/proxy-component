@@ -6,12 +6,12 @@ use abi_instrument::{INTERFACE, instrument};
 use abi_proxy::{Context, Error, Export, ExportEvent, Op, Runtime, Site};
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
-use gamma::{EndKind, Gamma, Kind, Location, Slot};
+use gamma::{Gamma, Kind, Location, Slot};
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::task::Poll;
-use trace::{Cursor, Event, Line, Step};
+use trace::{Cursor, Event, Line, Ready, Returned, Step, WaitableEvent};
 use wasmtime::StoreContextMut;
 use wasmtime::component::{Accessor, Component, Instance, Linker, TypedFunc};
 use wasmtime::{Config, Engine, Result, Store};
@@ -93,23 +93,6 @@ impl Context for Local {
     fn has_task(&self) -> bool {
         self.gamma.bindings().any(|(_, b)| b.kind == Kind::Task)
     }
-    fn attach_end(
-        &mut self,
-        label: &str,
-        kind: Kind,
-        end: EndKind,
-        slot: Slot,
-    ) -> Result<(), Error> {
-        self.gamma
-            .attach_end(label, &kind, end, slot)
-            .map_err(gamma_err)
-    }
-    fn detach_end(&mut self, slot: Slot) -> Result<(String, EndKind), Error> {
-        self.gamma.detach_end(slot).map_err(gamma_err)
-    }
-    fn drop_end(&mut self, label: &str, end: EndKind) -> Result<bool, Error> {
-        self.gamma.drop_end(label, end).map_err(gamma_err)
-    }
     fn push(&mut self, line: Line) -> Result<(), Error> {
         match &mut self.trace {
             LocalTrace::Record(lines) => {
@@ -188,10 +171,6 @@ fn link_hooks(linker: &mut Linker<Host>) -> Result<()> {
                 .map_err(err)
         },
     )?;
-    i.func_wrap("next-capture", |_, (): ()| Ok((0u32,)))?;
-    i.func_wrap("capture-region", |_, (): ()| -> Result<(u64,)> {
-        wasmtime::bail!("no capture was requested")
-    })?;
     Ok(())
 }
 
@@ -474,7 +453,7 @@ fn overlapping_exports_record_their_own_turns() -> Result<()> {
             r##"{"Call":{"subtask":"#subtask-2","method":"get","args":["101"]}}"##,
             r#"{"Poll":null}"#,
             r#"{"Wait":null}"#,
-            r##"{"Deliver":{"source":"#subtask-2","ret":"1010"}}"##,
+            r##"{"Ready":{"source":"#subtask-2","event":{"Subtask":{"ret":"1010","time":null}}}}"##,
             r#"{"ExportRet":{"ret":"1020","time":null}}"#,
         ]
     );
@@ -495,7 +474,7 @@ fn overlapping_exports_record_their_own_turns() -> Result<()> {
             r##"{"Call":{"subtask":"#subtask-5","method":"get","args":["105"]}}"##,
             r#"{"Wait":null}"#,
             // The callback, with the subtask's return.
-            r##"{"Deliver":{"source":"#subtask-5","ret":"1050"}}"##,
+            r##"{"Ready":{"source":"#subtask-5","event":{"Subtask":{"ret":"1050","time":null}}}}"##,
             r#"{"ExportRet":{"ret":"1050","time":null}}"#,
         ]
     );
@@ -515,7 +494,9 @@ fn overlapping_exports_record_their_own_turns() -> Result<()> {
     assert!(at(r##"{"task":"#task-1","Wait":null}"##) < at(r##"{"task":"#task-2","Wait":null}"##));
     assert!(
         at(r##"{"task":"#task-2","Wait":null}"##)
-            < at(r##"{"task":"#task-1","Deliver":{"source":"#subtask-2","ret":"1010"}}"##)
+            < at(
+                r##"{"task":"#task-1","Ready":{"source":"#subtask-2","event":{"Subtask":{"ret":"1010","time":null}}}}"##
+            )
     );
     assert!(
         at(r##"{"task":"#task-4","Wait":null}"##)
@@ -597,7 +578,7 @@ fn a_call_between_instances_has_no_method() -> Result<()> {
 {"task":"#task-2","Yield":null}
 {"task":"#task-1","Wait":null}
 {"task":"#task-2","Resume":null}
-{"task":"#task-1","Deliver":{"source":"#subtask-1","ret":null}}
+{"task":"#task-1","Ready":{"source":"#subtask-1","event":{"Subtask":{"ret":null,"time":null}}}}
 {"task":"#task-1","ExportRet":{"ret":"42","time":null}}
 "##
     );
@@ -608,7 +589,6 @@ fn a_call_between_instances_has_no_method() -> Result<()> {
 /// The runtime on its own, with the exports proxy's and the forwarding code's calls made by hand.
 mod runtime {
     use super::*;
-    use trace::Deliver;
 
     // The canonical ABI's codes the hooks see.
     const EXIT: u64 = 0;
@@ -645,46 +625,36 @@ mod runtime {
         lines.iter().map(trace::json).collect()
     }
 
-    /// `stream.new` binds a stream with both ends at the guest's handles, a drop takes one out,
-    /// and the last drop consumes the label. A dropped end's handle is free for the next one.
+    /// A stream or future event names the guest's end by its handle, with the count copied and
+    /// how the copy ended; a future's carries no count.
     #[test]
-    fn the_guest_makes_and_drops_streams_and_futures() {
+    fn stream_and_future_events_name_the_guest_s_handle() {
         let mut r = record_runtime(vec![
-            site("stream.new", &[]),
-            site("stream.drop-readable", &[]),
-            site("stream.drop-writable", &[]),
-            site("future.new", &[]),
-            site("future.drop-readable", &[]),
+            site("lift", &["run"]),
+            site("waitable-set.wait", &[]),
+            site("waitable-set.poll", &[]),
         ]);
-        let ends = |r: u32, w: u32| (r as u64) | (w as u64) << 32;
-        let labels = |r: &Runtime<Local>| -> Vec<String> {
-            let mut l: Vec<_> = r
-                .ctx()
-                .gamma
-                .bindings()
-                .map(|(l, _)| l.to_string())
-                .collect();
-            l.sort();
-            l
-        };
-        r.after(0, 1, 0, 0, 0, ends(1, 2)).unwrap();
-        assert_eq!(labels(&r), ["stream-1"]);
-        r.before(1, 1, 1, 0, 0).unwrap();
-        // The readable end's handle is free again, for a new stream's end.
-        r.after(0, 1, 0, 0, 0, ends(1, 3)).unwrap();
-        assert_eq!(labels(&r), ["stream-1", "stream-2"]);
-        r.before(2, 1, 2, 0, 0).unwrap();
-        assert_eq!(labels(&r), ["stream-2"]);
-        // A drop of the wrong end, and of a handle that is no end, fail.
-        let wrong = r.before(2, 1, 1, 0, 0).unwrap_err();
+        let task = r.open_export().unwrap();
+        r.export(&task, "run".into(), vec![]).unwrap();
+        r.before(0, 1, 0, 0, 0).unwrap();
+        r.before(1, 1, 9, 0, 0).unwrap();
+        // A read of 3 items on the guest's handle 2 completed.
+        r.event(1, 1, 9, 2, (2, 3 << 4)).unwrap();
+        r.before(1, 1, 9, 0, 0).unwrap();
+        // The writer dropped its end after 1 more item.
+        r.event(1, 1, 9, 2, (2, 1 << 4 | 1)).unwrap();
+        // A poll finds a future's read complete.
+        r.event(2, 1, 9, 4, (5, 0)).unwrap();
         assert_eq!(
-            wrong.0,
-            "the guest dropped #stream-2's readable end as a writable end"
+            json(r.ctx_mut().take_lines())[2..],
+            [
+                r##"{"task":"#task-1","Ready":{"source":"@0:2","event":{"StreamRead":{"count":3,"result":"Completed"}}}}"##,
+                r##"{"task":"#task-1","Wait":null}"##,
+                r##"{"task":"#task-1","Ready":{"source":"@0:2","event":{"StreamRead":{"count":1,"result":"Dropped"}}}}"##,
+                r##"{"task":"#task-1","Poll":"@0:5"}"##,
+                r##"{"task":"#task-1","Ready":{"source":"@0:5","event":{"FutureRead":"Completed"}}}"##,
+            ]
         );
-        assert!(r.before(1, 1, 9, 0, 0).is_err());
-        r.after(3, 1, 0, 0, 0, ends(4, 5)).unwrap();
-        r.before(4, 1, 4, 0, 0).unwrap();
-        assert_eq!(labels(&r), ["future-1", "stream-2"]);
     }
 
     #[test]
@@ -711,9 +681,9 @@ mod runtime {
         assert_eq!(
             json(r.ctx_mut().take_lines())[4..],
             [
-                r##"{"task":"#task-1","Deliver":{"source":"#subtask-1","ret":"10"}}"##,
+                r##"{"task":"#task-1","Ready":{"source":"#subtask-1","event":{"Subtask":{"ret":"10","time":null}}}}"##,
                 r##"{"task":"#task-1","Wait":null}"##,
-                r##"{"task":"#task-1","Deliver":{"source":"#subtask-2","ret":"20"}}"##,
+                r##"{"task":"#task-1","Ready":{"source":"#subtask-2","event":{"Subtask":{"ret":"20","time":null}}}}"##,
                 r##"{"task":"#task-1","ExportRet":{"ret":null,"time":null}}"##,
             ]
         );
@@ -738,9 +708,12 @@ mod runtime {
             let source = format!("#subtask-{}", i + 1);
             assert_eq!(
                 delivered.event,
-                Event::Deliver(Deliver {
+                Event::Ready(Ready {
                     source,
-                    ret: Some(value.into())
+                    event: WaitableEvent::Subtask(Returned {
+                        ret: Some(value.into()),
+                        time: None,
+                    }),
                 })
             );
         }

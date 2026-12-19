@@ -10,10 +10,28 @@ pub struct Cursor {
 fn untimed(line: &Line) -> Line {
     let mut line = line.clone();
     match &mut line.event {
-        Event::ExportRet(ExportRet { time, .. }) | Event::Ret(Ret { time, .. }) => *time = None,
+        Event::ExportRet(ExportRet { time, .. })
+        | Event::Ret(Ret { time, .. })
+        | Event::Ready(Ready {
+            event: WaitableEvent::Subtask(Returned { time, .. }),
+            ..
+        }) => *time = None,
         _ => {}
     }
     line
+}
+
+/// What the host does for the guest to get `ready`: return the subtask's result. A stream or
+/// future event needs nothing: its relay's lines before it made it pending.
+fn resolve(ready: &Ready) -> Step {
+    match &ready.event {
+        WaitableEvent::Subtask(Returned { ret, time }) => Step::Resolve(Ret {
+            subtask: ready.source.clone(),
+            ret: ret.clone(),
+            time: *time,
+        }),
+        _ => Step::None,
+    }
 }
 
 impl Cursor {
@@ -89,23 +107,18 @@ impl Cursor {
         }
         Ok(match &line.event {
             Event::Export(_) | Event::HostDrop(_) if self.ready(i) => Step::Host(line.clone()),
-            Event::Deliver(deliver) => Step::Resolve(deliver.clone()),
-            // A poll hit: its result must be there before the poll.
+            // A poll hit: its event must be pending before the poll.
             Event::Poll(Some(source)) => match self.lines.get(i + 1).map(|l| &l.event) {
-                Some(Event::Deliver(deliver)) if deliver.source == *source => {
-                    Step::Resolve(deliver.clone())
-                }
+                Some(Event::Ready(ready)) if ready.source == *source => resolve(ready),
                 _ => {
                     return Err(format!(
-                        "the trace's poll of {source} is not followed by its delivery"
+                        "the trace's poll of {source} is not followed by its event"
                     ));
                 }
             },
+            Event::Ready(ready) => resolve(ready),
             // A call its caller blocks in.
-            Event::Ret(Ret { subtask, ret, .. }) => Step::Resolve(Deliver {
-                source: subtask.clone(),
-                ret: ret.clone(),
-            }),
+            Event::Ret(ret) => Step::Resolve(ret.clone()),
             _ => Step::None,
         })
     }

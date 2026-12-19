@@ -51,15 +51,16 @@ interface gamma-types {
   record slot { instance: u32, index: u32 }
   /// Which of the two ends of a stream or future.
   enum end-kind { readable, writable }
-  /// Where an end is: in the guest, at a handle in its table, or out of the guest, held by a
-  /// relay, an endpoint or a value in flight.
-  variant place { guest(slot), out }
+  /// Where an end is: in the guest, or out of it, held by a relay, an endpoint or a value in
+  /// flight. Γ doesn't keep the guest's handle for an end: no hook sees an end cross, and the
+  /// guest will name one by its pair's identity instead (`docs/p3-thin-abi.md`, "Pair
+  /// identity").
+  enum place { guest, out }
   /// Where each of a stream's or future's two ends is, while it exists: none once dropped.
   record end-pair { readable: option<place>, writable: option<place> }
   /// ι, where a bound thing is in the run: a resource at the proxy's handle for it, a subtask
   /// at its handle, a task or thread at its thread index, a stream or future at its two ends.
-  /// Only a stream's or future's moves while it is bound, with its ends; an end in the guest is
-  /// at a handle in the same table as a subtask's.
+  /// Only a stream's or future's moves while it is bound, with its ends.
   variant location { proxy-handle(u32), guest-handle(slot), thread(slot), pair(end-pair) }
   /// The side that sends a value: the guest for import arguments, export results and its
   /// drops, the host for import results, export arguments and its drops.
@@ -93,29 +94,24 @@ interface gamma {
   /// Consumes the object `label`, which must be live at `kind`. A resource's rules consume it
   /// instead, by Move.
   close: func(label: string, kind: kind) -> result<_, string>;
-  /// Γ⁻¹: the live label of `kind` at `location`. A stream or future is at either end's
-  /// guest handle.
+  /// Γ⁻¹: the live label of `kind` at `location`.
   label-of: func(kind: kind, location: location) -> option<string>;
   /// Ends the lends to `task`: removes the resources lent to it. The runtime calls it when the
   /// task returns.
   end-scope: func(task: string);
 
-  // Stream and future ends. `open` binds a stream or future, in no task, with both ends out of
-  // the guest; a guest-made one then `attach-end`s both. An end the guest sends or drops leaves
-  // it by `detach-end`, and the label closes when its last end is dropped.
+  // Stream and future ends. A relay binds the stream or future the guest is a party to when an
+  // end crosses: `open` binds it, in no task, with both ends out of the guest, and
+  // `attach-end` puts in the guest the end the guest has. The label closes when the relay has
+  // seen both ends dropped.
 
-  /// Puts `end` of the stream or future `label`, at `kind`, in the guest, at its handle `slot`:
-  /// the end was out of the guest, and the slot is no other live binding's.
-  attach-end: func(label: string, kind: kind, end: end-kind, slot: slot) -> result<_, string>;
-  /// Takes the end at the guest's handle `slot` out of the guest, where it was: one the guest
-  /// sends or drops. Returns its label and which end it is.
-  detach-end: func(slot: slot) -> result<tuple<string, end-kind>, string>;
-  /// Drops `end` of the stream or future `label`, which is out of the guest. Returns whether it
-  /// was the last, which consumes the label.
+  /// Puts `end` of the stream or future `label`, at `kind`, in the guest: the end was out of
+  /// it.
+  attach-end: func(label: string, kind: kind, end: end-kind) -> result<_, string>;
+  /// Drops `end` of the stream or future `label`, wherever it is: the relay's own, or the
+  /// guest's, once the relay sees it dropped. Returns whether it was the last, which consumes
+  /// the label.
   drop-end: func(label: string, end: end-kind) -> result<bool, string>;
-  /// The stream or future end at the guest's handle `slot`, of any payload type: what a wait's
-  /// stream or future event names.
-  end-at: func(slot: slot) -> option<tuple<string, end-kind>>;
 
   // The resource rules (Bind, Lend, Move, Borrow), each picked by the owner, own or borrow, and
   // the sender. A Lend lasts for the task `scope`, the export call the host lends to.

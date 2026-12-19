@@ -16,6 +16,7 @@ mod dialog;
 mod fuzz;
 mod parse;
 mod record;
+mod relay;
 mod replay;
 mod runtime;
 pub mod util;
@@ -30,6 +31,9 @@ pub struct State {
     /// The rewritten guest's hook sites, in id order, for the runtime that the imports component
     /// of a record or replay holds. Empty for a guest the rewriter found nothing to hook in.
     pub sites: Vec<Site>,
+    /// Whether a stream, or a future, of some payload crosses the proxy.
+    pub has_streams: bool,
+    pub has_futures: bool,
     /// The WIT the bindings were generated from
     pub resolve: Resolve,
     /// The interface of each Rust module of the bindings
@@ -100,11 +104,15 @@ pub fn generate(
     let ast = syn::parse_file(bindings)?;
     let mut state = State::new(mode.clone(), resolve, world);
     state.sites = sites.to_vec();
+    state.has_streams = State::has_payloads(bindings, "wit_stream");
+    state.has_futures = State::has_payloads(bindings, "wit_future");
     state.generate_preamble();
     state.find_all_items(&ast.items, vec![]);
     state.generate_stubs();
     let traits = crate::traits::TraitGenerator::new(&state).generate();
     state.output.extend(traits);
+    let relays = state.relay_items();
+    state.output.extend(relays);
     match mode {
         Mode::Replay | Mode::Fuzz | Mode::Dialog => {
             let defs = state.replay_defs();
@@ -129,6 +137,8 @@ impl State {
         State {
             mode,
             sites: Vec::new(),
+            has_streams: false,
+            has_futures: false,
             interfaces: wit::interface_modules(&resolve, world),
             conversions: wit::conversion_funcs(&resolve),
             host_interfaces: wit::host_interfaces(&resolve, world),

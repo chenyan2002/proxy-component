@@ -75,12 +75,6 @@ impl exports::proxy::abi::hooks::Guest for Stub {
     fn event(site: u32, thread: u32, set: u32, code: u32, payload: Vec<(u32, u32)>) {
         abi_proxy::component::event::<Io>(site, thread, set, code, &payload)
     }
-    fn next_capture() -> u32 {
-        abi_proxy::component::next_capture::<Io>()
-    }
-    fn capture_region() -> u64 {
-        abi_proxy::component::capture_region::<Io>()
-    }
 }
 impl exports::proxy::conversion::conversion::Guest for Stub {
     fn get_mock_test_p3_host_counter() -> exports::proxy::conversion::conversion::TestP3HostCounter {

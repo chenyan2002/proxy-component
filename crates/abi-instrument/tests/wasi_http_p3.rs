@@ -92,10 +92,6 @@ fn link_hooks(linker: &mut Linker<Ctx>) -> Result<()> {
             Ok(())
         },
     )?;
-    i.func_wrap("next-capture", |_, (): ()| Ok((0u32,)))?;
-    i.func_wrap("capture-region", |_, (): ()| -> Result<(u64,)> {
-        wasmtime::bail!("no capture was requested")
-    })?;
     Ok(())
 }
 

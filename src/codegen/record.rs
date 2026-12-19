@@ -69,6 +69,15 @@ impl State {
                 quote! { abi_proxy::component::ret::<Io>(&__call, __ret, __time) },
             )
         };
+        // An end in a value gets a relay that faces the guest on the other side of its sender.
+        let (set_args_sender, set_ret_sender) = if self.has_ends() {
+            (
+                quote! { __set_sender(#args_sender); },
+                quote! { __set_sender(#ret_sender); },
+            )
+        } else {
+            (quote! {}, quote! {})
+        };
         // Synth: Γ's rules give the labels in the values each side sends.
         let init_vec = if matches!(kind, Some(ResourceFuncKind::Method)) {
             quote! { vec![wasm_wave::to_string(&Relate::synth(&self, #args_sender)).unwrap()] }
@@ -94,6 +103,7 @@ impl State {
                let __start = proxy::util::debug::now();
                let res = #func(#(#call_args),*)#await_;
                let __time = proxy::util::debug::now() - __start;
+               #set_ret_sender
                let __ret = Some(wasm_wave::to_string(&Relate::synth(&res, #ret_sender)).unwrap());
                #close;
                #res
@@ -102,6 +112,7 @@ impl State {
         parse_quote! {
             #sig {
                 #before_args
+                #set_args_sender
                 let #is_mut params: Vec<String> = #init_vec;
                 #(
                     let #arg_names = #arg_names.to_proxy();

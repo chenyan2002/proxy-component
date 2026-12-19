@@ -1,26 +1,100 @@
 package proxy:recorder@0.1.0;
 
-/// A line of the trace, whose labels have their `#`, and a replay's step. The `trace` crate
-/// generates these types (world `trace`), with serde, except `line`, whose JSON is flat; every
-/// other binding of them is the crate's (wit-bindgen's `with`).
 interface types {
   record export-call { method: string, args: list<string> }
   record export-ret { ret: option<string>, time: option<u64> }
   record call { subtask: string, method: option<string>, args: list<string> }
+  /// A subtask's result reaching the guest at its call site, from an async `canon lower` that
+  /// returned RETURNED, or a sync lowering.
   record ret { subtask: string, ret: option<string>, time: option<u64> }
-  record deliver { source: string, ret: option<string> }
+  /// A subtask's result, by its SUBTASK event with state RETURNED.
+  record returned { ret: option<string>, time: option<u64> }
+  /// How a copy on a stream or future end ended: the canonical ABI's copy result.
+  enum copy-result { completed, dropped, cancelled }
+  /// The guest's own read or write on its stream end completed: the count of items copied,
+  /// the same count the other side's `host-done` sees, and how the copy ended.
+  record stream-copy { count: u32, %result: copy-result }
+  /// An event the canonical ABI gives the guest about one of its waitables, by its event code.
+  /// A future's carries no count: its one value was copied if it completed.
+  variant waitable-event {
+    subtask(returned),
+    stream-read(stream-copy),
+    stream-write(stream-copy),
+    future-read(copy-result),
+    future-write(copy-result),
+  }
+  /// The guest got `event` about the waitable `source`. A subtask's source is its label. A
+  /// stream or future end's is the guest's handle, `@instance:handle`, until the guest can
+  /// name an end's pair (`docs/p3-thin-abi.md`, "Pair identity").
+  record ready { source: string, event: waitable-event }
+  // The host's side of a stream or future the guest shares with it, the other end of the
+  // guest's: in no task, as `host-drop` is. The host's operation and the guest's on one stream
+  // see the same count.
+
+  /// The host starts writing `items`, a WAVE list, to the guest's end `end`.
+  record host-write { end: string, items: string }
+  /// The host starts reading up to `capacity` items from the guest's end `end`.
+  record host-read { end: string, capacity: u32 }
+  /// The host's operation on the stream or future `end` completed: the count it wrote, or the
+  /// items it read as a WAVE list, and how it ended.
+  record host-done {
+    end: string,
+    count: u32,
+    items: option<string>,
+    %result: copy-result,
+  }
+  /// A line's event. Some come from the proxies' forwarding code, the others from the ABI
+  /// hooks alone, each named with the canonical built-in whose hook writes it. "A callback"
+  /// is the `before` hook of a callback's entry, and "its exit" the `after` hook of a lift or
+  /// a callback, by the code it returns.
   variant event {
+    /// The host calls an export function.
     %export(export-call),
+    /// The export function returned to the host.
     export-ret(export-ret),
+    /// The host drops a guest resource, or its end of a stream or future.
     host-drop(string),
+    /// The guest calls an import function.
+    ///
+    /// With no `method`, hooks alone: a call between two instances of the guest, which
+    /// crosses no proxy, seen by the `before` hook of the callee's lift, or by the `after`
+    /// hook of the caller's async lowering if the callee's lift has no hooks. No proxy lifts
+    /// its values, so `args` is empty and its `ret` has none; a replay runs both instances,
+    /// which recompute them. The line is a checkpoint and a binding, not an input: a replay
+    /// checks the call happens at the same point, and the line binds the subtask's label and
+    /// opens the callee's task, which has no `export`, for the callee's own lines to cite.
     call(call),
+    /// A call's result reaches the guest at its call site. The forwarding code gets the
+    /// host's result first, but the line is where the guest observes it, since the trace is
+    /// in guest observation order: the forwarding code writes it only if the host returns
+    /// while the guest is still in its async lowering, which then returns RETURNED. Otherwise
+    /// hooks alone: the `after` hook of a sync `canon lower`, whose caller other tasks may run
+    /// past while it blocks, or of an async one to another instance of the guest.
     ret(ret),
+    /// The guest drops a host resource.
     guest-drop(string),
-    deliver(deliver),
+    /// The guest blocks. The `before` hook of `waitable-set.wait`, or an exit
+    /// with WAIT.
     wait,
+    /// The guest polls, and the source of the event it got, if any, which its `ready` line
+    /// gives next. The `event` hook of `waitable-set.poll`.
     poll(option<string>),
+    /// The guest yields. The `before` hook of `thread.yield`, or an exit with
+    /// YIELD.
     %yield,
+    /// The guest runs again after a yield. The `after` hook of `thread.yield`,
+    /// or a callback with no event.
     %resume,
+    /// The guest got an event: a subtask returned, or its async read or write on a stream or
+    /// future end completed. It starts a turn. It comes from the `event` hook of
+    /// `waitable-set.wait` or `waitable-set.poll`, or the `before` hook of a callback. The
+    /// guest's observation of the completion is a scheduling point, which only the ABI hooks
+    /// can see.
+    ready(ready),
+    /// The host's side of a stream or future, observed by relay on the proxy side.
+    host-write(host-write),
+    host-read(host-read),
+    host-done(host-done),
   }
   record line { task: option<string>, thread: option<string>, event: event }
 
@@ -33,9 +107,9 @@ interface types {
     /// The exports proxy is to do this line now: an export call, or a host drop once every
     /// line before it is done.
     host(line),
-    /// The host completes the call `source` with `ret`: a delivery, a poll's hit or the return
-    /// of a call its caller blocks in.
-    resolve(deliver),
+    /// The host completes the call `ret.subtask` with `ret.ret`: a subtask's `ready`, a poll's
+    /// hit included, or the return of a call its caller blocks in.
+    resolve(ret),
     /// Nothing yet: the guest's next turn runs first.
     none,
   }
@@ -87,8 +161,16 @@ interface export-record {
   /// The export of `task` returned `ret` to the exports proxy, after `time` nanoseconds. The
   /// task may still run.
   export-ret: func(task: string, ret: option<string>, time: option<u64>);
-  /// The host drops a guest resource it holds: the own handle value, e.g. "#counter-2".
+  /// The host drops a guest resource it holds: the own handle value, e.g. "#counter-2". Also
+  /// the host's drop of its end of a stream or future, e.g. "#stream-1".
   host-drop: func(handle: string);
+  /// The host starts writing `items`, a WAVE list, to the guest's end `end`.
+  host-write: func(end: string, items: string);
+  /// The host starts reading up to `capacity` items from the guest's end `end`.
+  host-read: func(end: string, capacity: u32);
+  /// The host's operation on `end` completed, with the canonical ABI's copy result `result`:
+  /// the count it wrote, or the items it read.
+  host-done: func(end: string, count: u32, items: option<string>, %result: u32);
 }
 
 /// The exports proxy's replay: it does what the trace has the host do.

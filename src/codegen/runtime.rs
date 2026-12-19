@@ -53,12 +53,6 @@ impl State {
                 fn event(site: u32, thread: u32, set: u32, code: u32, payload: Vec<(u32, u32)>) {
                     abi_proxy::component::event::<Io>(site, thread, set, code, &payload)
                 }
-                fn next_capture() -> u32 {
-                    abi_proxy::component::next_capture::<Io>()
-                }
-                fn capture_region() -> u64 {
-                    abi_proxy::component::capture_region::<Io>()
-                }
             }
         };
         file.items
@@ -79,6 +73,15 @@ impl State {
                 }
                 fn host_drop(handle: String) {
                     abi_proxy::component::host_drop::<Io>(&handle)
+                }
+                fn host_write(end: String, items: String) {
+                    abi_proxy::component::host_write::<Io>(end, items)
+                }
+                fn host_read(end: String, capacity: u32) {
+                    abi_proxy::component::host_read::<Io>(end, capacity)
+                }
+                fn host_done(end: String, count: u32, items: Option<String>, result: u32) {
+                    abi_proxy::component::host_done::<Io>(end, count, items, result)
                 }
             }
         }

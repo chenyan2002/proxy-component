@@ -1,7 +1,7 @@
 //! What the rewriter places at the start of a component definition: the hook imports,
 //! the lowered hooks every adapter calls, and one wrapper component per child instantiation
 //! that tells the child its site base.
-use crate::adapter::{I32, Imports, finish, site_id, support, trampoline_table};
+use crate::adapter::{I32, Imports, finish, site_base, site_id, trampoline_table};
 use crate::rewrite::Prefix;
 use crate::{INSTANCE, INTERFACE, WIT};
 use std::sync::OnceLock;
@@ -62,8 +62,8 @@ pub(crate) const BASE_INSTANCE: u32 = 1;
 /// The component function a site's event hook is lowered from.
 pub(crate) const EVENT: u32 = 2;
 
-// Component functions 0..5 of the prefix, aliased by name in this order.
-const HOOKS: [&str; 5] = ["before", "after", "event", "next-capture", "capture-region"];
+// Component functions 0..3 of the prefix, aliased by name in this order.
+const HOOKS: [&str; 3] = ["before", "after", "event"];
 
 /// `(instance (export "base" (func (result u32))))`: the type of [`INSTANCE`].
 fn base_type() -> InstanceType {
@@ -199,61 +199,52 @@ pub(crate) fn prefix(nested: bool, own: Option<u32>, bases: &[u32]) -> Prefix {
             });
         }
         c.section(&aliases);
-        // Core functions 0..4: before, after, next-capture, capture-region. Then base.
+        // Core functions 0, 1: before, after. Then base. The event hook is lowered per site.
         let mut canon = CanonicalFunctionSection::new();
-        for func in [0, 1, 3, 4] {
+        for func in [0, 1] {
             canon.lower(func, []);
         }
         if nested {
             canon.lower(HOOKS.len() as u32, []);
         }
         // The host must enable component-model-threading for this.
-        let thread_index = 4 + n;
+        let thread_index = 2 + n;
         canon.thread_index();
         c.section(&canon);
         let mut core_funcs = thread_index + 1;
-        module(&mut c, &support(nested));
+        // Core instances: in a nested component, `base` and the `site-base` module that asks it
+        // once; then the trampoline table, if any; then `hooks`.
+        let mut core_instances = 0;
+        let mut instances = InstanceSection::new();
+        if nested {
+            module(&mut c, &site_base());
+            instances.export_items([("base", ExportKind::Func, 2)]);
+            instances.instantiate(0, [("hooks", ModuleArg::Instance(0))]);
+            core_instances += 2;
+        }
         if slots > 0 {
             module(&mut c, &trampoline_table(slots));
-        }
-        let mut instances = InstanceSection::new();
-        let mut env = vec![
-            ("next-capture", ExportKind::Func, 2),
-            ("capture-region", ExportKind::Func, 3),
-        ];
-        if nested {
-            env.push(("base", ExportKind::Func, 4));
-        }
-        instances.export_items(env);
-        instances.instantiate(0, [("hooks", ModuleArg::Instance(0))]);
-        if slots > 0 {
-            instances.instantiate(1, Vec::<(&str, ModuleArg)>::new());
+            instances.instantiate(n, Vec::<(&str, ModuleArg)>::new());
+            core_instances += 1;
         }
         c.section(&instances);
         let mut aliases = ComponentAliasSection::new();
         let mut items = vec![
             ("before", ExportKind::Func, 0),
             ("after", ExportKind::Func, 1),
-            ("next-capture", ExportKind::Func, 2),
-            ("capture-region", ExportKind::Func, 3),
         ];
-        let support_exports: &[&str] = if nested {
-            &["drain", "site-base"]
-        } else {
-            &["drain"]
-        };
-        for name in support_exports {
+        if nested {
             aliases.alias(Alias::CoreInstanceExport {
                 instance: 1,
                 kind: ExportKind::Func,
-                name,
+                name: "site-base",
             });
-            items.push((name, ExportKind::Func, core_funcs));
+            items.push(("site-base", ExportKind::Func, core_funcs));
             core_funcs += 1;
         }
         if slots > 0 {
             aliases.alias(Alias::CoreInstanceExport {
-                instance: 2,
+                instance: 2 * n,
                 kind: ExportKind::Table,
                 name: "trampolines",
             });
@@ -264,11 +255,11 @@ pub(crate) fn prefix(nested: bool, own: Option<u32>, bases: &[u32]) -> Prefix {
         let mut hooks = InstanceSection::new();
         hooks.export_items(items);
         c.section(&hooks);
-        let core_instances = 3 + u32::from(slots > 0);
+        core_instances += 1;
         prefix.funcs = HOOKS.len() as u32 + n;
         prefix.core_funcs = core_funcs;
         prefix.core_instances = core_instances;
-        prefix.modules = 1 + u32::from(slots > 0);
+        prefix.modules = n + u32::from(slots > 0);
         prefix.tables = u32::from(slots > 0);
         prefix.hooks = Some(core_instances - 1);
     }

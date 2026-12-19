@@ -35,9 +35,8 @@
 //! published. An `ExportRet` is the exports proxy's, which sees a return when it is next
 //! scheduled, so it is checked against the task's next line whenever it comes.
 //!
-//! This first slice handles async calls, waits, polls, yields and callbacks, and the ends of the
-//! streams and futures the guest makes and drops. Transfers on streams and futures, spawned
-//! threads and cancellation are rejected with [`Error`].
+//! This first slice handles async calls, waits, polls, yields and callbacks. Streams and futures,
+//! spawned threads and cancellation are rejected with [`Error`].
 //!
 //! Γ and the trace are the [`Context`]'s: the recorder component's in a composition (see
 //! [`component`]), which also holds a replay's cursor, or an in-process one in the tests. The
@@ -52,9 +51,12 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 
 use futures_channel::oneshot;
-use gamma::{EndKind, Kind, Location, Slot};
+use gamma::{Kind, Location, Slot};
 use label::{Label, Subtask, Task, Thread};
-use trace::{Call as CallLine, Deliver, Event, ExportCall, ExportRet, Line, Ret, Step};
+use trace::{
+    Call as CallLine, CopyResult, Event, ExportCall, ExportRet, Line, Ready, Ret, Returned, Step,
+    StreamCopy, WaitableEvent,
+};
 
 /// What a hook site does, from the rewriter's site list.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,11 +74,6 @@ pub enum Op {
     /// `thread.yield` and the other built-ins that yield and come back.
     Yield,
     SubtaskDrop,
-    /// `stream.new` or `future.new`: the guest makes one, of `Kind::Stream` or `Kind::Future`,
-    /// with both ends in its table.
-    New(Kind),
-    /// The guest drops an end of a stream or future.
-    DropEnd(Kind, EndKind),
     /// Any other built-in, by name: not supported yet.
     Other(String),
 }
@@ -93,12 +90,6 @@ impl Op {
             "waitable-set.poll" => Op::Poll,
             "thread.yield" | "thread.yield-then-resume" | "thread.yield-then-promote" => Op::Yield,
             "subtask.drop" => Op::SubtaskDrop,
-            "stream.new" => Op::New(Kind::Stream),
-            "future.new" => Op::New(Kind::Future),
-            "stream.drop-readable" => Op::DropEnd(Kind::Stream, EndKind::Readable),
-            "stream.drop-writable" => Op::DropEnd(Kind::Stream, EndKind::Writable),
-            "future.drop-readable" => Op::DropEnd(Kind::Future, EndKind::Readable),
-            "future.drop-writable" => Op::DropEnd(Kind::Future, EndKind::Writable),
             other => Op::Other(other.to_string()),
         }
     }
@@ -136,6 +127,10 @@ const WAIT: u64 = 2;
 /// Event codes.
 const EVENT_NONE: u32 = 0;
 const EVENT_SUBTASK: u32 = 1;
+const EVENT_STREAM_READ: u32 = 2;
+const EVENT_STREAM_WRITE: u32 = 3;
+const EVENT_FUTURE_READ: u32 = 4;
+const EVENT_FUTURE_WRITE: u32 = 5;
 /// Subtask states, in the low 4 bits of an async lowering's result and in a subtask event.
 const STARTED: u32 = 1;
 const RETURNED: u32 = 2;
@@ -224,18 +219,6 @@ pub trait Context {
     fn running(&self, slot: Slot) -> Option<(String, Option<String>)>;
     /// Whether a task is live.
     fn has_task(&self) -> bool;
-    /// Puts `end` of the stream or future `label` in the guest at `slot`.
-    fn attach_end(
-        &mut self,
-        label: &str,
-        kind: Kind,
-        end: EndKind,
-        slot: Slot,
-    ) -> Result<(), Error>;
-    /// Takes the end at `slot` out of the guest: its label and which end it is.
-    fn detach_end(&mut self, slot: Slot) -> Result<(String, EndKind), Error>;
-    /// Drops `end` of `label`, which is out of the guest. Whether it was the last.
-    fn drop_end(&mut self, label: &str, end: EndKind) -> Result<bool, Error>;
 
     // The trace (see `trace::Cursor`).
     /// Record: writes `line`. Replay: checks it against the trace, and consumes the trace's.
@@ -556,15 +539,15 @@ impl<C: Context> Runtime<C> {
                     let _ = driver.send(Some(event));
                 }
             }
-            Step::Resolve(Deliver { source, ret }) => self.resolve(&source, ret),
+            Step::Resolve(Ret { subtask, ret, .. }) => self.resolve(&subtask, ret),
             Step::None => {}
         }
         Ok(())
     }
 
-    /// Completes the parked call `source` with `ret`, if it is one.
-    fn resolve(&mut self, source: &str, ret: Option<String>) {
-        let label = unhash(source);
+    /// Completes the parked call `subtask` with `ret`, if it is one.
+    fn resolve(&mut self, subtask: &str, ret: Option<String>) {
+        let label = unhash(subtask);
         if let Some(tx) = self.replaying().parked.remove(label) {
             self.calls.get_mut(label).unwrap().result = Some(ret.clone());
             self.waking += 1;
@@ -708,6 +691,11 @@ impl<C: Context> Runtime<C> {
     /// The host drops a guest resource it holds, outside of any task: the own handle value.
     pub fn host_drop(&mut self, handle: String) -> Result<(), Error> {
         self.push(&At::default(), Event::HostDrop(handle))
+    }
+
+    /// The host's side of a stream or future, from a relay: in no task.
+    pub fn host_copy(&mut self, event: Event) -> Result<(), Error> {
+        self.push(&At::default(), event)
     }
 
     /// The guest drops a host resource it holds: the own handle value. A replay checks that the
@@ -878,25 +866,7 @@ impl<C: Context> Runtime<C> {
             }
             Op::Poll => self.publish()?,
             Op::SubtaskDrop => {}
-            // The handle is free once the drop returns, so Γ lets go of it first. A drop of the
-            // wrong end traps in the guest right after.
-            Op::DropEnd(_, end) => {
-                let (label, dropped) = self.ctx.detach_end(Slot::new(slot.instance, a))?;
-                if dropped != end {
-                    let name = |e| match e {
-                        EndKind::Readable => "readable",
-                        EndKind::Writable => "writable",
-                    };
-                    fail!(
-                        "the guest dropped #{label}'s {} end as a {} end",
-                        name(dropped),
-                        name(end)
-                    );
-                }
-                self.ctx.drop_end(&label, end)?;
-            }
             Op::Lower => fail!("an async lowering has no before hook"),
-            Op::New(_) => fail!("{:?} has no before hook", site.op),
             Op::Other(name) => fail!("{name} is not supported yet"),
         }
         Ok(())
@@ -943,19 +913,7 @@ impl<C: Context> Runtime<C> {
                 self.push(&at, Event::Resume)?;
                 self.current = Some(slot);
             }
-            // Both ends of a stream or future the guest makes are in its table: the readable
-            // end's handle, then the writable end's.
-            Op::New(kind) => {
-                let label = self.ctx.open(kind.clone(), None, None)?;
-                for (end, handle) in [
-                    (EndKind::Readable, result as u32),
-                    (EndKind::Writable, (result >> 32) as u32),
-                ] {
-                    let at = Slot::new(slot.instance, handle);
-                    self.ctx.attach_end(&label, kind.clone(), end, at)?;
-                }
-            }
-            Op::Wait | Op::Poll | Op::SubtaskDrop | Op::DropEnd(..) => {
+            Op::Wait | Op::Poll | Op::SubtaskDrop => {
                 fail!("{:?} has no after hook", site.op)
             }
             Op::Other(name) => fail!("{name} is not supported yet"),
@@ -1010,6 +968,7 @@ impl<C: Context> Runtime<C> {
                 let at = self.at(slot)?;
                 let source = match code {
                     EVENT_NONE => None,
+                    EVENT_STREAM_READ..=EVENT_FUTURE_WRITE => Some(end_name(slot, payload.0)),
                     _ => Some(self.source(slot, code, payload.0)?.to_string()),
                 };
                 self.push(&at, Event::Poll(source))?;
@@ -1020,6 +979,24 @@ impl<C: Context> Runtime<C> {
             }
             _ => fail!("{:?} has no event hook", site.op),
         }
+    }
+
+    /// The guest got a stream or future event `code` on its end `index`: a copy ended with the
+    /// packed result `packed`. The end is named by the guest's handle, as no hook sees an end
+    /// cross (see [`end_name`]). Its relay's lines say what the other side did.
+    fn copy_event(code: u32, packed: u32) -> Result<WaitableEvent, Error> {
+        let result = copy_result(packed & 0xf)?;
+        let copy = StreamCopy {
+            count: packed >> 4,
+            result,
+        };
+        Ok(match code {
+            EVENT_STREAM_READ => WaitableEvent::StreamRead(copy),
+            EVENT_STREAM_WRITE => WaitableEvent::StreamWrite(copy),
+            // A future's event carries no count.
+            EVENT_FUTURE_READ => WaitableEvent::FutureRead(result),
+            _ => WaitableEvent::FutureWrite(result),
+        })
     }
 
     /// The label of the object an event is about.
@@ -1040,12 +1017,19 @@ impl<C: Context> Runtime<C> {
     }
 
     /// The guest's thread `slot` got event `code` with payload `p1`, `p2`, by a wait, a poll or
-    /// a callback: a callback with no event resumes, and a subtask's return is delivered.
+    /// a callback: a callback with no event resumes, and any other event is `Ready`.
     fn observe(&mut self, slot: Slot, code: u32, p1: u32, p2: u32) -> Result<(), Error> {
         let at = self.at(slot)?;
         if code == EVENT_NONE {
             self.push(&at, Event::Resume)?;
             return Ok(());
+        }
+        if let EVENT_STREAM_READ..=EVENT_FUTURE_WRITE = code {
+            let ready = Ready {
+                source: end_name(slot, p1),
+                event: Self::copy_event(code, p2)?,
+            };
+            return self.push(&at, Event::Ready(ready));
         }
         let subtask = self.source(slot, code, p1)?;
         if p2 != RETURNED {
@@ -1060,12 +1044,33 @@ impl<C: Context> Runtime<C> {
         };
         self.push(
             &at,
-            Event::Deliver(Deliver {
+            Event::Ready(Ready {
                 source: subtask.to_string(),
-                ret,
+                event: WaitableEvent::Subtask(Returned {
+                    ret,
+                    time: call.time,
+                }),
             }),
         )?;
         label::close(&mut self.ctx, &subtask)?;
         Ok(())
     }
+}
+
+/// How the trace names the guest's end at handle `index` of `slot`'s instance:
+/// `@instance:handle`. A stand-in for the end's label until the guest can name its pair
+/// (`docs/p3-thin-abi.md`, "Pair identity"): no hook sees an end cross, so Γ can't bind the
+/// guest's handle to the relay's label.
+fn end_name(slot: Slot, index: u32) -> String {
+    format!("@{}:{index}", slot.instance)
+}
+
+/// The canonical ABI's copy result `r`.
+pub(crate) fn copy_result(r: u32) -> Result<CopyResult, Error> {
+    Ok(match r {
+        0 => CopyResult::Completed,
+        1 => CopyResult::Dropped,
+        2 => CopyResult::Cancelled,
+        r => fail!("copy result {r} is not one of the canonical ABI's"),
+    })
 }

@@ -4,12 +4,12 @@
 {"task":"#task-2","Export":{"method":"test:p3/api.peek","args":["#borrow-d"]}}
 {"task":"#task-2","Call":{"subtask":"#subtask-2","method":"test:p3/host.read","args":["#borrow-d"]}}
 {"task":"#task-2","Wait":null}
-{"task":"#task-1","Deliver":{"source":"#subtask-1","ret":"10"}}
+{"task":"#task-1","Ready":{"source":"#subtask-1","event":{"Subtask":{"ret":"10"}}}}
 {"task":"#task-1","ExportRet":{"ret":"10"}}
 {"task":"#task-3","Export":{"method":"test:p3/api.peek","args":["#borrow-c"]}}
 {"task":"#task-3","Call":{"subtask":"#subtask-3","method":"test:p3/host.read","args":["#borrow-c"]}}
 {"task":"#task-3","Wait":null}
-{"task":"#task-2","Deliver":{"source":"#subtask-2","ret":"20"}}
+{"task":"#task-2","Ready":{"source":"#subtask-2","event":{"Subtask":{"ret":"20"}}}}
 {"task":"#task-2","ExportRet":{"ret":"20"}}
-{"task":"#task-3","Deliver":{"source":"#subtask-3","ret":"30"}}
+{"task":"#task-3","Ready":{"source":"#subtask-3","event":{"Subtask":{"ret":"30"}}}}
 {"task":"#task-3","ExportRet":{"ret":"30"}}

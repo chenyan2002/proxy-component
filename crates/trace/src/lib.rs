@@ -4,7 +4,7 @@
 //!
 //! Every line names the task it runs in: `#task-N`, bound by its `Export` and consumed by its
 //! `ExportRet`. Every import call gets a subtask, `#subtask-N`, bound by its `Call` and
-//! consumed by its `Ret` or `Deliver`. Labels are names bound in the trace, never runtime
+//! consumed by its `Ret`, or by its `Ready` if the guest gets its result by an event. Labels are names bound in the trace, never runtime
 //! handle numbers, so a trace whose labels are renamed consistently replays the same.
 
 use serde::{Deserialize, Serialize};
@@ -36,7 +36,9 @@ mod bindings {
         // No function of the world uses them.
         generate_unused_types: true,
         // Its JSON is flat, e.g. `{"task":"#task-1","Wait":null}`.
-        with: { "proxy:recorder/types@0.1.0/line": crate::Line },
+        with: {
+            "proxy:recorder/types@0.1.0/line": crate::Line,
+        },
     });
 }
 
@@ -46,7 +48,10 @@ pub mod types {
     pub use crate::Line;
     pub use crate::bindings::proxy::recorder::types::*;
 }
-pub use types::{Call, Deliver, Event, ExportCall, ExportRet, Ret, Step};
+pub use types::{
+    Call, CopyResult, Event, ExportCall, ExportRet, HostDone, HostRead, HostWrite, Ready, Ret,
+    Returned, Step, StreamCopy, WaitableEvent,
+};
 
 impl Line {
     pub fn new(task: Option<String>, event: Event) -> Self {
@@ -91,6 +96,11 @@ impl std::fmt::Display for Event {
                 None => Ok(()),
             }
         };
+        let copy_result = |f: &mut std::fmt::Formatter<'_>, result: &CopyResult| match result {
+            CopyResult::Completed => Ok(()),
+            CopyResult::Dropped => f.write_str(", dropped"),
+            CopyResult::Cancelled => f.write_str(", cancelled"),
+        };
         match self {
             // As component-ui writes drops, e.g. `drop #x-1`
             Event::HostDrop(handle) | Event::GuestDrop(handle) => write!(f, "drop {handle}"),
@@ -113,14 +123,47 @@ impl std::fmt::Display for Event {
                 write!(f, "{subtask} -> ")?;
                 ret(f, r, time)
             }
-            Event::Deliver(Deliver { source, ret: r }) => {
-                write!(f, "deliver {source} -> ")?;
-                ret(f, r, &None)
-            }
             Event::Wait => f.write_str("wait"),
             Event::Poll(source) => write!(f, "poll -> {}", source.as_deref().unwrap_or("none")),
             Event::Yield => f.write_str("yield"),
             Event::Resume => f.write_str("resume"),
+            Event::Ready(Ready { source, event }) => {
+                write!(f, "ready {source}: ")?;
+                let (op, count, result) = match event {
+                    WaitableEvent::Subtask(Returned { ret: r, time }) => {
+                        f.write_str("-> ")?;
+                        return ret(f, r, time);
+                    }
+                    WaitableEvent::StreamRead(StreamCopy { count, result }) => {
+                        ("read", Some(count), result)
+                    }
+                    WaitableEvent::StreamWrite(StreamCopy { count, result }) => {
+                        ("write", Some(count), result)
+                    }
+                    WaitableEvent::FutureRead(result) => ("read", None, result),
+                    WaitableEvent::FutureWrite(result) => ("write", None, result),
+                };
+                f.write_str(op)?;
+                if let Some(count) = count {
+                    write!(f, " {count}")?;
+                }
+                copy_result(f, result)
+            }
+            Event::HostWrite(HostWrite { end, items }) => write!(f, "{end} <- write {items}"),
+            Event::HostRead(HostRead { end, capacity }) => write!(f, "{end} <- read {capacity}"),
+            Event::HostDone(HostDone {
+                end,
+                count,
+                items,
+                result,
+            }) => {
+                write!(
+                    f,
+                    "{end} <- done {}",
+                    items.as_deref().unwrap_or(&count.to_string())
+                )?;
+                copy_result(f, result)
+            }
         }
     }
 }
@@ -151,15 +194,20 @@ mod tests {
 {"task":"#task-1","Call":{"subtask":"#subtask-2","method":null,"args":[]}}
 {"task":"#task-1","Wait":null}
 {"task":"#task-2","thread":"#thread-1","Resume":null}
-{"task":"#task-1","Deliver":{"source":"#subtask-2","ret":"3"}}
+{"task":"#task-1","Ready":{"source":"#subtask-2","event":{"Subtask":{"ret":"3","time":5}}}}
 {"task":"#task-1","Poll":null}
 {"task":"#task-1","Poll":"#subtask-2"}
 {"task":"#task-1","Yield":null}
 {"task":"#task-1","ExportRet":{"ret":"4","time":null}}
 {"HostDrop":"#x-1"}
+{"task":"#task-1","Ready":{"source":"@0:3","event":{"StreamRead":{"count":2,"result":"Completed"}}}}
+{"task":"#task-1","Ready":{"source":"@0:4","event":{"FutureWrite":"Dropped"}}}
+{"HostWrite":{"end":"#stream-1","items":"[1, 2]"}}
+{"HostRead":{"end":"#stream-2","capacity":64}}
+{"HostDone":{"end":"#stream-2","count":2,"items":"[1, 2]","result":"Dropped"}}
 "##;
         let lines = parse(text);
-        assert_eq!(lines.len(), 12);
+        assert_eq!(lines.len(), 17);
         assert_eq!(
             lines[1].event,
             Event::Call(Call {

@@ -16,12 +16,11 @@
 //! | task, thread | [`Location::Thread`], a thread index in the guest | a thread: its task |
 //! | stream, future | [`Location::Pair`], where each of its two ends is | none |
 //!
-//! Only a stream's or future's location changes while it is bound. A subtask is a handle like a
-//! stream or future end, in the same table; it only never occurs in a value. A stream or future
-//! has two ends, each in the guest at a handle or out of it until it is dropped, and its label
-//! lasts until both are dropped: it outlives the call it crossed in. The guest's handle for an
-//! end changes whenever the end leaves or arrives, and the proxy renumbers its own whenever it
-//! moves, so the label is its only stable name. Γ keeps the guest's handles only; the proxy's
+//! Only a stream's or future's location changes while it is bound. A stream or future has two
+//! ends, each in the guest or out of it until it is dropped, and its label lasts until both are
+//! dropped: it outlives the call it crossed in. The guest's handle for an end changes whenever
+//! the end leaves or arrives, and the proxy renumbers its own whenever it moves, so the label is
+//! its only stable name. No hook sees an end cross, so Γ keeps no handle for an end; the relay's
 //! end keeps the label.
 //!
 //! The guest's objects have no proxy number: the proxies have objects of their own
@@ -164,28 +163,15 @@ impl EndPair {
             EndKind::Writable => self.writable = place,
         }
     }
-    /// The end in the guest at `slot`, if one is.
-    pub fn at(&self, slot: Slot) -> Option<EndKind> {
-        [EndKind::Readable, EndKind::Writable]
-            .into_iter()
-            .find(|end| self.get(*end) == Some(Place::Guest(slot)))
-    }
 }
 
 impl Location {
-    /// The guest handles it holds: a subtask's handle, or a stream's or future's ends in the
-    /// guest. A thread index is in another table.
-    pub fn handles(self) -> impl Iterator<Item = Slot> {
-        let guest = |place: Option<Place>| match place {
-            Some(Place::Guest(slot)) => Some(slot),
+    /// The guest handle it holds: a subtask's. A thread index is in another table.
+    pub fn handle(self) -> Option<Slot> {
+        match self {
+            Location::GuestHandle(slot) => Some(slot),
             _ => None,
-        };
-        let (a, b) = match self {
-            Location::GuestHandle(slot) => (Some(slot), None),
-            Location::Pair(pair) => (guest(pair.readable), guest(pair.writable)),
-            Location::ProxyHandle(_) | Location::Thread(_) => (None, None),
-        };
-        a.into_iter().chain(b)
+        }
     }
 }
 
@@ -212,10 +198,7 @@ impl fmt::Display for Location {
 impl fmt::Display for Place {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Place::Guest(Slot { instance, index }) => write!(
-                f,
-                "in the guest, at its handle {index} in instance {instance}"
-            ),
+            Place::Guest => f.write_str("in the guest"),
             Place::Out => f.write_str("out of the guest"),
         }
     }

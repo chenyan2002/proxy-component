@@ -1,7 +1,6 @@
 //! The core modules the rewriter generates: the adapter template, the thread trampoline
 //! and the support module. They read no guest memory, hold no guest state and know no WIT
 //! types.
-use crate::Kind;
 use crate::guest::Site;
 use crate::table::Row;
 use wasm_encoder::reencode::{Reencode, RoundtripReencoder};
@@ -89,7 +88,7 @@ pub(crate) fn site_id(code: &mut InstructionSink<'_>, base: Option<u32>, id: u32
     }
 }
 
-/// The one template: `before`, drain for a callback, the original, `after`, `event`, drain.
+/// The one template: `before`, the original, `after`, `event`.
 pub(crate) fn adapter(site: &Site, id: u32, row: Row, nested: bool) -> Vec<u8> {
     let params = site.signature.params();
     let results = site.signature.results();
@@ -101,7 +100,6 @@ pub(crate) fn adapter(site: &Site, id: u32, row: Row, nested: bool) -> Vec<u8> {
         .then(|| m.func("hooks", "before", &BEFORE_TY, &[]));
     let after = row.after.then(|| m.func("hooks", "after", &AFTER_TY, &[]));
     let event = row.event.then(|| m.func("env", "event", &[I32; 6], &[]));
-    let drain = row.drain.then(|| m.func("hooks", "drain", &[], &[]));
     let base = nested.then(|| m.func("hooks", "site-base", &[], &[I32]));
     let ty = m.ty(params, results);
 
@@ -136,10 +134,6 @@ pub(crate) fn adapter(site: &Site, id: u32, row: Row, nested: bool) -> Vec<u8> {
         head(&mut code);
         code.call(f);
     }
-    let callback = site.kind == Kind::Callback;
-    if let (Some(f), true) = (drain, callback) {
-        code.call(f);
-    }
     for i in 0..n {
         code.local_get(i);
     }
@@ -165,9 +159,6 @@ pub(crate) fn adapter(site: &Site, id: u32, row: Row, nested: bool) -> Vec<u8> {
             .local_get(1)
             .i32_const(1)
             .call(f);
-    }
-    if let (Some(f), false) = (drain, callback) {
-        code.call(f);
     }
     for i in 0..results.len() as u32 {
         code.local_get(r + i);
@@ -290,82 +281,37 @@ pub(crate) fn spawn(id: u32, slot: u32, nested: bool) -> Vec<u8> {
     })
 }
 
-/// `drain()`: while `next-capture()` names an observer, call it on `capture-region()`.
-/// `observers` is empty until typed observers are generated, so a capture request traps.
-/// In a nested component, also `site-base()`: the instance's `base()`, asked once.
-pub(crate) fn support(nested: bool) -> Vec<u8> {
+/// `site-base()` for a nested component: the instance's `base()`, asked once.
+pub(crate) fn site_base() -> Vec<u8> {
     let mut m = Imports::default();
-    let next = m.func("hooks", "next-capture", &[], &[I32]);
-    let region = m.func("hooks", "capture-region", &[], &[I64]);
-    let base = nested.then(|| m.func("hooks", "base", &[], &[I32]));
-    let ty = m.ty(&[], &[]);
+    let base = m.func("hooks", "base", &[], &[I32]);
     let base_ty = m.ty(&[], &[I32]);
-    let observer = m.ty(&[I32; 2], &[]);
-    let mut body = Function::new([
-        (1, wasm_encoder::ValType::I32),
-        (1, wasm_encoder::ValType::I64),
-    ]);
-    let (k, r) = (0, 1);
-    body.instructions()
-        .block(wasm_encoder::BlockType::Empty)
-        .loop_(wasm_encoder::BlockType::Empty)
-        .call(next)
-        .local_tee(k)
-        .i32_eqz()
-        .br_if(1)
-        .call(region)
-        .local_tee(r)
-        .i32_wrap_i64()
-        .local_get(r)
-        .i64_const(32)
-        .i64_shr_u()
-        .i32_wrap_i64()
-        .local_get(k)
-        .i32_const(1)
-        .i32_sub()
-        .call_indirect(0, observer)
-        .br(0)
+    let mut cached = Function::new([]);
+    cached
+        .instructions()
+        .global_get(0)
+        .i32_const(-1)
+        .i32_eq()
+        .if_(wasm_encoder::BlockType::Empty)
+        .call(base)
+        .global_set(0)
         .end()
-        .end()
+        .global_get(0)
         .end();
     let index = m.funcs;
-    let mut functions = vec![ty];
-    let mut bodies = vec![body];
-    if let Some(base) = base {
-        let mut cached = Function::new([]);
-        cached
-            .instructions()
-            .global_get(0)
-            .i32_const(-1)
-            .i32_eq()
-            .if_(wasm_encoder::BlockType::Empty)
-            .call(base)
-            .global_set(0)
-            .end()
-            .global_get(0)
-            .end();
-        functions.push(base_ty);
-        bodies.push(cached);
-    }
-    finish(m, &functions, &bodies, |module| {
-        module.section(TableSection::new().table(FUNCREFS));
-        if nested {
-            let mut globals = GlobalSection::new();
-            globals.global(
-                GlobalType {
-                    val_type: wasm_encoder::ValType::I32,
-                    mutable: true,
-                    shared: false,
-                },
-                &ConstExpr::i32_const(-1),
-            );
-            module.section(&globals);
-        }
+    finish(m, &[base_ty], &[cached], |module| {
+        let mut globals = GlobalSection::new();
+        globals.global(
+            GlobalType {
+                val_type: wasm_encoder::ValType::I32,
+                mutable: true,
+                shared: false,
+            },
+            &ConstExpr::i32_const(-1),
+        );
+        module.section(&globals);
         let mut exports = ExportSection::new();
-        exports.export("drain", ExportKind::Func, index);
-        if nested {
-            exports.export("site-base", ExportKind::Func, index + 1);
-        }
+        exports.export("site-base", ExportKind::Func, index);
         module.section(&exports);
     })
 }

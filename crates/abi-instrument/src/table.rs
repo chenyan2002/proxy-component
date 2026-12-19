@@ -4,15 +4,12 @@ use crate::guest::Site;
 use anyhow::{Result, bail};
 use wasmparser::{CanonicalFunction as Op, CanonicalOption};
 
-/// Which hooks one site calls, in this order: `before`, the original, `after`, `event`. A
-/// callback drains right after `before`, since its event arrives in its parameters. Every
-/// other site drains last.
+/// Which hooks one site calls, in this order: `before`, the original, `after`, `event`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Row {
     pub before: bool,
     pub after: bool,
     pub event: bool,
-    pub drain: bool,
     /// Pass the first three core parameters. Lifts and lowerings carry typed values instead,
     /// which the proxy sees through WIT.
     pub params: bool,
@@ -22,7 +19,6 @@ const NONE: Row = Row {
     before: false,
     after: false,
     event: false,
-    drain: false,
     params: true,
 };
 const BEFORE: Row = Row {
@@ -48,8 +44,9 @@ fn is_async(options: &[CanonicalOption]) -> bool {
 /// The hooks of a site, or `None` if it isn't observed. Not hooked: deterministic guest
 /// operations that replay never answers (sets, joins, `resume-later`, `thread.index`,
 /// backpressure, context, resources, error contexts, `task.cancel`), synchronous calls
-/// and exports, which the WIT proxies see, async stream and future transfers, which a relay
-/// sees, and post-return, which may not call imports.
+/// and exports, which the WIT proxies see, async stream and future transfers and the
+/// creation, forwarding and drops of their ends, which a relay sees from its own end, and
+/// post-return, which may not call imports.
 pub(crate) fn row(site: &Site) -> Result<Option<Row>> {
     Ok(Some(match (site.kind, &site.op) {
         (Kind::PostReturn, _) => return Ok(None),
@@ -58,13 +55,9 @@ pub(crate) fn row(site: &Site) -> Result<Option<Row>> {
             ..AROUND
         },
         (Kind::Entry, _) => return Ok(None),
-        (Kind::Callback, _) => Row {
-            drain: true,
-            ..AROUND
-        },
+        (Kind::Callback, _) => AROUND,
         (_, Op::Lower { options, .. }) if is_async(options) => Row {
             after: true,
-            drain: true,
             params: false,
             ..NONE
         },
@@ -75,7 +68,6 @@ pub(crate) fn row(site: &Site) -> Result<Option<Row>> {
         },
         (_, Op::WaitableSetWait { .. } | Op::WaitableSetPoll { .. }) => Row {
             event: true,
-            drain: true,
             ..BEFORE
         },
         (
@@ -115,26 +107,9 @@ pub(crate) fn row(site: &Site) -> Result<Option<Row>> {
             | Op::FutureCancelRead { .. }
             | Op::FutureCancelWrite { .. },
         ) => AROUND,
-        (_, Op::SubtaskCancel { .. }) => Row {
-            drain: true,
-            ..AROUND
-        },
-        // Where Γ learns the handles of a guest-made stream's two ends, and where an end leaves
-        // the guest's table before the guest can reuse its handle.
-        (_, Op::StreamNew { .. } | Op::FutureNew { .. }) => Row {
-            after: true,
-            ..NONE
-        },
-        // Both ends leave the guest, as a drop's does.
-        (_, Op::StreamForward { .. } | Op::FutureForward { .. }) => BEFORE,
-        (
-            _,
-            Op::StreamDropReadable { .. }
-            | Op::StreamDropWritable { .. }
-            | Op::FutureDropReadable { .. }
-            | Op::FutureDropWritable { .. }
-            | Op::SubtaskDrop,
-        ) => BEFORE,
+        (_, Op::SubtaskCancel { .. }) => AROUND,
+        // Retires the subtask's handle before the guest can reuse it in the same turn.
+        (_, Op::SubtaskDrop) => BEFORE,
         (_, Op::ThreadSpawnRef { .. } | Op::ThreadSpawnIndirect { .. }) => {
             bail!("shared-everything threads are unsupported")
         }
@@ -168,14 +143,6 @@ pub(crate) fn name(site: &Site) -> &'static str {
         (_, Op::FutureCancelRead { .. }) => "future.cancel-read",
         (_, Op::FutureCancelWrite { .. }) => "future.cancel-write",
         (_, Op::SubtaskCancel { .. }) => "subtask.cancel",
-        (_, Op::StreamForward { .. }) => "stream.forward",
-        (_, Op::FutureForward { .. }) => "future.forward",
-        (_, Op::StreamNew { .. }) => "stream.new",
-        (_, Op::FutureNew { .. }) => "future.new",
-        (_, Op::StreamDropReadable { .. }) => "stream.drop-readable",
-        (_, Op::StreamDropWritable { .. }) => "stream.drop-writable",
-        (_, Op::FutureDropReadable { .. }) => "future.drop-readable",
-        (_, Op::FutureDropWritable { .. }) => "future.drop-writable",
         (_, Op::SubtaskDrop) => "subtask.drop",
         _ => "other",
     }

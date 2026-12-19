@@ -1,4 +1,4 @@
-.PHONY: all build-components build-cli test test-cargo test-http test-fixture test-p3 test-fuzz test-dialog run-fuzz run-dialog
+.PHONY: all build-components build-cli test test-cargo test-http test-fixture test-p3 test-p3-stream test-fuzz test-dialog run-fuzz run-dialog
 
 # `start` of replay, fuzz and dialog is async (`proxy:recorder/start`), P3 guests may lift stackful
 # exports, and hooked ones read thread.index. `make test ONE_BYTE_PAGE=1` tests with 1-byte-page
@@ -29,9 +29,9 @@ build-components:
 	cargo build -p recorder --target wasm32-wasip2 --release --features recorder/fastly,recorder/one-byte-page --target-dir target/fastly
 	cp target/fastly/wasm32-wasip2/release/recorder.wasm assets/recorder.fastly.one_byte_page.wasm
 
-# test-http is not in the list until streams and futures are supported, nor test-fuzz and
+# test-http is not in the list until streams and futures are replayed, nor test-fuzz and
 # test-dialog until fuzz and dialog run on the runtime.
-test: test-cargo test-fixture test-p3
+test: test-cargo test-fixture test-p3 test-p3-stream
 
 # Snapshot tests of the generated sources
 test-cargo:
@@ -119,6 +119,39 @@ test-fixture:
 	$(INSTRUMENT) -m replay --use-host-recorder $(FIXTURE_WASM)/proxy_guest.wasm
 	target/release/proxy-component run composed.wasm --invoke 'start()' --trace $(FIXTURE_OUT)/trace.out
 
+# Records tests/fixtures/p3-stream/guest.wat, which passes streams and futures to and from the
+# host of host.wat (see the comment at its top). Every end that crosses gets a relay, whose lines
+# are the outside's side of it. Replaying streams is step 3's next part, so this records only.
+P3S = tests/fixtures/p3-stream
+P3S_OUT = target/p3-stream
+test-p3-stream:
+	mkdir -p $(P3S_OUT)
+	for f in guest host driver; do wasm-tools parse $(P3S)/$$f.wat -o $(P3S_OUT)/$$f.wasm || exit 1; done
+	# The driver's results without the proxies, which the record must match
+	wac compose $(P3S)/compose.wac -d test:host=$(P3S_OUT)/host.wasm -d test:main=$(P3S_OUT)/guest.wasm -d test:driver=$(P3S_OUT)/driver.wasm -o $(P3S_OUT)/plain.wasm
+	$(WASMTIME) --invoke 'run()' $(P3S_OUT)/plain.wasm | grep -qx '(12, 10, 70, 15)'
+	$(INSTRUMENT) -m record $(P3S_OUT)/guest.wasm
+	wac compose $(P3S)/compose.wac -d test:host=$(P3S_OUT)/host.wasm -d test:main=composed.wasm -d test:driver=$(P3S_OUT)/driver.wasm -o $(P3S_OUT)/record.wasm
+	$(WASMTIME) --invoke 'run()' $(P3S_OUT)/record.wasm > $(P3S_OUT)/record.out
+	tail -1 $(P3S_OUT)/record.out | grep -qx '(12, 10, 70, 15)'
+	grep '^{' $(P3S_OUT)/record.out > $(P3S_OUT)/trace.out
+	# A stream the host makes: its relay's writes to the guest, which reads them, and its drop
+	grep -q '"Ret":{"subtask":"#subtask-1","ret":"#stream-1"' $(P3S_OUT)/trace.out
+	grep -q '{"HostWrite":{"end":"#stream-1","items":"\[1, 2, 3\]"}}' $(P3S_OUT)/trace.out
+	grep -q '"Ready":{"source":"@0:1","event":{"StreamRead":{"count":3,"result":"Completed"}}}' $(P3S_OUT)/trace.out
+	grep -q '{"HostDrop":"#stream-1"}' $(P3S_OUT)/trace.out
+	# The second stream's end gets the first one's handle
+	grep -q '{"HostWrite":{"end":"#stream-2","items":"\[1, 2, 3\]"}}' $(P3S_OUT)/trace.out
+	# A stream the guest makes and sends: its relay reads the guest's writes, then its drop
+	grep -q '"args":\["#stream-3"\]' $(P3S_OUT)/trace.out
+	grep -q '{"HostDone":{"end":"#stream-3","count":4,"items":"\[1, 2, 3, 4\]","result":"Completed"}}' $(P3S_OUT)/trace.out
+	grep -q '{"HostDone":{"end":"#stream-3","count":0,"items":"\[\]","result":"Dropped"}}' $(P3S_OUT)/trace.out
+	# A future the host resolves
+	grep -q '{"HostWrite":{"end":"#future-1","items":"\[70\]"}}' $(P3S_OUT)/trace.out
+	# A stream the caller passes to an export, relayed by the exports proxy
+	grep -q '"Export":{"method":"test:p3s/api.count","args":\["#stream-4"\]}' $(P3S_OUT)/trace.out
+	grep -q '{"HostWrite":{"end":"#stream-4","items":"\[1, 2, 3, 4, 5\]"}}' $(P3S_OUT)/trace.out
+
 # Records and replays tests/fixtures/p3/guest.wat, a P3 guest with overlapping async exports
 # over an async import, between the host of host.wat and the driver of driver.wat (see
 # compose.wac), on stock Wasmtime. The replay has no host: the trace answers every call.
@@ -134,9 +167,9 @@ test-p3:
 	tail -1 $(P3_OUT)/record.out | grep -qx '(1020, 1040, 1050, 1030, 8, 1091, 10, 20, 30, 40, 50)'
 	grep '^{' $(P3_OUT)/record.out > $(P3_OUT)/trace.out
 	# A result at once, one delivered by a wait, one the caller blocked for, and a poll that hits
-	grep -q '"Ret":{"subtask":"#subtask-1","ret":"10"[,}]' $(P3_OUT)/trace.out
-	grep -q '"Deliver":{"source":"#subtask-2","ret":"1010"}' $(P3_OUT)/trace.out
-	grep -q '"Ret":{"subtask":"#subtask-6","ret":"1030"[,}]' $(P3_OUT)/trace.out
+	grep -q '"Ret":{"subtask":"#subtask-1","ret":"10","time":[0-9a-z]*}' $(P3_OUT)/trace.out
+	grep -q '"Ready":{"source":"#subtask-2","event":{"Subtask":{"ret":"1010","time":[0-9a-z]*}}}' $(P3_OUT)/trace.out
+	grep -q '"Ret":{"subtask":"#subtask-6","ret":"1030","time":[0-9a-z]*}' $(P3_OUT)/trace.out
 	grep -q '"Poll":"#subtask-7"' $(P3_OUT)/trace.out
 	# The host's counter given to an export, lent on to an import, and dropped by the guest
 	grep -q '"Export":{"method":"test:p3/api.keep","args":\["#counter-1"\]}' $(P3_OUT)/trace.out

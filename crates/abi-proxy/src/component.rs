@@ -13,8 +13,8 @@
 use std::cell::RefCell;
 
 use crate::{Context, Error, ExportEvent, Op, Reply, Runtime, Site};
-use gamma::{EndKind, Kind, Location, Slot};
-use trace::{Line, Step};
+use gamma::{Kind, Location, Slot};
+use trace::{Event, HostDone, HostRead, HostWrite, Line, Step};
 
 mod bindings {
     wit_bindgen::generate!({
@@ -65,21 +65,6 @@ impl Context for Recorder {
     }
     fn has_task(&self) -> bool {
         wg::has_task()
-    }
-    fn attach_end(
-        &mut self,
-        label: &str,
-        kind: Kind,
-        end: EndKind,
-        slot: Slot,
-    ) -> Result<(), Error> {
-        wg::attach_end(label, &kind, end, slot).map_err(Error)
-    }
-    fn detach_end(&mut self, slot: Slot) -> Result<(String, EndKind), Error> {
-        wg::detach_end(slot).map_err(Error)
-    }
-    fn drop_end(&mut self, label: &str, end: EndKind) -> Result<bool, Error> {
-        wg::drop_end(label, end).map_err(Error)
     }
     fn push(&mut self, line: Line) -> Result<(), Error> {
         if self.replay {
@@ -187,15 +172,6 @@ pub fn event<H: Host>(site: u32, thread: u32, set: u32, code: u32, payload: &[(u
     let payload = payload.first().copied().unwrap_or_default();
     with::<H, _>(|rt| rt.event(site, thread, set, code, payload));
     settle::<H>();
-}
-
-/// No buffer is observed yet: streams and futures are step 3.
-pub fn next_capture<H: Host>() -> u32 {
-    0
-}
-
-pub fn capture_region<H: Host>() -> u64 {
-    H::fail("no capture was requested")
 }
 
 // The forwarding code of the imports proxy.
@@ -322,6 +298,32 @@ pub fn replay_export_ret<H: Host>(task: &str) -> Option<String> {
 /// Record: the host drops a guest resource: the own handle value.
 pub fn host_drop<H: Host>(handle: &str) {
     with::<H, _>(|rt| rt.host_drop(handle.to_string()))
+}
+
+// The host's side of a stream or future, from the relays of either proxy (see
+// `docs/p3-thin-abi.md`, "Recording"), which play the host's end of every one the guest shares.
+
+/// The host starts writing `items`, a WAVE list, to the guest's end `end`.
+pub fn host_write<H: Host>(end: String, items: String) {
+    with::<H, _>(|rt| rt.host_copy(Event::HostWrite(HostWrite { end, items })))
+}
+
+/// The host starts reading up to `capacity` items from the guest's end `end`.
+pub fn host_read<H: Host>(end: String, capacity: u32) {
+    with::<H, _>(|rt| rt.host_copy(Event::HostRead(HostRead { end, capacity })))
+}
+
+/// The host's operation on `end` completed with the copy result `result`.
+pub fn host_done<H: Host>(end: String, count: u32, items: Option<String>, result: u32) {
+    with::<H, _>(|rt| {
+        let result = crate::copy_result(result)?;
+        rt.host_copy(Event::HostDone(HostDone {
+            end,
+            count,
+            items,
+            result,
+        }))
+    })
 }
 
 /// Replay: what the exports proxy does next, once the replay reaches it.

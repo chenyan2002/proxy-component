@@ -15,11 +15,4 @@ interface hooks {
   /// After `waitable-set.wait` or `poll`: the returned event code and the two payload words,
   /// lifted from guest memory. A poll that returns no event leaves stale words.
   event: func(site: u32, thread: u32, set: u32, code: u32, payload: list<tuple<u32, u32>>);
-  /// Guest memory to read now, with a view: an observer index + 1, or 0 when there is none
-  /// left. Only an async call's result is read this way, when it is delivered, for the stream
-  /// and future ends in it (S3). A relay sees every stream and future item, so no item is
-  /// read from guest memory.
-  next-capture: func() -> u32;
-  /// The region of the last `next-capture`: `ptr | count << 32`.
-  capture-region: func() -> u64;
 }

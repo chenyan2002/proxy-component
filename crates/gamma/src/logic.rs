@@ -58,10 +58,9 @@ impl Binding {
             scope: scope.map(str::to_string),
         }
     }
-    /// The guest handles it holds now: a subtask's, or a stream's or future's ends in the
-    /// guest.
-    fn handles(&self) -> impl Iterator<Item = Slot> {
-        self.location.into_iter().flat_map(|l| l.handles())
+    /// The guest handle it holds now: a subtask's.
+    fn handle(&self) -> Option<Slot> {
+        self.location.and_then(Location::handle)
     }
     /// A resource lent for its scope, `L : &τ`.
     pub fn lent(&self) -> bool {
@@ -128,8 +127,6 @@ pub enum Error {
         end: EndKind,
         place: Option<Place>,
     },
-    /// The guest's handle names no stream or future end.
-    NoEnd { slot: Slot },
     /// The label is not a stream or future, which has ends.
     NoEnds { label: String, kind: Kind },
 }
@@ -225,11 +222,6 @@ impl fmt::Display for Error {
             Error::EndAt { label, end, place } => {
                 write!(f, "#{label}'s {end} end is {}", place_text(*place))
             }
-            Error::NoEnd { slot } => write!(
-                f,
-                "the guest's handle {} in instance {} is no stream or future end",
-                slot.index, slot.instance
-            ),
             Error::NoEnds { label, kind } => {
                 write!(f, "#{label} is a {}, which has no ends", kind.name())
             }
@@ -405,7 +397,7 @@ impl Gamma {
     fn free(&self, label: &str, location: Location) -> Result<(), Error> {
         let by = match location {
             Location::Thread(slot) => self.thread_holder(slot),
-            _ => location.handles().find_map(|slot| self.handle_holder(slot)),
+            _ => location.handle().and_then(|slot| self.handle_holder(slot)),
         };
         match by {
             Some(by) => Err(Error::Taken {
@@ -417,10 +409,9 @@ impl Gamma {
         }
     }
 
-    /// The live binding that has the guest's handle `slot`: a subtask, or a stream or future
-    /// with an end there.
+    /// The live subtask that has the guest's handle `slot`.
     fn handle_holder(&self, slot: Slot) -> Option<&str> {
-        self.find(|b| b.handles().any(|s| s == slot))
+        self.find(|b| b.handle() == Some(slot))
     }
 
     /// The live task or thread that has the guest's thread index `slot`.
@@ -527,18 +518,9 @@ impl Gamma {
     /// Γ⁻¹: the live label of `kind` at `location`, a resource lent or not. A host that sends
     /// the same resource twice binds two labels to one location; the first label, in order, is
     /// returned. The two handles are indistinguishable to the host, so either is right. A proxy
-    /// handle names a resource of each type, so the kind tells them apart. A stream or future
-    /// is found by the guest's handle of either end in the guest, `GuestHandle`.
+    /// handle names a resource of each type, so the kind tells them apart.
     pub fn label_of(&self, kind: &Kind, location: Location) -> Option<&str> {
-        self.find(|b| {
-            b.kind == *kind
-                && match (b.location, location) {
-                    (Some(Location::Pair(pair)), Location::GuestHandle(slot)) => {
-                        pair.at(slot).is_some()
-                    }
-                    (bound, _) => bound == Some(location),
-                }
-        })
+        self.find(|b| b.kind == *kind && b.location == Some(location))
     }
 
     // Stream and future ends.
@@ -553,18 +535,11 @@ impl Gamma {
         }
     }
 
-    /// Puts `end` of the stream or future `label`, at `kind`, in the guest, at its handle
-    /// `slot`: where the guest receives the end, or makes it (`stream.new`, with both ends). The
-    /// end must be out of the guest, and the slot no other live binding's. On an error, Γ is
-    /// unchanged.
-    pub fn attach_end(
-        &mut self,
-        label: &str,
-        kind: &Kind,
-        end: EndKind,
-        slot: Slot,
-    ) -> Result<(), Error> {
-        let place = self.ends_mut(label, kind)?.get(end);
+    /// Puts `end` of the stream or future `label`, at `kind`, in the guest: the end the guest
+    /// has of one a relay binds, which must be out of the guest. On an error, Γ is unchanged.
+    pub fn attach_end(&mut self, label: &str, kind: &Kind, end: EndKind) -> Result<(), Error> {
+        let ends = self.ends_mut(label, kind)?;
+        let place = ends.get(end);
         if place != Some(Place::Out) {
             return Err(Error::EndAt {
                 label: label.to_string(),
@@ -572,37 +547,13 @@ impl Gamma {
                 place,
             });
         }
-        self.free(label, Location::GuestHandle(slot))?;
-        self.ends_mut(label, kind)?
-            .set(end, Some(Place::Guest(slot)));
+        ends.set(end, Some(Place::Guest));
         Ok(())
     }
 
-    /// The stream or future end in the guest at its handle `slot`, of any payload type: what a
-    /// wait's stream or future event names. Its label, and which end it is.
-    pub fn end_at(&self, slot: Slot) -> Option<(&str, EndKind)> {
-        self.bindings
-            .iter()
-            .find_map(|(label, b)| match b.location {
-                Some(Location::Pair(pair)) => Some((label.as_str(), pair.at(slot)?)),
-                _ => None,
-            })
-    }
-
-    /// Takes the end at the guest's handle `slot` out of the guest: one the guest sends, or
-    /// drops (then [`Gamma::drop_end`]). The slot is free once it returns, for the guest to
-    /// reuse. Returns the end's label and which end it is.
-    pub fn detach_end(&mut self, slot: Slot) -> Result<(String, EndKind), Error> {
-        let (label, end) = self.end_at(slot).ok_or(Error::NoEnd { slot })?;
-        let label = label.to_string();
-        let kind = self.bindings[&label].kind.clone();
-        self.ends_mut(&label, &kind)?.set(end, Some(Place::Out));
-        Ok((label, end))
-    }
-
-    /// Drops `end` of the stream or future `label`, which must be out of the guest: the guest's
-    /// drop, once [`Gamma::detach_end`] took it out, or the drop of the proxy's end. Dropping
-    /// the last end consumes the label; returns whether it did.
+    /// Drops `end` of the stream or future `label`, wherever it is: the relay's own end, or the
+    /// guest's once the relay sees it dropped. Dropping the last end consumes the label;
+    /// returns whether it did.
     pub fn drop_end(&mut self, label: &str, end: EndKind) -> Result<bool, Error> {
         let kind = match self.bindings.get(label) {
             None => {
@@ -619,12 +570,11 @@ impl Gamma {
             Some(b) => b.kind.clone(),
         };
         let ends = self.ends_mut(label, &kind)?;
-        let place = ends.get(end);
-        if place != Some(Place::Out) {
+        if ends.get(end).is_none() {
             return Err(Error::EndAt {
                 label: label.to_string(),
                 end,
-                place,
+                place: None,
             });
         }
         ends.set(end, None);
@@ -1433,9 +1383,6 @@ mod tests {
     fn bytes() -> Kind {
         Kind::Stream
     }
-    fn at(index: u32) -> Slot {
-        Slot::new(0, index)
-    }
     fn ends(g: &Gamma, label: &str) -> EndPair {
         match g.binding(label).unwrap().location {
             Some(Location::Pair(pair)) => pair,
@@ -1444,23 +1391,15 @@ mod tests {
     }
 
     #[test]
-    fn a_stream_the_proxy_gives_the_guest() {
+    fn a_stream_the_relay_gives_the_guest() {
         let mut g = Gamma::new();
         let s = g.open(bytes(), None, None).unwrap();
         assert_eq!(s, "stream-1");
         assert_eq!(ends(&g, &s), EndPair::out());
         // The relay keeps the writable end, and the guest gets the readable one.
-        g.attach_end(&s, &bytes(), EndKind::Readable, at(5))
-            .unwrap();
-        assert_eq!(
-            g.label_of(&bytes(), Location::GuestHandle(at(5))),
-            Some("stream-1")
-        );
-        assert_eq!(g.end_at(at(5)), Some(("stream-1", EndKind::Readable)));
-        assert_eq!(g.end_at(at(6)), None);
-        // Dropping one end leaves the label; dropping the last consumes it.
-        assert_eq!(g.detach_end(at(5)), Ok((s.clone(), EndKind::Readable)));
-        assert_eq!(g.end_at(at(5)), None);
+        g.attach_end(&s, &bytes(), EndKind::Readable).unwrap();
+        assert_eq!(ends(&g, &s).readable, Some(Place::Guest));
+        // The relay sees the guest drop its end, then drops its own: the last consumes it.
         assert_eq!(g.drop_end(&s, EndKind::Readable), Ok(false));
         assert_eq!(ends(&g, &s).readable, None);
         assert_eq!(g.drop_end(&s, EndKind::Writable), Ok(true));
@@ -1469,78 +1408,14 @@ mod tests {
     }
 
     #[test]
-    fn a_stream_the_guest_makes() {
+    fn a_stream_the_guest_sends() {
         let mut g = Gamma::new();
+        // The relay has the readable end the guest sent, and the guest keeps the writable one.
         let s = g.open(bytes(), None, None).unwrap();
-        g.attach_end(&s, &bytes(), EndKind::Readable, at(1))
-            .unwrap();
-        g.attach_end(&s, &bytes(), EndKind::Writable, at(2))
-            .unwrap();
-        // Either end finds it.
-        assert_eq!(
-            g.label_of(&bytes(), Location::GuestHandle(at(2))),
-            Some("stream-1")
-        );
-        assert_eq!(g.end_at(at(1)), Some(("stream-1", EndKind::Readable)));
-        // The guest sends the readable end out, then drops the writable one.
-        assert_eq!(g.detach_end(at(1)), Ok((s.clone(), EndKind::Readable)));
-        assert_eq!(g.label_of(&bytes(), Location::GuestHandle(at(1))), None);
-        assert_eq!(g.detach_end(at(2)), Ok((s.clone(), EndKind::Writable)));
+        g.attach_end(&s, &bytes(), EndKind::Writable).unwrap();
         assert_eq!(g.drop_end(&s, EndKind::Writable), Ok(false));
-        // The relay drops the readable end once it has passed everything on.
         assert_eq!(g.drop_end(&s, EndKind::Readable), Ok(true));
         assert_eq!(g.bindings().count(), 0);
-    }
-
-    #[test]
-    fn an_end_moves_between_instances() {
-        let mut g = Gamma::new();
-        let f = Kind::Future;
-        let label = g.open(f.clone(), None, None).unwrap();
-        assert_eq!(label, "future-1");
-        g.attach_end(&label, &f, EndKind::Readable, Slot::new(1, 3))
-            .unwrap();
-        // The caller's lowering takes it out of instance 1, and the callee's lift puts it in 2.
-        g.detach_end(Slot::new(1, 3)).unwrap();
-        g.attach_end(&label, &f, EndKind::Readable, Slot::new(2, 3))
-            .unwrap();
-        assert_eq!(g.end_at(Slot::new(1, 3)), None);
-        assert_eq!(
-            g.end_at(Slot::new(2, 3)),
-            Some(("future-1", EndKind::Readable))
-        );
-    }
-
-    #[test]
-    fn a_dropped_end_s_handle_is_reused() {
-        let mut g = Gamma::new();
-        let task = g.open(Kind::Task, None, None).unwrap();
-        let s = g.open(bytes(), None, None).unwrap();
-        g.attach_end(&s, &bytes(), EndKind::Readable, at(4))
-            .unwrap();
-        // A handle is a subtask's or an end's, not both.
-        let sub = g.open(Kind::Subtask, None, Some(&task)).unwrap();
-        let err = g
-            .attach(&sub, &Kind::Subtask, Location::GuestHandle(at(4)))
-            .unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "#subtask-1 is given the guest's handle 4 in instance 0, which is #stream-1's"
-        );
-        let t = g.open(bytes(), None, None).unwrap();
-        let err = g
-            .attach_end(&t, &bytes(), EndKind::Readable, at(4))
-            .unwrap_err();
-        assert!(matches!(err, Error::Taken { .. }));
-        // The guest drops the end, and its handle goes to the next one in the same turn.
-        let (label, end) = g.detach_end(at(4)).unwrap();
-        assert_eq!(g.drop_end(&label, end), Ok(false));
-        g.attach_end(&t, &bytes(), EndKind::Readable, at(4))
-            .unwrap();
-        assert_eq!(g.end_at(at(4)), Some(("stream-2", EndKind::Readable)));
-        // A thread index of the same number is in another table.
-        g.attach(&task, &Kind::Task, Location::Thread(at(4)))
-            .unwrap();
     }
 
     #[test]
@@ -1558,44 +1433,22 @@ mod tests {
     fn end_misuses_are_errors() {
         let mut g = Gamma::new();
         let s = g.open(bytes(), None, None).unwrap();
-        g.attach_end(&s, &bytes(), EndKind::Readable, at(1))
-            .unwrap();
-        // An end in the guest is neither put there again, nor dropped from outside it.
-        let err = g
-            .attach_end(&s, &bytes(), EndKind::Readable, at(2))
-            .unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "#stream-1's readable end is in the guest, at its handle 1 in instance 0"
-        );
-        let err = g.drop_end(&s, EndKind::Readable).unwrap_err();
-        assert!(matches!(err, Error::EndAt { .. }));
+        g.attach_end(&s, &bytes(), EndKind::Readable).unwrap();
+        // An end in the guest is not put there again.
+        let err = g.attach_end(&s, &bytes(), EndKind::Readable).unwrap_err();
+        assert_eq!(err.to_string(), "#stream-1's readable end is in the guest");
         g.drop_end(&s, EndKind::Writable).unwrap();
         let err = g.drop_end(&s, EndKind::Writable).unwrap_err();
         assert_eq!(err.to_string(), "#stream-1's writable end is dropped");
-        let err = g
-            .attach_end(&s, &bytes(), EndKind::Writable, at(3))
-            .unwrap_err();
+        let err = g.attach_end(&s, &bytes(), EndKind::Writable).unwrap_err();
         assert!(matches!(err, Error::EndAt { .. }));
         // Streams and futures don't meet.
         let err = g
-            .attach_end(&s, &Kind::Future, EndKind::Readable, at(2))
+            .attach_end(&s, &Kind::Future, EndKind::Readable)
             .unwrap_err();
         assert_eq!(err.to_string(), "#stream-1 is a stream, used as a future");
-        assert_eq!(
-            g.label_of(&Kind::Future, Location::GuestHandle(at(1))),
-            None
-        );
-        // A handle that is no end, and a label that has none.
+        // A label that has no ends, and one that is not bound.
         let task = g.open(Kind::Task, None, None).unwrap();
-        let sub = g.open(Kind::Subtask, None, Some(&task)).unwrap();
-        g.attach(&sub, &Kind::Subtask, Location::GuestHandle(at(7)))
-            .unwrap();
-        let err = g.detach_end(at(7)).unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "the guest's handle 7 in instance 0 is no stream or future end"
-        );
         assert_eq!(
             g.drop_end(&task, EndKind::Readable)
                 .unwrap_err()
@@ -1612,7 +1465,7 @@ mod tests {
         assert_eq!(
             ends(&g, &s),
             EndPair {
-                readable: Some(Place::Guest(at(1))),
+                readable: Some(Place::Guest),
                 writable: None
             }
         );
@@ -1692,22 +1545,14 @@ macro_rules! export_gamma {
                     label: String,
                     kind: $crate::Kind,
                     end: $crate::EndKind,
-                    slot: $crate::Slot,
                 ) -> Result<(), String> {
                     if !kind.has_ends() {
                         return Err(format!("a {} has no ends", kind.name()));
                     }
-                    $crate::with(|g| g.attach_end(&label, &kind, end, slot))
-                        .map_err(|e| e.to_string())
-                }
-                fn detach_end(slot: $crate::Slot) -> Result<(String, $crate::EndKind), String> {
-                    $crate::with(|g| g.detach_end(slot)).map_err(|e| e.to_string())
+                    $crate::with(|g| g.attach_end(&label, &kind, end)).map_err(|e| e.to_string())
                 }
                 fn drop_end(label: String, end: $crate::EndKind) -> Result<bool, String> {
                     $crate::with(|g| g.drop_end(&label, end)).map_err(|e| e.to_string())
-                }
-                fn end_at(slot: $crate::Slot) -> Option<(String, $crate::EndKind)> {
-                    $crate::with(|g| g.end_at(slot).map(|(label, end)| (label.to_string(), end)))
                 }
                 fn relate(
                     ty: $crate::ResourceType,

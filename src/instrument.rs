@@ -76,9 +76,13 @@ pub fn run(mut args: InstrumentArgs) -> Result<()> {
     let mut opts = generate_sources(&args, &tmp_dir, &sites)?;
     // 6. cargo build
     let mut cmd = Command::new("cargo");
+    // A relay's thread takes its start function from the exported function table, which
+    // wit-component finds as `__indirect_function_table` (see `assets/relay.rs`).
+    let mut rustflags = "-C link-arg=--export-table".to_string();
     if args.one_byte_page_size {
-        cmd.env("RUSTFLAGS", "-C link-arg=--page-size=1");
+        rustflags.push_str(" -C link-arg=--page-size=1");
     }
+    cmd.env("RUSTFLAGS", rustflags);
     cmd.arg("build")
         .arg("--target=wasm32-unknown-unknown")
         .arg("--release")
