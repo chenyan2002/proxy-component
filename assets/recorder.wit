@@ -110,6 +110,10 @@ interface types {
     /// The host completes the call `ret.subtask` with `ret.ret`: a subtask's `ready`, a poll's
     /// hit included, or the return of a call its caller blocks in.
     resolve(ret),
+    /// The host's end of a stream or future does this now: a `host-write`, `host-read`,
+    /// `host-done`, or a `host-drop` of the end. The replay's mock of the end does it, and the
+    /// next step follows.
+    host-end(event),
     /// Nothing yet: the guest's next turn runs first.
     none,
   }
@@ -161,16 +165,9 @@ interface export-record {
   /// The export of `task` returned `ret` to the exports proxy, after `time` nanoseconds. The
   /// task may still run.
   export-ret: func(task: string, ret: option<string>, time: option<u64>);
-  /// The host drops a guest resource it holds: the own handle value, e.g. "#counter-2". Also
-  /// the host's drop of its end of a stream or future, e.g. "#stream-1".
+  /// The host drops a guest resource it holds: the own handle value, e.g. "#counter-2". The
+  /// ends of streams and futures are the imports proxy's relays', which write their lines.
   host-drop: func(handle: string);
-  /// The host starts writing `items`, a WAVE list, to the guest's end `end`.
-  host-write: func(end: string, items: string);
-  /// The host starts reading up to `capacity` items from the guest's end `end`.
-  host-read: func(end: string, capacity: u32);
-  /// The host's operation on `end` completed, with the canonical ABI's copy result `result`:
-  /// the count it wrote, or the items it read.
-  host-done: func(end: string, count: u32, items: option<string>, %result: u32);
 }
 
 /// The exports proxy's replay: it does what the trace has the host do.

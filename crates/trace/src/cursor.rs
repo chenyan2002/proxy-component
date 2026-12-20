@@ -96,16 +96,29 @@ impl Cursor {
 
     /// Rule 2, at the end of a turn: what the trace's next line has the host do, given whether
     /// the guest is `idle`: no task is live or about to enter, and no call waits for the trace.
-    pub fn step(&self, idle: bool) -> Result<Step, String> {
+    /// `is_end` tells a host drop's handle value of a stream's or future's end, by Γ's kind of
+    /// its label, from a resource's.
+    pub fn step(&self, idle: bool, is_end: impl Fn(&str) -> bool) -> Result<Step, String> {
         let Some(i) = self.head() else {
             return Ok(Step::End);
         };
         let line = &self.lines[i];
-        let is_host = matches!(line.event, Event::Export(_) | Event::HostDrop(_));
+        let is_host = matches!(
+            line.event,
+            Event::Export(_)
+                | Event::HostDrop(_)
+                | Event::HostWrite(_)
+                | Event::HostRead(_)
+                | Event::HostDone(_)
+        );
         if idle && !is_host {
             return Ok(Step::End);
         }
         Ok(match &line.event {
+            Event::HostWrite(_) | Event::HostRead(_) | Event::HostDone(_) => {
+                Step::HostEnd(line.event.clone())
+            }
+            Event::HostDrop(end) if is_end(end) => Step::HostEnd(line.event.clone()),
             Event::Export(_) | Event::HostDrop(_) if self.ready(i) => Step::Host(line.clone()),
             // A poll hit: its event must be pending before the poll.
             Event::Poll(Some(source)) => match self.lines.get(i + 1).map(|l| &l.event) {

@@ -51,7 +51,7 @@ impl State {
                     let wit = resource::wit_type(self, module_path, resource.unwrap());
                     resource::elab_constructor(&wit, quote! { &__val.unwrap_handle() })
                 }
-                None => quote! { __val.to_rust() },
+                None => quote! { <#ret_ty as Relate>::elab(&__val) },
             };
             quote! {
                 let __wave = __ret.unwrap_or_else(|| {
@@ -205,8 +205,9 @@ impl State {
                     // The host's lends in the arguments are to the task.
                     __set_scope(Some(&task));
                     #(
-                        let #arg_names: #arg_tys =
-                            __parse(&<#arg_tys as ValueTyped>::value_type(), &args[#idx]).to_rust();
+                        let #arg_names = <#arg_tys as Relate>::elab(
+                            &__parse(&<#arg_tys as ValueTyped>::value_type(), &args[#idx]),
+                        );
                     )*
                     __set_scope(None);
                     #relate_ret

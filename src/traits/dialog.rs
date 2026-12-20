@@ -1,7 +1,7 @@
 //! `Dialog`: the user's values for what the host sends, in trace form (see
 //! `docs/replay-labels.md`). Labels are chosen among Γ's `choices`, without changing Γ: a host
 //! resource gets a fresh label, and the user picks a guest resource among the live labels the
-//! call hasn't used. The call then elaborates the values with `ToRust`, as replay does.
+//! call hasn't used. The call then elaborates the values with `Relate::elab`, as replay does.
 use crate::codegen::util::make_path;
 use crate::codegen::wit::WitType;
 use crate::traits::{Trait, resource};

@@ -193,13 +193,13 @@ index is, Open and Attach are one step.
 
 ### Streams and futures
 
-A stream or future S is bound like an object, by the relay and never by a resource rule. Its
-location is an end pair `⟨r, w⟩`, where each of its ends is now, and unlike every other
-location it moves. Each end, while it exists, has a place, and is `–` once dropped:
+A stream or future S is bound like an object, by the relay or a replay's mock end, and never
+by a resource rule. Its location is an end pair `⟨r, w⟩`, where each of its ends is now, and
+unlike every other location it moves. Each end, while it exists, has a place, and is `–` once dropped:
 
 ```
 place ::= guest        in the guest
-        | out          out of the guest: held by a relay, an endpoint, or a value in flight
+        | out          out of the guest: held by a relay, a mock end, or a value in flight
 ```
 
 The guest's handle for an end changes whenever the end leaves the guest or arrives, and the
@@ -340,9 +340,9 @@ T-Trace  ──────────   for any Γ (affine)
 
 ## Future work
 
-- **P3 futures and streams** are bound by a record's relays ([above](#streams-and-futures)).
-  Replay's endpoints, and naming the guest's end by its pair's identity, come with the rest of
-  step 3 of [p3-thin-abi.md](p3-thin-abi.md).
+- **P3 futures and streams** are bound by a record's relays and a replay's mock ends
+  ([above](#streams-and-futures)). Naming the guest's end by its pair's identity comes with the
+  rest of step 3 of [p3-thin-abi.md](p3-thin-abi.md).
 - **Fuzz and dialog** reach Γ through `proxy:util/gamma` with no task, so their lends fail
   until they run on the runtime. Record and replay lend to the export call's task, which the
   exports proxy names while it takes the call's arguments; the runtime ends the task's lends at

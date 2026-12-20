@@ -34,7 +34,7 @@ Wasmtime's behavior where the spec allows a choice is listed under [Spikes](#spi
               exports proxy ──calls──▶ guest (rewritten wiring, same core modules)
                    │                     │  WIT imports        │  proxy:abi hooks
                    │ next-export         ▼                     ▼
-                   └──────────────▶ imports proxy  (clock, Γ, endpoints, trace cursor)
+                   └──────────────▶ imports proxy  (clock, Γ, mock ends, trace cursor)
                                          │ record: live host      │ recorder / stdin, stdout
 ```
 
@@ -121,9 +121,9 @@ end crosses, and its drop as `DROPPED`. A guest's handle for an end appears only
 payload, which names it as it is until the guest can name its pair (see
 [Pair identity](#pair-identity)).
 
-Dropping the set hooks is safe because replay never needs set membership. It makes at most one
-event pending, the one the trace delivers next, and checks the source of what the guest then
-receives.
+Dropping the set hooks is safe because replay never needs set membership. It means to make at
+most one event pending, the one the trace delivers next, and checks the source of what the guest
+then receives. Mock ends can make two pending at one wait (see [Limits](#limits)).
 
 ### Thread trampoline
 
@@ -209,11 +209,11 @@ runtime calls (see step 2): only the scheduling has to be in the imports proxy.
     guest got has one. It is the only location that moves while bound: the guest's handle for
     an end changes whenever the end leaves or arrives, and the proxy's is renumbered whenever
     the end moves between tables, so the label is its only stable name. Γ keeps the guest's
-    handles only; the relay or the endpoint that holds the proxy's end keeps the label;
+    handles only; the relay or the mock end that holds the proxy's end keeps the label;
 - **relays** (record): one per end the guest shares with the outside, a cooperative thread of
   the imports proxy (see [Recording](#recording));
-- **endpoints** (replay): the proxy's own end of every stream and future the guest shares, by
-  label;
+- **mock ends** (replay): the host's end of every stream and future the guest shares, by
+  label, for both proxies (see [Replay](#replay));
 - **parked calls** (replay): async imports the trace says are still pending.
 
 ### Pair identity
@@ -249,15 +249,23 @@ becomes the label, and nothing else in the trace changes.
 
 | Trait | Status | Role |
 | --- | --- | --- |
-| `ToValue`, `ValueTyped`, `ToRust` | existing | WAVE in the trace, both directions. |
-| `Relate` (Synth, Check, Elab) | existing | Labels for every value that crosses, including a stream's items. An end's leaf is its relay's label. |
+| `ToValue`, `ValueTyped` | existing | A value's WAVE in the trace, and its type for parsing one. |
+| `Relate` (Synth, Check, Elab) | existing | Labels for every value that crosses, including a stream's items. An end's leaf is its relay's label. Elab (`Relate::elab`) makes a value the host sends from the trace's: a resource by Γ's rule, an end as a mock end's. |
 | `ToProxy` | existing | Record forwarding. For a stream or future end, it starts the relay thread (see [Recording](#recording)), recursively for ends in the items. |
-| `Endpoint` | new, one generic impl | Replay's end of a stream or future: start a read or write, collect its completion, cancel, drop. |
+| `MockEnd` | new, one generic impl per kind | Replay's host end of a stream or future: does the trace's `HostWrite`, `HostRead`, `HostDone` and `HostDrop`. |
 
-`Endpoint` is implemented once, over wit-bindgen's `StreamVtable<T>` / `FutureVtable<T>` raw
-intrinsics plus `ToRust` / `ToValue`. It must not use wit-bindgen's `async` read and write,
-which need a task to await in. A hook starts an operation; if it blocks, the completion is
-taken from a private waitable set by a later hook (spike S5).
+`MockEnd` is the runtime's trait (`abi_proxy::MockEnd`), implemented once per kind, in
+[`assets/mock_stream.rs`](../assets/mock_stream.rs) and
+[`assets/mock_future.rs`](../assets/mock_future.rs), over wit-bindgen's `StreamVtable<T>` /
+`FutureVtable<T>` raw intrinsics plus `Relate`. It must not use wit-bindgen's
+`async` read and write, which need a task to await in. A `HostWrite` or `HostRead` line starts
+an operation; if it blocks, its `HostDone` line polls the completion from a private waitable
+set (spike S5).
+
+An end's Elab makes a mock: `Relate` is the proxy's own trait, with an impl for every shape
+of value, so `impl<T: StreamPayload> Relate for StreamReader<T>` has the payload's vtable at
+hand. (wasm-wave's `ToRust` couldn't: neither it nor `StreamReader` is the proxy's, and its
+impls for containers are wasm-wave's. The proxies don't use it.)
 
 ### Recording
 
@@ -300,7 +308,7 @@ Nothing is controlled. Hooks and relays only append observations.
   `ToProxy` creates it with
   `thread.new-indirect`, makes it ready with `thread.resume-later`, and returns; the thread
   outlives the call that created it, sync or async (S10). It moves items with the raw vtable
-  operations that `Endpoint` uses, and blocks in `waitable-set.wait` on a set of its own two
+  operations that `MockEnd` uses, and blocks in `waitable-set.wait` on a set of its own two
   ends. It needs no task of wit-bindgen's and no pump. All threads of the proxy share one
   shadow stack, so a relay thread blocks with nothing of its own on it: its state is on the
   heap, and each step of its work is a function that returns before the thread waits (S10).
@@ -308,29 +316,38 @@ Nothing is controlled. Hooks and relays only append observations.
   `thread.resume-later` and the waitable-set built-ins from `$root` itself and exports its
   funcref table for the start function (S10). Once wit-bindgen's thread API is ready, relays
   use it instead and these declarations go.
-  A record relays an end in export arguments and results in the exports proxy, which writes
-  the relay's lines through `export-record`. A replay needs every endpoint where the hooks
-  are, so there the exports proxy is to hand the ends to typed functions of the imports proxy.
+  Every relay is the imports proxy's, where the runtime is. The exports proxy hands over each
+  end in export arguments and results through `proxy:conversion`, which has two functions for
+  each stream or future type of the guest's exports, numbered by kind:
+  `relay-stream-in-N: func(label: option<string>, end: stream<P>) -> tuple<stream<P'>, string>`
+  relays the host's end of an argument's stream, and returns the end to give the guest, and
+  `relay-stream-out-N` the guest's of a result's, the other way. `P` is the payload as the host
+  sees it, `P'` as the guest does, with each resource's `host-` and `wrapped-` names. The label is
+  the one `Relate` gave the end, if it related the end first (a result's), and else a new one,
+  which the function returns for `Relate`. A payload of a type of the guest's own exports is not
+  supported yet: the imports proxy has none of those types. A replay's mock ends are all the
+  imports proxy's too (see [Replay](#replay)).
 
 ### Replay
 
-The imports proxy owns the peer of every end, an `Endpoint` in place of the record's relay,
+The imports proxy owns the peer of every end, a `MockEnd` in place of the record's relay,
 and answers every call. One rule places results, Rule 2 (the hook design's Rule 1, arming the
 peer for an operation that completes at once, is now a case of it):
 
 **Rule 2: publish at the end of a turn.** In the `before` hook of a wait, poll, yield, suspend, or in
 the `after` hook of an entry or callback return, look at the next lines of the trace:
 - A call's delivery: complete exactly that call now.
-- A relay's operation (a write of the recorded items, a read of the recorded capacity, a drop):
-  start it on the end's `Endpoint` now, as the record's relay did at this boundary, and go on
-  to the next line.
+- A relay's operation (a write of the recorded items, a read of the recorded capacity, a
+  completion, a drop): do it on the end's `MockEnd` now, as the record's relay did at this
+  boundary, and go on to the next line.
 - Another thread's turn: publish nothing. That thread's turn end will publish.
 
 Since relays ran only at these points (S10), the guest finds each end in the state it found the
 relay's in the record: an operation the record had pending is pending, so the guest's own
-operation completes at once or blocks as it did, with the same count. An endpoint's completion
-is collected by a later hook and checked against the trace: the count of a write, the items of a
-read. A pending operation that several of the guest's served completes once, with their sum,
+operation completes at once or blocks as it did, with the same count. A `HostDone` falls where
+the relay saw the completion, after the guest's operation that made it, so the mock's operation
+has completed when Rule 2 reaches the line, which checks it: the count of a write, the items of
+a read. A pending operation that several of the guest's served completes once, with their sum,
 as the relay's did.
 
 Rule 2 reproduces the sibling example of the current design without set filtering: the wait
@@ -348,9 +365,13 @@ call the export, check its result. The one change is that `replay-export` become
 `next-export: async func() -> option<export-event>`, served by the imports proxy. It is a
 parked call like any other, released by the hook that finds an export entry next in the trace.
 The task's label is bound by the guest's entry hook, which fires as soon as the driver calls,
-so no id is passed between the proxies. Stream ends in export arguments and results go
-through typed functions of the imports proxy, as in a record, so that every endpoint lives where
-the hooks are.
+so no id is passed between the proxies. The ends in export arguments and results are mock
+ends of the imports proxy too, through `proxy:conversion`, which has two functions for each
+stream or future type of the guest's exports, numbered by kind:
+`get-mock-stream-N: func(label: string) -> stream<P>` makes a mock and gives the exports proxy
+the guest's end, for its Elab of an argument's end, and
+`send-mock-stream-N: func(label: string, end: stream<P>)` makes a mock of a result's end, for
+its `Relate`.
 
 **Checks.** Every hook compares the guest's actual operation and outcome with the cursor
 before the guest continues. A mismatch reports the turn, thread, operation, expected and
@@ -406,9 +427,8 @@ no proxy, so its `Ret` or `Ready` has none.
   host starting a write of some items, a WAVE list, to the guest's end is `HostWrite`, a read of
   some capacity from it `HostRead`, and its drop of its end `HostDrop`. `HostDone` is a
   completion the host saw: the count it wrote, or the items it read, and the copy result. In a
-  record the relay plays the host's end, in a replay the endpoint. A relay sees its completion
-  only when it next runs, so a replay checks a `HostDone` against the end's next one whenever
-  its endpoint completes, as it checks an `ExportRet` against its task's. The guest's own stream operations have no lines: the host's lines and the
+  record the relay plays the host's end, in a replay the mock end, which does each line as
+  Rule 2 reaches it. The guest's own stream operations have no lines: the host's lines and the
   deliveries determine what each returned (S9).
 
 ```jsonl
@@ -439,19 +459,34 @@ and the Makefile's `wasmtime` do.
 
 ## Limits
 
-- **Several ready guest continuations.** When two guest threads are ready, or a ready thread
-  competes with an export arrival or with waiters sharing a set, the runtime chooses. Replay
-  detects a wrong choice at the next turn start and stops with a specific diagnostic. It does
-  not force the order. A possible extension is a gate at yield sites that yields again until
-  its turn; it needs a loop in the adapter and is left out of the minimal layer.
-  The generated exports proxy makes this likely in one case: an export the host called while
-  another guest task was ready, e.g. one that had just yielded. The host's call enters the
-  guest at once, but a replay's export goes through `next-export` and a task of the exports
-  proxy first, so the ready task runs before it. `tests/fixtures/p3/driver.wat` calls its
-  yielding export last for this reason. Two events pending in one set are such a choice too:
-  Wasmtime 51's wait picks by its own state, neither the guest's handle order nor the order
-  the events became pending (S9). A replay that makes them pending in the recorded order
-  likely gets the same pick, and the check of each event's source catches it if not.
+- **Several ready continuations.** When a guest turn ends and several things are ready,
+  Wasmtime picks what runs next: a guest thread, a task callback, a new export call, or one of
+  several events pending in a set. The pick depends on the whole store, and the store differs
+  between record and replay: relays against mock ends, and an export that reaches the guest
+  through `next-export` and a task of the exports proxy. Replay detects a wrong pick, at the next
+  turn start or at the event's source, but doesn't force it. Two cases are known:
+  - An export the host called while another guest task was ready, e.g. one that had just
+    yielded. The host's call enters the guest at once, a replay's goes through the exports
+    proxy first, so the ready task runs before it. `tests/fixtures/p3/driver.wat` calls its
+    yielding export last for this reason.
+  - Two events pending at one wait. Wasmtime 51 picks the waitable of the lowest index in the
+    store's table (`WaitableSet::ready` is a `BTreeSet`), neither the guest's handle order nor
+    the order the events became pending (S9). The mocks run every host line before the wait,
+    so both are pending, and the mocks' indices differ from the relays'.
+    `tests/wasi_http_p3.wasm`'s `/random` has its body's stream and trailers' future pending
+    at one wait.
+
+  Fixes, none built:
+  - Spec: in a deterministic profile, pick by the instance's own handle order, not the
+    store's. That fixes pending events and ready threads, not the export case, whose ready set
+    differs.
+  - Gate: the turn-start hook yields until the trace's turn runs. It needs a loop in the
+    adapter, and doesn't fix events: the wait has already returned one.
+  - Pending events: have at most one pending, as Rule 2 intends. Either a mock holds back an
+    operation until the event before it is delivered, or the wait waits on the trace's
+    waitable alone: the wait's adapter for a stackful wait; for a callback, the lift's `after`
+    hook swaps the returned set for a private one and the callback's `before` hook joins the
+    waitable back.
 - **A wait with an event already pending** may still switch threads according to the spec.
   Rule 2 relies on the runtime not doing so when the trace has no intervening turn. Wasmtime 51
   returns at once even with a ready sibling thread and a yielding task (spike S4); another
@@ -471,8 +506,20 @@ and the Makefile's `wasmtime` do.
   number changed on the way. With [pair identities](#pair-identity), it finds its own relay
   and splices the two pairs with `forward` instead.
 - **Trace output** through blocking stdout can still perturb timing. Unchanged.
-- **Scope.** Root canonical sites only, 32-bit memories, opaque handles, cooperative
-  execution, as in the current design.
+- **Payloads of the guest's own types.** A stream or future whose payload is a type of the
+  guest's exports fails to generate: the imports proxy, which relays and mocks every end, has
+  none of those types. A value type could be imported as types only, with an identity
+  `ToProxy`. A resource the guest exports can't: only the exports proxy can name and convert it,
+  so its ends would need relays there.
+- **Fuzz and dialog** have no streams or futures yet: an end in their proxies is rejected.
+- **Thread built-ins.** Relays and mocks declare the thread and waitable-set built-ins from
+  `$root` until wit-bindgen has a thread API, and keep nothing on the shared shadow stack when
+  they wait (see [Recording](#recording)).
+- **Scope.** 32-bit memories; opaque handles: the adapters pass every handle as a bare `i32`
+  and never resolve what it refers to, so a guest's end is named by its handle until
+  [pair identity](#pair-identity) exists; cooperative execution: shared-everything threads are
+  rejected, since their interleavings fall between any two instructions, not at turn
+  boundaries.
 
 ## Spikes
 
@@ -660,7 +707,7 @@ gone.
   returned the first's event before the second ran.
 - **Mirroring:** as in S9, with one case S9 didn't reach: the thread's write of 3 was pending
   when the guest read 2 and then 1, both at once, and the thread then saw one write of 3. A
-  pending operation's count is the sum of what it served, which a replay's endpoint
+  pending operation's count is the sum of what it served, which a replay's mock end
   reproduces by starting the same operation.
 - **Shadow stack:** the threads of an instance share its `__stack_pointer`. A thread that
   waited with frames on the shadow stack would have them overwritten by the next code to run
@@ -670,7 +717,7 @@ gone.
   exports are callback-lifted.
 
 **Decision:** a relay is a cooperative thread created by `ToProxy` wherever an end crosses, in
-sync and async functions alike. It uses the raw vtable operations that `Endpoint` uses, and the
+sync and async functions alike. It uses the raw vtable operations that `MockEnd` uses, and the
 pump and wit-bindgen's `async-spawn` are not needed. Relay threads keep their state on the heap
 and wait only from a start function that holds nothing on the shadow stack. Every relay line
 falls at a turn boundary, so Rule 2 has no case for a call. Relays move to wit-bindgen's thread
@@ -780,13 +827,13 @@ removed, and are out of `make test` until they run on the runtime. With `--use-h
 - Γ's stream and future kinds, at the pair of their ends' places;
 - `ToValue`, `Relate` and `ToProxy` for ends: a relay thread started where an end crosses,
   recursive for ends in items, converting items that carry a resource, on the same raw
-  operations as `Endpoint`, with the thread built-ins declared by hand until wit-bindgen's
+  operations as `MockEnd`, with the thread built-ins declared by hand until wit-bindgen's
   thread API is ready;
 - the host's lines (`HostWrite`, `HostRead`, `HostDone`, `HostDrop`) and the guest's
   `Ready` lines of stream and future events;
-- replay's `Endpoint` (S5), Rule 2's relay case, and the checks of `HostDone`.
+- replay's `MockEnd` (S5), Rule 2's relay case, and the checks of `HostDone`.
 
-*Done so far:* a record. Γ's kinds `stream` and `future`, with no payload type, since every
+*Done so far:* a record and its replay. Γ's kinds `stream` and `future`, with no payload type, since every
 site knows it, name the stream the guest is a party to, never a relay's own. Their location is
 an `end-pair`: whether each end (`end-kind`, readable or writable) is in the guest or out of
 it, and none once dropped. A relay `open`s one where an end crosses, with both ends out, and
@@ -795,15 +842,19 @@ drop consumes the label. The rules are in
 [replay-labels.md](replay-labels.md#streams-and-futures). The rewriter hooks the synchronous
 stream and future reads, writes and cancels, as turn boundaries, and nothing else of streams
 and futures. The runtime writes a stream or future event as a `Ready` line naming the guest's
-handle. Each proxy relays the ends that cross it, with the relays of
-[`assets/relay.rs`](../assets/relay.rs), for any payload, with its vtable's lift and lower.
+handle. The imports proxy relays the ends that cross either proxy, with the relays of
+[`assets/relay.rs`](../assets/relay.rs), for any payload, with its vtable's lift and lower. A
+replay's imports proxy holds a `MockEnd` of [`assets/mock.rs`](../assets/mock.rs) for every
+end that crosses either proxy, which Rule 2 drives by the host's lines.
 
 The fixture is [`tests/fixtures/p3-stream`](../tests/fixtures/p3-stream): a host-made
 `stream<u8>` the guest reads, drops and gets again at the same handle; a guest-made one it
 writes to `sum`; a `future<u32>`; and an export that reads a stream its caller made, which the
-exports proxy relays. `make test-p3-stream`, in `make test`, records it and checks the driver's
-results and the relays' lines. `tests/wasi_http_p3.wasm` records too, but for `/echo`, a
-loopback (see [Limits](#limits)).
+exports proxy hands to the imports proxy's relay. `make test-p3-stream`, in `make test`, records it and checks the driver's
+results and the relays' lines, then replays it with no host, and checks that edited items or
+counts fail. `tests/wasi_http_p3.wasm` records too, but for `/echo`, a loopback (see
+[Limits](#limits)), and replays two of its three requests: `/random` has two events pending at
+one wait, which Wasmtime picks another of (see [Limits](#limits)).
 
 *Done when* `make test-p3` covers a `stream<u8>`, a `future<u32>`, a `stream<stream<u8>>`, a
 future whose payload carries a resource, ends passed both ways, a guest-made stream, a dropped
@@ -811,7 +862,7 @@ end whose handle the guest reuses, and two streams pending at one wait; and `mak
 records and replays `tests/wasi_http_p3.wasm` and joins `make test`.
 
 **4. Cancellation and drops.** Cancel outcomes with partial transfers, on the relay's side and
-the endpoint's; `subtask.cancel`; strict Γ checks on slot reuse.
+the mock end's; `subtask.cancel`; strict Γ checks on slot reuse.
 *Done when* the blocked-cancel and resource-race fixtures pass.
 
 **5. Concurrency and modes.** Overlapping exports with identical arguments, sibling threads,

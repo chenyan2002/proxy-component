@@ -14,6 +14,7 @@ use wit_parser::{InterfaceId, Resolve, TypeId, WorldId};
 
 mod dialog;
 mod fuzz;
+mod mock;
 mod parse;
 mod record;
 mod relay;
@@ -31,9 +32,10 @@ pub struct State {
     /// The rewritten guest's hook sites, in id order, for the runtime that the imports component
     /// of a record or replay holds. Empty for a guest the rewriter found nothing to hook in.
     pub sites: Vec<Site>,
-    /// Whether a stream, or a future, of some payload crosses the proxy.
-    pub has_streams: bool,
-    pub has_futures: bool,
+    /// The payload types of the streams, and of the futures, that cross the proxy: those
+    /// wit-bindgen made a vtable for.
+    pub stream_payloads: Vec<Type>,
+    pub future_payloads: Vec<Type>,
     /// The WIT the bindings were generated from
     pub resolve: Resolve,
     /// The interface of each Rust module of the bindings
@@ -104,8 +106,6 @@ pub fn generate(
     let ast = syn::parse_file(bindings)?;
     let mut state = State::new(mode.clone(), resolve, world);
     state.sites = sites.to_vec();
-    state.has_streams = State::has_payloads(bindings, "wit_stream");
-    state.has_futures = State::has_payloads(bindings, "wit_future");
     state.generate_preamble();
     state.find_all_items(&ast.items, vec![]);
     state.generate_stubs();
@@ -137,8 +137,8 @@ impl State {
         State {
             mode,
             sites: Vec::new(),
-            has_streams: false,
-            has_futures: false,
+            stream_payloads: Vec::new(),
+            future_payloads: Vec::new(),
             interfaces: wit::interface_modules(&resolve, world),
             conversions: wit::conversion_funcs(&resolve),
             host_interfaces: wit::host_interfaces(&resolve, world),
@@ -298,7 +298,33 @@ impl State {
                 // The host handle the imports component holds, which a wrapper wraps.
                 quote! { x.to_proxy().handle() }
             }
+            // The ends of the exports proxy, which the imports proxy relays.
+            Mode::Record if func_name.starts_with("relay_stream_in_") => {
+                quote! { relay::stream_for(end, label, Sender::Host) }
+            }
+            Mode::Record if func_name.starts_with("relay_stream_out_") => {
+                quote! { relay::stream_for(end, label, Sender::Guest) }
+            }
+            Mode::Record if func_name.starts_with("relay_future_in_") => {
+                quote! { relay::future_for(end, label, Sender::Host) }
+            }
+            Mode::Record if func_name.starts_with("relay_future_out_") => {
+                quote! { relay::future_for(end, label, Sender::Guest) }
+            }
             Mode::Record => quote! { x.to_proxy() },
+            // The ends of the exports proxy, which the imports proxy's mocks hold.
+            Mode::Replay if func_name.starts_with("get_mock_stream_") => {
+                quote! { mock::stream(&label) }
+            }
+            Mode::Replay if func_name.starts_with("get_mock_future_") => {
+                quote! { mock::future(&label) }
+            }
+            Mode::Replay if func_name.starts_with("send_mock_stream_") => {
+                quote! { mock::take_stream(&end, &label) }
+            }
+            Mode::Replay if func_name.starts_with("send_mock_future_") => {
+                quote! { mock::take_future(&end, &label) }
+            }
             Mode::Replay | Mode::Fuzz | Mode::Dialog if func_name.starts_with("get_mock_") => {
                 let resource = get_return_type(&sig.output).unwrap();
                 quote! { #resource::new(MockedResource::new()) }

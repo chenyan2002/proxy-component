@@ -300,8 +300,8 @@ pub fn host_drop<H: Host>(handle: &str) {
     with::<H, _>(|rt| rt.host_drop(handle.to_string()))
 }
 
-// The host's side of a stream or future, from the relays of either proxy (see
-// `docs/p3-thin-abi.md`, "Recording"), which play the host's end of every one the guest shares.
+// The host's side of a stream or future, from the relays (see `docs/p3-thin-abi.md`,
+// "Recording"), which play the host's end of every one the guest shares.
 
 /// The host starts writing `items`, a WAVE list, to the guest's end `end`.
 pub fn host_write<H: Host>(end: String, items: String) {
@@ -324,6 +324,12 @@ pub fn host_done<H: Host>(end: String, count: u32, items: Option<String>, result
             result,
         }))
     })
+}
+
+/// Replay: `mock` is the host's end of the stream or future `end` that crosses now, e.g.
+/// `#stream-1`.
+pub fn mock<H: Host>(end: String, mock: Box<dyn crate::MockEnd>) {
+    with::<H, _>(|rt| rt.mock(end, mock))
 }
 
 /// Replay: what the exports proxy does next, once the replay reaches it.

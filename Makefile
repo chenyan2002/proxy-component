@@ -51,21 +51,26 @@ test-fuzz:
 HTTP_OUT = target/http
 HTTP_HOST = 127.0.0.1
 HTTP_PORT = 18081
+# /echo is left out: it passes the request's trailers future back as the response's, so the
+# relay would read its own other end (see Limits in docs/p3-thin-abi.md). `wasmtime serve`
+# prefixes each line a request prints with `stdout [N] :: `, which the replay strips. The replay
+# may stop at /random, whose two events pending at one wait Wasmtime picks by its own state (see
+# Limits in docs/p3-thin-abi.md).
 test-http:
 	mkdir -p $(HTTP_OUT)
 	$(INSTRUMENT) -m record tests/wasi_http_p3.wasm
-	$(WASMTIME) serve -S p3=y,cli=y --addr $(HTTP_HOST):$(HTTP_PORT) composed.wasm > $(HTTP_OUT)/trace.out & echo $$! > $(HTTP_OUT)/serve.pid
+	wasmtime serve $(WASMTIME_FLAGS) -S p3=y,cli=y --addr $(HTTP_HOST):$(HTTP_PORT) composed.wasm > $(HTTP_OUT)/trace.out & echo $$! > $(HTTP_OUT)/serve.pid
 	until nc -z $(HTTP_HOST) $(HTTP_PORT); do \
 		kill -0 $$(cat $(HTTP_OUT)/serve.pid) 2>/dev/null || exit 1; \
 		sleep 1; \
 	done
 	curl -sf http://$(HTTP_HOST):$(HTTP_PORT)/ | grep -q '^routes:' && \
-	curl -sf -d hello http://$(HTTP_HOST):$(HTTP_PORT)/echo | grep -qx hello && \
 	curl -sf 'http://$(HTTP_HOST):$(HTTP_PORT)/wait?ms=10' > /dev/null && \
 	curl -sf http://$(HTTP_HOST):$(HTTP_PORT)/random > /dev/null; \
 	status=$$?; kill $$(cat $(HTTP_OUT)/serve.pid); exit $$status
 	$(INSTRUMENT) -m replay tests/wasi_http_p3.wasm
-	$(WASMTIME) --invoke 'start()' composed.wasm < $(HTTP_OUT)/trace.out
+	sed 's/^stdout \[[0-9]*\] :: //' $(HTTP_OUT)/trace.out > $(HTTP_OUT)/trace.jsonl
+	$(WASMTIME) --invoke 'start()' composed.wasm < $(HTTP_OUT)/trace.jsonl
 
 # Records and replays the main component of tests/fixtures/proxy-run/guest, whose resources are
 # dropped by the guest and by the host, in a composition with a host and a driver (see compose.wac)
@@ -119,9 +124,10 @@ test-fixture:
 	$(INSTRUMENT) -m replay --use-host-recorder $(FIXTURE_WASM)/proxy_guest.wasm
 	target/release/proxy-component run composed.wasm --invoke 'start()' --trace $(FIXTURE_OUT)/trace.out
 
-# Records tests/fixtures/p3-stream/guest.wat, which passes streams and futures to and from the
-# host of host.wat (see the comment at its top). Every end that crosses gets a relay, whose lines
-# are the outside's side of it. Replaying streams is step 3's next part, so this records only.
+# Records and replays tests/fixtures/p3-stream/guest.wat, which passes streams and futures to
+# and from the host of host.wat (see the comment at its top). In the record, every end that
+# crosses gets a relay, whose lines are the outside's side of it. The replay has no host: a mock
+# of the host's end of each does the trace's lines.
 P3S = tests/fixtures/p3-stream
 P3S_OUT = target/p3-stream
 test-p3-stream:
@@ -148,9 +154,22 @@ test-p3-stream:
 	grep -q '{"HostDone":{"end":"#stream-3","count":0,"items":"\[\]","result":"Dropped"}}' $(P3S_OUT)/trace.out
 	# A future the host resolves
 	grep -q '{"HostWrite":{"end":"#future-1","items":"\[70\]"}}' $(P3S_OUT)/trace.out
-	# A stream the caller passes to an export, relayed by the exports proxy
+	# A stream the caller passes to an export, which the exports proxy hands to a relay
 	grep -q '"Export":{"method":"test:p3s/api.count","args":\["#stream-4"\]}' $(P3S_OUT)/trace.out
 	grep -q '{"HostWrite":{"end":"#stream-4","items":"\[1, 2, 3, 4, 5\]"}}' $(P3S_OUT)/trace.out
+	$(INSTRUMENT) -m replay $(P3S_OUT)/guest.wasm
+	$(WASMTIME) --invoke 'start()' composed.wasm < $(P3S_OUT)/trace.out
+	# The host's writes are the guest's input ...
+	sed -e 's/{"HostWrite":{"end":"#stream-1","items":"\[1, 2, 3\]"}}/{"HostWrite":{"end":"#stream-1","items":"[1, 2, 4]"}}/' $(P3S_OUT)/trace.out > $(P3S_OUT)/write.out
+	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3S_OUT)/write.out 2> $(P3S_OUT)/write.err
+	grep -qx 'expected 12, the guest sent 13' $(P3S_OUT)/write.err
+	# ... and what the host reads, and how many items the guest takes, are checked
+	sed -e 's/"items":"\[1, 2, 3, 4\]"/"items":"[1, 2, 3, 5]"/' $(P3S_OUT)/trace.out > $(P3S_OUT)/read.out
+	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3S_OUT)/read.out 2> $(P3S_OUT)/read.err
+	grep -q 'the run has {"HostDone":{"end":"#stream-3","count":4,"items":"\[1, 2, 3, 4\]"' $(P3S_OUT)/read.err
+	sed -e 's/"end":"#stream-1","count":3,/"end":"#stream-1","count":2,/' $(P3S_OUT)/trace.out > $(P3S_OUT)/count.out
+	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3S_OUT)/count.out 2> $(P3S_OUT)/count.err
+	grep -q 'the run has {"HostDone":{"end":"#stream-1","count":3,' $(P3S_OUT)/count.err
 
 # Records and replays tests/fixtures/p3/guest.wat, a P3 guest with overlapping async exports
 # over an async import, between the host of host.wat and the driver of driver.wat (see

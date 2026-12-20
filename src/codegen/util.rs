@@ -104,14 +104,24 @@ impl<'a> VisitMut for FullTypePath<'a> {
                 syn::visit_mut::visit_type_path_mut(self, ty);
                 return;
             }
-            let module_idents = self
-                .module_path
+            // `super::` is relative to the module.
+            let supers = ty
+                .path
+                .segments
+                .iter()
+                .take_while(|s| s.ident == "super")
+                .count();
+            let module_path = &self.module_path[..self.module_path.len() - supers];
+            let module_idents = module_path
                 .iter()
                 .map(|s| syn::parse_str::<syn::Ident>(s).unwrap());
+            ty.path.segments = ty.path.segments.iter().skip(supers).cloned().collect();
             let original = &ty.path;
-            *ty = parse_quote! {
-                #(#module_idents)::*::#original
-            };
+            if !module_path.is_empty() {
+                *ty = parse_quote! {
+                    #(#module_idents)::*::#original
+                };
+            }
         }
         syn::visit_mut::visit_type_path_mut(self, ty);
     }

@@ -30,6 +30,21 @@ impl State {
                         .or_default()
                         .push(trait_item);
                 }
+                // the payloads of streams and futures, by their vtables
+                Item::Impl(impl_item) if impl_item.trait_.is_some() => {
+                    let (_, trait_path, _) = impl_item.trait_.as_ref().unwrap();
+                    let payloads = match trait_path.segments.last().unwrap().ident.to_string() {
+                        name if name == "StreamPayload" => &mut self.stream_payloads,
+                        name if name == "FuturePayload" => &mut self.future_payloads,
+                        _ => continue,
+                    };
+                    let mut ty = (*impl_item.self_ty).clone();
+                    FullTypePath {
+                        module_path: &current_path,
+                    }
+                    .visit_type_mut(&mut ty);
+                    payloads.push(ty);
+                }
                 // import resource functions
                 Item::Impl(impl_item) if impl_item.trait_.is_none() => {
                     let resource = if let Type::Path(type_path) = &*impl_item.self_ty {

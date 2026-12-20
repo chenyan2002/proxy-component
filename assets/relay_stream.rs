@@ -10,19 +10,36 @@ where
     T: StreamPayload + ToProxy + Relate,
     T::Output: StreamPayload,
 {
-    let sender = __sender();
+    let label = take_label(end.handle());
+    let related = label.is_some();
+    let (end, label) = stream_for(end, label, __sender());
+    if !related {
+        put_label(end.handle(), label);
+    }
+    end
+}
+
+/// Relays the stream of the readable end `end` that `sender` sends, `label`, or a new one: returns
+/// the readable end to pass on in its place, and the label. The exports proxy's ends come here
+/// through `proxy:conversion`.
+pub(crate) fn stream_for<T>(
+    end: StreamReader<T>,
+    label: Option<String>,
+    sender: Sender,
+) -> (StreamReader<T::Output>, String)
+where
+    T: StreamPayload + ToProxy + Relate,
+    T::Output: StreamPayload,
+{
     let kind = Kind::Stream;
+    let label = label.unwrap_or_else(|| open(&kind, sender));
     let from = end.take_handle();
-    let (label, related) = label_of(&kind, from, sender);
     let pair = unsafe { (<T::Output as StreamPayload>::VTABLE.new)() };
     let (reader, to) = (pair as u32, (pair >> 32) as u32);
-    if !related {
-        ENDS.with_borrow_mut(|e| e.insert(reader, label.clone()));
-    }
     let (src, dst) = (T::VTABLE, <T::Output as StreamPayload>::VTABLE);
     spawn(Box::new(StreamRelay::<T> {
         side: Side {
-            label,
+            label: label.clone(),
             kind,
             from_guest: matches!(sender, Sender::Guest),
         },
@@ -38,7 +55,7 @@ where
         dst_done: false,
         _t: std::marker::PhantomData,
     }));
-    StreamReader::new(reader, dst)
+    (StreamReader::new(reader, dst), label)
 }
 
 struct StreamRelay<T: StreamPayload + ToProxy>

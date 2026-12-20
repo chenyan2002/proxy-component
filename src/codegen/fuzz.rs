@@ -1,5 +1,5 @@
 //! Fuzz and dialog play the host with values they choose: in trace form first, then elaborated
-//! with `ToRust`, as replay does (see `docs/replay-labels.md`). Both write their session through
+//! with `Relate::elab`, as replay does (see `docs/replay-labels.md`). Both write their session through
 //! `proxy:recorder/record`, so that it is a trace replay can check.
 use super::util::{ResourceFuncKind, extract_arg_info, get_return_type};
 use super::{ExportFunc, State};
@@ -61,7 +61,10 @@ impl State {
                             resource::elab_constructor(&wit, quote! { &__w.unwrap_handle() }),
                         )
                     }
-                    None => (gen_ret(&ret_ty, display_name), quote! { __w.to_rust() }),
+                    None => (
+                        gen_ret(&ret_ty, display_name),
+                        quote! { <#ret_ty as Relate>::elab(&__w) },
+                    ),
                 };
                 quote! {
                     let __w: Value = #gen_w;
@@ -140,7 +143,7 @@ impl State {
             let __args: Vec<String> = __w.iter().map(|w| wasm_wave::to_string(w).unwrap()).collect();
             proxy::recorder::record::record_args(Some(#display_name), &__args, true);
             #(
-                let #arg_names: #arg_tys = __w[#idx].to_rust();
+                let #arg_names = <#arg_tys as Relate>::elab(&__w[#idx]);
             )*
             #ret
         }

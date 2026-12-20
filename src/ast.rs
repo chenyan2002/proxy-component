@@ -29,7 +29,10 @@ const EXPORT_RECORD: &str = "proxy:recorder/export-record@0.1.0";
 const EXPORT_REPLAY: &str = "proxy:recorder/export-replay@0.1.0";
 /// The trace, which the recorder writes in a record and holds, with its cursor, in a replay,
 /// for the imports proxy's runtime.
-const TRACE: [&str; 2] = ["proxy:recorder/%record@0.1.0", "proxy:recorder/replay@0.1.0"];
+const TRACE: [&str; 2] = [
+    "proxy:recorder/%record@0.1.0",
+    "proxy:recorder/replay@0.1.0",
+];
 /// The trace's types, which the interfaces of `TRACE` use. Only types, so no component exports
 /// them: the imports component's and the recorder's imports of it stay the composition's, which
 /// the host meets with nothing (Wasmtime checks no type of an instance import).
@@ -95,7 +98,10 @@ impl<'a> Opt<'a> {
             Mode::Record | Mode::Replay => {
                 out.push_str("import proxy:util/debug;\n");
                 if imports {
-                    out.push_str(&format!("export {HOOKS};\nexport {};\n", self.export_driver()));
+                    out.push_str(&format!(
+                        "export {HOOKS};\nexport {};\n",
+                        self.export_driver()
+                    ));
                     for name in TRACE {
                         out.push_str(&format!("import {name};\n"));
                     }
@@ -354,7 +360,8 @@ impl<'a> Opt<'a> {
             }
         }
         let mut out = Source::default();
-        out.push_str("package proxy:conversion;\ninterface conversion {");
+        // The `use`s of the functions, which may share them.
+        let mut uses = BTreeSet::new();
         for (resource, iface, bindgen_name) in resources.into_values() {
             use heck::ToKebabCase;
             let func_name = format!("{bindgen_name}-{resource}").to_kebab_case();
@@ -362,11 +369,9 @@ impl<'a> Opt<'a> {
                 Mode::Record => {
                     let wrapped_iface = wrapped_name(&iface);
                     let wrapped_func = wrapped_name(&func_name);
-                    out.push_str(&format!(
-                        "\nuse {iface}.{{{resource} as host-{func_name}}};\n",
-                    ));
-                    out.push_str(&format!(
-                        "use {wrapped_iface}.{{{resource} as {wrapped_func}}};\n",
+                    uses.insert(format!("use {iface}.{{{resource} as host-{func_name}}};"));
+                    uses.insert(format!(
+                        "use {wrapped_iface}.{{{resource} as {wrapped_func}}};"
                     ));
                     out.push_str(&format!(
                         "get-{wrapped_func}: func(x: host-{func_name}) -> {wrapped_func};\n",
@@ -381,7 +386,7 @@ impl<'a> Opt<'a> {
                     ));
                 }
                 Mode::Replay | Mode::Fuzz | Mode::Dialog => {
-                    out.push_str(&format!("\nuse {iface}.{{{resource} as {func_name}}};\n"));
+                    uses.insert(format!("use {iface}.{{{resource} as {func_name}}};"));
                     // A mock, and its identity.
                     out.push_str(&format!("get-mock-{func_name}: func() -> {func_name};\n"));
                     out.push_str(&format!(
@@ -390,8 +395,71 @@ impl<'a> Opt<'a> {
                 }
             }
         }
-        out.push_str("}\n");
-        files.push("deps/conversion.wit", out.as_bytes());
+        // The ends of the guest's exports, which the imports component holds the other side of.
+        // A record's relays them: the exports component hands the host's end of an argument's
+        // stream or future over, and gets the end to give the guest, and the other way for a
+        // result's, with the label the stream or future has, if `Relate` gave it one first. A
+        // replay's mocks them: the exports component gets the guest's end of an argument's, and
+        // sends the one of a result's, under the trace's label.
+        let sides: &[Option<&str>] = match self.mode {
+            Mode::Record => &[Some("host"), Some("wrapped")],
+            Mode::Replay => &[None],
+            Mode::Fuzz | Mode::Dialog => &[],
+        };
+        let mut ends = BTreeSet::new();
+        let exports = resolve.worlds[world].exports.values();
+        for item in exports.filter(|_| !sides.is_empty()) {
+            let funcs: Vec<&Function> = match item {
+                WorldItem::Interface { id, .. } => {
+                    resolve.interfaces[*id].functions.values().collect()
+                }
+                WorldItem::Function(func) => vec![func],
+                WorldItem::Type { .. } => vec![],
+            };
+            for func in funcs {
+                let tys = func.params.iter().map(|p| &p.ty).chain(&func.result);
+                for ty in tys {
+                    export_ends(resolve, ty, &mut |id| {
+                        let kind = match resolve.types[id].kind {
+                            TypeDefKind::Stream(_) => "stream",
+                            _ => "future",
+                        };
+                        let tys: Vec<_> = sides
+                            .iter()
+                            .map(|side| wit_type(resolve, world, &Type::Id(id), *side, &mut uses))
+                            .collect();
+                        ends.insert((kind, tys));
+                    });
+                }
+            }
+        }
+        let mut counts = BTreeMap::new();
+        for (kind, tys) in ends {
+            let n = counts.entry(kind).or_insert(0);
+            match &tys[..] {
+                [host, wrapped] => out.push_str(&format!(
+                    "relay-{kind}-in-{n}: func(label: option<string>, end: {host}) -> tuple<{wrapped}, string>;\n\
+                     relay-{kind}-out-{n}: func(label: option<string>, end: {wrapped}) -> tuple<{host}, string>;\n"
+                )),
+                [ty] => out.push_str(&format!(
+                    "get-mock-{kind}-{n}: func(label: string) -> {ty};\n\
+                     send-mock-{kind}-{n}: func(label: string, end: {ty});\n"
+                )),
+                _ => unreachable!(),
+            }
+            *n += 1;
+        }
+        let mut wit = Source::default();
+        wit.push_str("package proxy:conversion;\ninterface conversion {");
+        for line in &uses {
+            wit.push_str(&format!("\n{line}"));
+        }
+        if !uses.is_empty() || !out.is_empty() {
+            wit.push_str("\n");
+        }
+        wit.push_str(&out);
+        wit.push_str("}\n");
+        files.push("deps/conversion.wit", wit.as_bytes());
     }
     fn load_imports(&mut self, file: &Path) -> Result<()> {
         for name in import_names(file)? {
@@ -494,4 +562,120 @@ fn import_names(file: &Path) -> Result<Vec<String>> {
         bail!("{} is not a component", file.display());
     };
     interface_names(&resolve, &resolve.worlds[id].imports)
+}
+
+/// The streams and futures a value of `ty` has, not counting those in their payloads, which
+/// cross the other way.
+fn export_ends(resolve: &Resolve, ty: &Type, f: &mut impl FnMut(TypeId)) {
+    let Type::Id(id) = ty else { return };
+    let mut each = |tys: &mut dyn Iterator<Item = &Type>| {
+        for ty in tys {
+            export_ends(resolve, ty, f);
+        }
+    };
+    match &resolve.types[*id].kind {
+        TypeDefKind::Stream(_) | TypeDefKind::Future(_) => f(*id),
+        TypeDefKind::Record(r) => each(&mut r.fields.iter().map(|f| &f.ty)),
+        TypeDefKind::Tuple(t) => each(&mut t.types.iter()),
+        TypeDefKind::Variant(v) => each(&mut v.cases.iter().filter_map(|c| c.ty.as_ref())),
+        TypeDefKind::Result(r) => each(&mut r.ok.iter().chain(&r.err)),
+        TypeDefKind::Map(k, v) => each(&mut [k, v].into_iter()),
+        TypeDefKind::Option(t)
+        | TypeDefKind::List(t)
+        | TypeDefKind::FixedLengthList(t, _)
+        | TypeDefKind::Type(t) => each(&mut std::iter::once(t)),
+        TypeDefKind::Resource
+        | TypeDefKind::Handle(_)
+        | TypeDefKind::Flags(_)
+        | TypeDefKind::Enum(_)
+        | TypeDefKind::Unknown => {}
+    }
+}
+
+/// `ty` in WIT, with a `use` in `uses` of each named type it has, under a name unique across
+/// packages, like wit-bindgen's module names. In a record, `side` is `host` or `wrapped`: the
+/// type as the host sees it, or the guest.
+fn wit_type(
+    resolve: &Resolve,
+    world: WorldId,
+    ty: &Type,
+    side: Option<&str>,
+    uses: &mut BTreeSet<String>,
+) -> String {
+    use heck::ToKebabCase;
+    let id = match ty {
+        Type::Bool => return "bool".into(),
+        Type::U8 => return "u8".into(),
+        Type::U16 => return "u16".into(),
+        Type::U32 => return "u32".into(),
+        Type::U64 => return "u64".into(),
+        Type::S8 => return "s8".into(),
+        Type::S16 => return "s16".into(),
+        Type::S32 => return "s32".into(),
+        Type::S64 => return "s64".into(),
+        Type::F32 => return "f32".into(),
+        Type::F64 => return "f64".into(),
+        Type::Char => return "char".into(),
+        Type::String => return "string".into(),
+        Type::ErrorContext => return "error-context".into(),
+        Type::Id(id) => *id,
+    };
+    let def = &resolve.types[id];
+    if let (Some(name), TypeOwner::Interface(iface)) = (&def.name, def.owner) {
+        // Only the imports component's interfaces, the host's, have types it can name.
+        let key = WorldKey::Interface(iface);
+        if resolve.worlds[world].exports.contains_key(&key) {
+            panic!(
+                "a stream or future of {name}, a type of the guest's exports, is not supported yet"
+            );
+        }
+        let pkg = resolve.interfaces[iface].package.unwrap();
+        let alias = format!(
+            "{}:{}/{}-{name}",
+            resolve.packages[pkg].name.namespace,
+            name_package_module(resolve, pkg),
+            resolve.interfaces[iface].name.as_ref().unwrap(),
+        )
+        .to_kebab_case();
+        let iface = resolve.id_of(iface).unwrap();
+        let (alias, iface) = match side {
+            None => (alias, iface),
+            Some("wrapped") => (wrapped_name(&alias), wrapped_name(&iface)),
+            Some(side) => (format!("{side}-{alias}"), iface),
+        };
+        uses.insert(format!("use {iface}.{{{name} as {alias}}};"));
+        return alias;
+    }
+    let mut p = |ty: &Type| wit_type(resolve, world, ty, side, uses);
+    match &def.kind {
+        TypeDefKind::List(t) => format!("list<{}>", p(t)),
+        TypeDefKind::FixedLengthList(t, n) => format!("list<{}, {n}>", p(t)),
+        TypeDefKind::Option(t) => format!("option<{}>", p(t)),
+        TypeDefKind::Map(k, v) => format!("map<{}, {}>", p(k), p(v)),
+        TypeDefKind::Result(r) => match (&r.ok, &r.err) {
+            (None, None) => "result".into(),
+            (Some(ok), None) => format!("result<{}>", p(ok)),
+            (None, Some(err)) => format!("result<_, {}>", p(err)),
+            (Some(ok), Some(err)) => format!("result<{}, {}>", p(ok), p(err)),
+        },
+        TypeDefKind::Tuple(t) => {
+            let tys: Vec<_> = t.types.iter().map(p).collect();
+            format!("tuple<{}>", tys.join(", "))
+        }
+        TypeDefKind::Stream(t) | TypeDefKind::Future(t) => {
+            let kind = if matches!(def.kind, TypeDefKind::Stream(_)) {
+                "stream"
+            } else {
+                "future"
+            };
+            match t {
+                Some(t) => format!("{kind}<{}>", p(t)),
+                None => kind.into(),
+            }
+        }
+        TypeDefKind::Handle(Handle::Own(r)) => p(&Type::Id(*r)),
+        TypeDefKind::Handle(Handle::Borrow(r)) => format!("borrow<{}>", p(&Type::Id(*r))),
+        TypeDefKind::Type(t) => p(t),
+        kind => panic!("a {} of no interface in a stream or future", kind.as_str()),
+    }
 }

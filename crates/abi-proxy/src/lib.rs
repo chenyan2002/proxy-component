@@ -35,8 +35,11 @@
 //! published. An `ExportRet` is the exports proxy's, which sees a return when it is next
 //! scheduled, so it is checked against the task's next line whenever it comes.
 //!
-//! This first slice handles async calls, waits, polls, yields and callbacks. Streams and futures,
-//! spawned threads and cancellation are rejected with [`Error`].
+//! The host's side of a stream or future is the trace's `host-*` lines, which a [`MockEnd`] of the
+//! host's end does in a replay, as Rule 2 reaches each.
+//!
+//! This first slice handles async calls, waits, polls, yields, callbacks, streams and futures.
+//! Spawned threads and cancellation are rejected with [`Error`].
 //!
 //! Γ and the trace are the [`Context`]'s: the recorder component's in a composition (see
 //! [`component`]), which also holds a replay's cursor, or an in-process one in the tests. The
@@ -54,8 +57,8 @@ use futures_channel::oneshot;
 use gamma::{Kind, Location, Slot};
 use label::{Label, Subtask, Task, Thread};
 use trace::{
-    Call as CallLine, CopyResult, Event, ExportCall, ExportRet, Line, Ready, Ret, Returned, Step,
-    StreamCopy, WaitableEvent,
+    Call as CallLine, CopyResult, Event, ExportCall, ExportRet, HostDone, Line, Ready, Ret,
+    Returned, Step, StreamCopy, WaitableEvent,
 };
 
 /// What a hook site does, from the rewriter's site list.
@@ -199,6 +202,21 @@ pub enum ExportEvent {
     Call(Export),
     /// The host drops a guest resource it holds: the own handle value, e.g. `#counter-2`.
     Drop(String),
+}
+
+/// A replay's stand-in for the host's end of a stream or future the guest shares with it: the
+/// imports proxy makes one for each end that crosses, and the trace's `host-*` lines drive it.
+/// `Send`, as the runtime is a store's data in a host's tests.
+pub trait MockEnd: Send {
+    /// Starts writing `items`, the trace's WAVE list.
+    fn write(&mut self, items: &str);
+    /// Starts reading up to `capacity` items.
+    fn read(&mut self, capacity: u32);
+    /// The operation started last, once it completed: the count it copied, the items it read
+    /// as a WAVE list, and the canonical ABI's copy result.
+    fn done(&mut self) -> Option<(u32, Option<String>, u32)>;
+    /// Drops the end.
+    fn drop_end(self: Box<Self>);
 }
 
 /// Γ and the trace: the recorder component's in a composition, or an in-process one in the
@@ -360,6 +378,9 @@ pub struct Runtime<C: Context> {
     sync_caller: Option<Slot>,
     /// Parked calls completed by the replay whose forwarding code has not run since.
     waking: usize,
+    /// In a replay, the host's ends of the streams and futures, by their trace name, e.g.
+    /// `#stream-1`.
+    mocks: HashMap<String, Box<dyn MockEnd>>,
 }
 
 impl<C: Context> Runtime<C> {
@@ -386,6 +407,7 @@ impl<C: Context> Runtime<C> {
             calls: HashMap::new(),
             sync_caller: None,
             waking: 0,
+            mocks: HashMap::new(),
         }
     }
 
@@ -527,7 +549,7 @@ impl<C: Context> Runtime<C> {
         if !self.replay {
             return Ok(());
         }
-        match self.ctx.step(self.idle())? {
+        match self.step()? {
             Step::End => {
                 if let Some(driver) = self.waiting.driver.take() {
                     let _ = driver.send(None);
@@ -541,6 +563,69 @@ impl<C: Context> Runtime<C> {
             }
             Step::Resolve(Ret { subtask, ret, .. }) => self.resolve(&subtask, ret),
             Step::None => {}
+            Step::HostEnd(_) => unreachable!(),
+        }
+        Ok(())
+    }
+
+    /// Rule 2's step, after the host's ends did the lines of theirs before it.
+    fn step(&mut self) -> Result<Step, Error> {
+        loop {
+            match self.ctx.step(self.idle())? {
+                Step::HostEnd(event) => self.host_end(event)?,
+                step => return Ok(step),
+            }
+        }
+    }
+
+    /// The mock of a host's end does the trace's `event`, and checks what came of it.
+    fn host_end(&mut self, event: Event) -> Result<(), Error> {
+        let (Event::HostWrite(trace::HostWrite { end, .. })
+        | Event::HostRead(trace::HostRead { end, .. })
+        | Event::HostDone(HostDone { end, .. })
+        | Event::HostDrop(end)) = &event
+        else {
+            unreachable!()
+        };
+        let Some(mock) = self.mocks.get_mut(end) else {
+            fail!("the trace has the host use {end}, which is no end the guest shares");
+        };
+        let event = match event {
+            Event::HostWrite(write) => {
+                mock.write(&write.items);
+                Event::HostWrite(write)
+            }
+            Event::HostRead(read) => {
+                mock.read(read.capacity);
+                Event::HostRead(read)
+            }
+            Event::HostDone(HostDone { end, .. }) => {
+                let Some((count, items, result)) = mock.done() else {
+                    fail!(
+                        "the trace has the host's operation on {end} done, but the guest hasn't done its part"
+                    );
+                };
+                Event::HostDone(HostDone {
+                    end,
+                    count,
+                    items,
+                    result: copy_result(result)?,
+                })
+            }
+            Event::HostDrop(end) => {
+                self.mocks.remove(&end).unwrap().drop_end();
+                Event::HostDrop(end)
+            }
+            _ => unreachable!(),
+        };
+        self.push(&At::default(), event)
+    }
+
+    /// Replay: `mock` is the host's end of the stream or future `end`, e.g. `#stream-1`, which
+    /// the trace's `host-*` lines drive.
+    pub fn mock(&mut self, end: String, mock: Box<dyn MockEnd>) -> Result<(), Error> {
+        if self.mocks.insert(end.clone(), mock).is_some() {
+            fail!("{end} crossed twice");
         }
         Ok(())
     }
@@ -620,10 +705,10 @@ impl<C: Context> Runtime<C> {
     pub fn next_export(&mut self) -> Result<Reply<Option<ExportEvent>>, Error> {
         assert!(self.replay, "only a replay answers from the trace");
         assert!(self.waiting.driver.is_none(), "one next_export at a time");
-        match self.ctx.step(self.idle())? {
+        match self.step()? {
             Step::End => Ok(Reply::Now(None)),
             Step::Host(line) => Ok(Reply::Now(Some(self.host_event(line)?))),
-            Step::Resolve(_) | Step::None => {
+            Step::Resolve(_) | Step::None | Step::HostEnd(_) => {
                 let (tx, rx) = oneshot::channel();
                 self.waiting.driver = Some(tx);
                 Ok(Reply::Later(rx))

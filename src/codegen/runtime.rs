@@ -74,15 +74,6 @@ impl State {
                 fn host_drop(handle: String) {
                     abi_proxy::component::host_drop::<Io>(&handle)
                 }
-                fn host_write(end: String, items: String) {
-                    abi_proxy::component::host_write::<Io>(end, items)
-                }
-                fn host_read(end: String, capacity: u32) {
-                    abi_proxy::component::host_read::<Io>(end, capacity)
-                }
-                fn host_done(end: String, count: u32, items: Option<String>, result: u32) {
-                    abi_proxy::component::host_done::<Io>(end, count, items, result)
-                }
             }
         }
     }

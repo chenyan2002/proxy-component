@@ -109,7 +109,11 @@ impl Context for Local {
         self.cursor().next_of(task).cloned()
     }
     fn step(&self, idle: bool) -> Result<Step, Error> {
-        self.cursor().step(idle).map_err(Error)
+        let is_end = |h: &str| {
+            let label = h.strip_prefix('#').unwrap_or(h);
+            self.gamma.binding(label).is_some_and(|b| b.kind.has_ends())
+        };
+        self.cursor().step(idle, is_end).map_err(Error)
     }
     fn finish(&self) -> Result<(), Error> {
         match &self.trace {
