@@ -1,6 +1,6 @@
 //! The stream proxy of the spikes in tests/spikes/streams.rs. It uses the payloads' generated
 //! vtables (`<T as StreamPayload>::VTABLE`) and declares the thread and waitable-set built-ins
-//! from `$root` itself: wit-bindgen 0.63 has no thread API, and its `WaitableSet` is private.
+//! from `$root` itself: wit-bindgen 0.64 has no thread API, and its `WaitableSet` is private.
 //!
 //! - **Relays** (S9, S10): `produce`, `forward` and `produce-async` return a stream at once and
 //!   relay it in a cooperative thread, logging every step as `tag << 16 | relay << 8 | value`.

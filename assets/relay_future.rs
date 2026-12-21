@@ -7,7 +7,7 @@ use wit_bindgen::rt::async_support::{FutureReader, FutureVtable};
 /// to pass on in its place.
 pub(crate) fn future<T>(end: FutureReader<T>) -> FutureReader<T::Output>
 where
-    T: FuturePayload + ToProxy + Relate,
+    T: FuturePayload + ToProxy + Relate + ValueTyped,
     T::Output: FuturePayload,
 {
     let label = take_label(end.handle());
@@ -28,7 +28,7 @@ pub(crate) fn future_for<T>(
     sender: Sender,
 ) -> (FutureReader<T::Output>, String)
 where
-    T: FuturePayload + ToProxy + Relate,
+    T: FuturePayload + ToProxy + Relate + ValueTyped,
     T::Output: FuturePayload,
 {
     let kind = Kind::Future;
@@ -47,7 +47,7 @@ where
         to,
         read: Buffer::new(T::VTABLE.layout, 1),
         write: Buffer::new(dst.layout, 1),
-        wave: String::new(),
+        wave: Vec::new(),
         state: State::Read,
         _t: std::marker::PhantomData,
     }));
@@ -70,14 +70,14 @@ struct FutureRelay<T> {
     read: Buffer,
     /// The value, lowered for `to`.
     write: Buffer,
-    wave: String,
+    wave: Vec<Value>,
     state: State,
     _t: std::marker::PhantomData<T>,
 }
 
 impl<T> FutureRelay<T>
 where
-    T: FuturePayload + ToProxy + Relate,
+    T: FuturePayload + ToProxy + Relate + ValueTyped,
     T::Output: FuturePayload,
 {
     fn src(&self) -> &'static FutureVtable<T> {
@@ -104,9 +104,9 @@ where
         }
         let value = unsafe { (self.src().lift)(self.read.at(self.src().layout, 0)) };
         let sender = self.side.sender();
-        self.wave = waves(std::slice::from_ref(&value), sender).remove(0);
+        self.wave = waves(std::slice::from_ref(&value), sender);
         if self.side.from_guest {
-            let items = Some(list(std::slice::from_ref(&self.wave)));
+            let items = Some(list::<T>(&self.wave));
             self.side.note(|end| Note::Done {
                 end,
                 count: 1,
@@ -148,7 +148,7 @@ where
 
 impl<T> Job for FutureRelay<T>
 where
-    T: FuturePayload + ToProxy + Relate,
+    T: FuturePayload + ToProxy + Relate + ValueTyped,
     T::Output: FuturePayload,
 {
     fn step(&mut self, done: Option<u32>) -> Option<u32> {
@@ -174,7 +174,7 @@ where
                 }
                 State::Write => {
                     if !self.side.from_guest {
-                        let items = list(std::slice::from_ref(&self.wave));
+                        let items = list::<T>(&self.wave);
                         self.side.note(|end| Note::Write { end, items });
                     }
                     let dst = self.dst();

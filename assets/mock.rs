@@ -38,13 +38,12 @@ fn list<T: Item>(items: &str) -> Vec<T> {
     list.unwrap_list().map(|v| T::elab(&v)).collect()
 }
 
-/// The WAVE list of the items the guest wrote.
-fn waves<T: Relate>(items: &[T]) -> String {
-    let items: Vec<_> = items
-        .iter()
-        .map(|x| wasm_wave::to_string(&Relate::synth(x, Sender::Guest)).unwrap())
-        .collect();
-    format!("[{}]", items.join(", "))
+/// The WAVE list of the items the guest wrote, as a `list<T>`: one of `u8`s that is mostly text
+/// is a byte string, e.g. `b"hi\n"`, as a record's relay writes it.
+fn waves<T: Item>(items: &[T]) -> String {
+    let items = items.iter().map(|x| Relate::synth(x, Sender::Guest));
+    let list = Value::make_list(&<Vec<T>>::value_type(), items).unwrap();
+    wasm_wave::to_string(&list).unwrap()
 }
 
 /// Memory for `n` values of `layout`, aligned for any canonical ABI type.

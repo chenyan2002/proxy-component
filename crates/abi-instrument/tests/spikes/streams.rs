@@ -1,5 +1,5 @@
 //! The stream spikes of docs/p3-thin-abi.md, on one wit-bindgen proxy
-//! (`tests/fixtures/spike_streams`, wit-bindgen 0.63) that uses the payloads' raw vtable
+//! (`tests/fixtures/spike_streams`, wit-bindgen 0.64) that uses the payloads' raw vtable
 //! operations and never wit-bindgen's async runtime.
 //!
 //! - **S5, endpoint operations:** sync exports start a raw stream or future operation, which

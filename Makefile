@@ -179,7 +179,7 @@ test-p3-stream:
 	sed -e 's/"Write":{"end":"@0:2","len":4,"result":"Blocked"}/"Write":{"end":"@0:2","len":4,"result":{"Copied":{"count":4,"result":"Completed"}}}/' $(P3S_OUT)/trace.out > $(P3S_OUT)/copy.out
 	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3S_OUT)/copy.out 2> $(P3S_OUT)/copy.err
 	grep -q 'the run has {"side":{"Guest":"#task-2"},"Write":{"end":"@0:2","len":4,"result":"Blocked"}}' $(P3S_OUT)/copy.err
-	# A replay takes the ends a line meets from the trace, and doesn't check them
+	# A replay orders lines by the ends they meet, from the trace, and doesn't check them
 	sed -e 's/"with":\["#stream-3"\],"Write"/"with":["#stream-2"],"Write"/' $(P3S_OUT)/trace.out > $(P3S_OUT)/with.out
 	$(WASMTIME) --invoke 'start()' composed.wasm < $(P3S_OUT)/with.out
 

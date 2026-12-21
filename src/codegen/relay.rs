@@ -107,7 +107,7 @@ impl State {
             res.push(parse_quote! {
                 impl<T> ToProxy for wit_bindgen::rt::async_support::#ty<T>
                 where
-                    T: bindings::#payload + ToProxy + Relate,
+                    T: bindings::#payload + ToProxy + Relate + ValueTyped,
                     T::Output: bindings::#payload,
                 {
                     type Output = wit_bindgen::rt::async_support::#ty<T::Output>;

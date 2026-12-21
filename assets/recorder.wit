@@ -136,26 +136,6 @@ interface types {
   /// handle in a copy, a cancel or a stream or future event can be, by Γ. Empty for the other
   /// lines (`docs/p3-thin-abi.md`, "The trace as a DAG").
   record line { side: side, %with: list<string>, event: event }
-
-  /// What the trace has the host do at the end of a turn of a replay (Rule 2 of
-  /// docs/p3-thin-abi.md).
-  variant step {
-    /// No run reaches the rest of the trace: it has no more guest lines, or the guest is idle
-    /// and the next line is no host line.
-    end,
-    /// The exports proxy is to do this line now: an export call, or a host drop once every
-    /// line before it is done.
-    host(line),
-    /// The host completes the call `ret.subtask` with `ret.ret`: a subtask's event, by a wait,
-    /// a poll or a callback, or the return of a call its caller blocks in.
-    resolve(ret),
-    /// The host's end of a stream or future does this line now: a `host-write`, `host-read`,
-    /// `host-done`, or a `host-drop` of the end. The replay's mock of the line's `host` does
-    /// it, and the next step follows.
-    host-end(line),
-    /// Nothing yet: the guest's next turn runs first.
-    none,
-  }
 }
 
 /// What the runtime in the imports proxy (crates/abi-proxy) gives the recorder in a record.
@@ -167,24 +147,24 @@ interface %record {
 
 /// What the recorder keeps for the runtime in a replay: the trace, and its cursor.
 interface replay {
-  use types.{line, side, step};
+  use types.{line, side};
   /// Reads the trace from stdin. Before any other function of a replay.
   load: func();
-  /// Checks a line the run would write against the trace, and consumes the trace's. An
-  /// `export-ret` is checked against its task's next line, which the exports proxy sees only
-  /// when it is next scheduled; the others against the guest's next line. Returns the
-  /// divergence.
+  /// Checks a line the run would write against the trace, and consumes the trace's: the next
+  /// line of its side's chain, once the lines it follows from are consumed (the trace is a DAG,
+  /// docs/p3-thin-abi.md). Returns the divergence.
   check: func(line: line) -> result<_, string>;
-  /// The guest's next line, the first one left that is no `export-ret`.
+  /// The guest's next line.
   next: func() -> option<line>;
   /// The next line of `side`: of a guest's thread, e.g. `guest("#task-1")`, or of the host's
   /// object, e.g. `host("#task-1")` for the task's `export-ret`.
   next-of: func(side: side) -> option<line>;
 
-  /// What the trace has the host do at the end of a turn (Rule 2 of docs/p3-thin-abi.md),
-  /// given whether the guest is `idle`: no task is live or about to enter, and no call waits
-  /// for the trace.
-  next-step: func(idle: bool) -> result<step, string>;
+  /// The host's line the guest's next line follows from that is not done yet, first in the
+  /// trace: a line of a host's end, for its mock to do now, or an `export-ret` that a host drop
+  /// waits for, which the exports proxy reports. Once the guest has no lines left, the first
+  /// line of a host's end left.
+  pending: func() -> option<line>;
   /// The run ended. Returns the first line it never reached.
   finish: func() -> result<_, string>;
 }

@@ -24,7 +24,7 @@ thread_local! {
 }
 
 use bindings::exports::proxy::recorder::{record as wr, replay as wp};
-use trace::{Line, Side, Step};
+use trace::{Line, Side};
 
 /// Runs `f` on the replay's cursor.
 fn cursor<R>(f: impl FnOnce(&mut Cursor) -> R) -> R {
@@ -44,8 +44,11 @@ impl wp::Guest for Component {
         let text = std::io::read_to_string(std::io::stdin()).expect("the trace on stdin");
         CURSOR.set(Some(Cursor::new(trace::parse(&text))));
     }
+    /// Prints each line the run reaches, pretty, in the order it reaches them.
     fn check(line: Line) -> Result<(), String> {
-        cursor(|c| c.push(&line))
+        cursor(|c| c.push(&line))?;
+        println!("{line}");
+        Ok(())
     }
     fn next() -> Option<Line> {
         cursor(|c| c.next().cloned())
@@ -53,8 +56,8 @@ impl wp::Guest for Component {
     fn next_of(side: Side) -> Option<Line> {
         cursor(|c| c.next_of(&side).cloned())
     }
-    fn next_step(idle: bool) -> Result<Step, String> {
-        cursor(|c| c.step(idle))
+    fn pending() -> Option<Line> {
+        cursor(|c| c.pending().cloned())
     }
     fn finish() -> Result<(), String> {
         cursor(|c| c.finish())

@@ -58,7 +58,7 @@ use gamma::{EndKind, Kind, Location, Slot};
 use label::{Label, Subtask, Task, Thread};
 use trace::{
     Call as CallLine, CallbackCode, CopyResult, CopyReturn, Event, ExportCall, ExportRet,
-    GuestCancel, GuestCopy, HostDone, Line, Ready, Ret, Returned, Side, Step, StreamCopy,
+    GuestCancel, GuestCopy, HostDone, Line, Ready, Ret, Returned, Side, StreamCopy,
     WaitableEvent,
 };
 
@@ -271,8 +271,9 @@ pub trait Context {
     fn next(&self) -> Option<Line>;
     /// Replay: the next line of `side`: a guest's thread's, or the host's object's.
     fn next_of(&self, side: &Side) -> Option<Line>;
-    /// Replay: Rule 2's step at the end of a turn.
-    fn step(&self, idle: bool) -> Result<Step, Error>;
+    /// Replay: the host's line the guest's next line follows from that is not done yet (see
+    /// `trace::Cursor::pending`).
+    fn pending(&self) -> Option<Line>;
     /// Replay: the run ended.
     fn finish(&self) -> Result<(), Error>;
 }
@@ -624,8 +625,10 @@ impl<C: Context> Runtime<C> {
         self.entering.is_empty() && !self.ctx.has_task() && self.waiting.parked.is_empty()
     }
 
-    /// Rule 2, at the end of a turn: completes the operation of the trace's next line, if the
-    /// host is to complete it, or gives the exports proxy its next export. Nothing in a record.
+    /// Rule 2, at the end of a turn. Nothing in a record. In a replay, the mocks of the host's
+    /// ends do the lines the guest's next line follows from, and then the host does what that
+    /// line needs: the exports proxy calls an export or drops a resource, or a parked call
+    /// completes, by its return or the event that delivers it.
     ///
     /// When the trace has no more guest lines, or the guest is idle and the next one is no
     /// export, the exports proxy gets `None`: no run reaches the rest, which `finish` reports.
@@ -633,33 +636,46 @@ impl<C: Context> Runtime<C> {
         if !self.replay {
             return Ok(());
         }
-        match self.step()? {
-            Step::End => {
+        while let Some(line) = self.ctx.pending() {
+            // A host drop waits for this return, which the exports proxy reports.
+            if let Event::ExportRet(_) = line.event {
+                return Ok(());
+            }
+            self.host_end(line)?;
+        }
+        let line = match self.ctx.next() {
+            Some(line)
+                if !self.idle() || matches!(line.event, Event::Export(_) | Event::HostDrop(_)) =>
+            {
+                line
+            }
+            _ => {
                 if let Some(driver) = self.waiting.driver.take() {
                     let _ = driver.send(None);
                 }
+                return Ok(());
             }
-            Step::Host(line) => {
+        };
+        match &line.event {
+            Event::Export(_) | Event::HostDrop(_) => {
                 if let Some(driver) = self.waiting.driver.take() {
                     let event = self.host_event(line)?;
                     let _ = driver.send(Some(event));
                 }
             }
-            Step::Resolve(Ret { subtask, ret, .. }) => self.resolve(&subtask, ret),
-            Step::None => {}
-            Step::HostEnd(_) => unreachable!(),
-        }
-        Ok(())
-    }
-
-    /// Rule 2's step, after the host's ends did the lines of theirs before it.
-    fn step(&mut self) -> Result<Step, Error> {
-        loop {
-            match self.ctx.step(self.idle())? {
-                Step::HostEnd(line) => self.host_end(line)?,
-                step => return Ok(step),
+            // A call its caller blocks in.
+            Event::Ret(Ret { subtask, ret, .. }) => self.resolve(subtask, ret.clone()),
+            event => {
+                if let Some(Ready {
+                    source,
+                    event: WaitableEvent::Subtask(Returned { ret, .. }),
+                }) = event.ready()
+                {
+                    self.resolve(source, ret.clone());
+                }
             }
         }
+        Ok(())
     }
 
     /// The mock of a host's end, the line's `host`, does the trace's `line`, and checks what
@@ -786,15 +802,10 @@ impl<C: Context> Runtime<C> {
     pub fn next_export(&mut self) -> Result<Reply<Option<ExportEvent>>, Error> {
         assert!(self.replay, "only a replay answers from the trace");
         assert!(self.waiting.driver.is_none(), "one next_export at a time");
-        match self.step()? {
-            Step::End => Ok(Reply::Now(None)),
-            Step::Host(line) => Ok(Reply::Now(Some(self.host_event(line)?))),
-            Step::Resolve(_) | Step::None | Step::HostEnd(_) => {
-                let (tx, rx) = oneshot::channel();
-                self.waiting.driver = Some(tx);
-                Ok(Reply::Later(rx))
-            }
-        }
+        let (tx, rx) = oneshot::channel();
+        self.waiting.driver = Some(tx);
+        self.publish()?;
+        Ok(Reply::Later(rx))
     }
 
     /// Takes the trace's next line, an export call or a host drop, for the exports proxy.

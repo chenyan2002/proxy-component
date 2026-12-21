@@ -14,7 +14,7 @@
 // is generic over each proxy's own generated traits (`ToProxy`, `Relate`) and payload vtables,
 // and the exports proxy links no runtime crate.
 //
-// What wit-bindgen 0.63's missing thread API costs is the rest: the thread and waitable-set
+// What wit-bindgen's missing thread API, still missing in 0.64, costs is the rest: the thread and waitable-set
 // built-ins declared from `$root` below, the raw vtable operations instead of wit-bindgen's
 // `read` and `write`, which need a task to await in, and the split of each relay into steps on
 // the heap. All threads of the proxy share one shadow stack, so a relay thread blocks only in
@@ -76,16 +76,16 @@ impl Buffer {
 }
 
 /// The WAVE list of `items`.
-fn list(items: &[String]) -> String {
-    format!("[{}]", items.join(", "))
+/// The WAVE of `items` as a `list<T>`: one of `u8`s that is mostly text is a byte string, e.g.
+/// `b"hi\n"`.
+fn list<T: ValueTyped>(items: &[Value]) -> String {
+    let list = Value::make_list(&<Vec<T>>::value_type(), items.iter().cloned()).unwrap();
+    wasm_wave::to_string(&list).unwrap()
 }
 
 /// The WAVE of each item, relating it as `sender` sends it.
-fn waves<T: Relate>(items: &[T], sender: Sender) -> Vec<String> {
-    items
-        .iter()
-        .map(|x| wasm_wave::to_string(&Relate::synth(x, sender)).unwrap())
-        .collect()
+fn waves<T: Relate>(items: &[T], sender: Sender) -> Vec<Value> {
+    items.iter().map(|x| Relate::synth(x, sender)).collect()
 }
 
 /// What a relay does, one step at a time.

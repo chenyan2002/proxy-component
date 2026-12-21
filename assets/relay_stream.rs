@@ -7,7 +7,7 @@ use wit_bindgen::rt::async_support::{StreamReader, StreamVtable};
 /// to pass on in its place.
 pub(crate) fn stream<T>(end: StreamReader<T>) -> StreamReader<T::Output>
 where
-    T: StreamPayload + ToProxy + Relate,
+    T: StreamPayload + ToProxy + Relate + ValueTyped,
     T::Output: StreamPayload,
 {
     let label = take_label(end.handle());
@@ -28,7 +28,7 @@ pub(crate) fn stream_for<T>(
     sender: Sender,
 ) -> (StreamReader<T::Output>, String)
 where
-    T: StreamPayload + ToProxy + Relate,
+    T: StreamPayload + ToProxy + Relate + ValueTyped,
     T::Output: StreamPayload,
 {
     let kind = Kind::Stream;
@@ -58,7 +58,7 @@ where
     (StreamReader::new(reader, dst), label)
 }
 
-struct StreamRelay<T: StreamPayload + ToProxy>
+struct StreamRelay<T: StreamPayload + ToProxy + ValueTyped>
 where
     T::Output: StreamPayload,
 {
@@ -70,7 +70,7 @@ where
     /// The items read and not yet all written: `len` of them, lowered, `off` written.
     write: Buffer,
     /// Their WAVE, for the lines of a write to the guest.
-    waves: Vec<String>,
+    waves: Vec<Value>,
     len: usize,
     off: usize,
     /// Whether the pending or next operation is a read.
@@ -83,7 +83,7 @@ where
 
 impl<T> StreamRelay<T>
 where
-    T: StreamPayload + ToProxy + Relate,
+    T: StreamPayload + ToProxy + Relate + ValueTyped,
     T::Output: StreamPayload,
 {
     fn src(&self) -> &'static StreamVtable<T> {
@@ -109,7 +109,7 @@ where
         let sender = self.side.sender();
         self.waves = waves(&items, sender);
         if self.side.from_guest {
-            let items = Some(list(&self.waves));
+            let items = Some(list::<T>(&self.waves));
             self.side.note(|end| Note::Done {
                 end,
                 count: count as u32,
@@ -180,7 +180,7 @@ where
 
 impl<T> Job for StreamRelay<T>
 where
-    T: StreamPayload + ToProxy + Relate,
+    T: StreamPayload + ToProxy + Relate + ValueTyped,
     T::Output: StreamPayload,
 {
     fn step(&mut self, done: Option<u32>) -> Option<u32> {
@@ -210,7 +210,7 @@ where
                 self.read_done(st);
             } else {
                 if !self.side.from_guest {
-                    let items = list(&self.waves[self.off..]);
+                    let items = list::<T>(&self.waves[self.off..]);
                     self.side.note(|end| Note::Write { end, items });
                 }
                 let dst = self.dst();

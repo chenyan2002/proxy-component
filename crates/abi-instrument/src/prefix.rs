@@ -28,7 +28,12 @@ fn encode_hooks_type() -> anyhow::Result<Vec<u8>> {
     let package = resolve.push_str("hooks.wit", &wit)?;
     let world = resolve.select_world(&[package], Some(world))?;
     let mut module =
-        wit_component::dummy_module(&resolve, world, wit_parser::ManglingAndAbi::Standard32);
+        wit_component::dummy_module(
+            &resolve,
+            world,
+            wit_parser::ManglingAndAbi::Standard32,
+            wit_component::IndexType::I32,
+        );
     embed_component_metadata(&mut module, &resolve, world, StringEncoding::UTF8, false)?;
     let component = ComponentEncoder::default().module(&module)?.encode()?;
     // The first section: the instance type, which the import section after it imports.

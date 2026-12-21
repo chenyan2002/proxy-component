@@ -337,7 +337,7 @@ Nothing is controlled. Hooks and relays only append observations.
   ends. It needs no task of wit-bindgen's and no pump. All threads of the proxy share one
   shadow stack, so a relay thread blocks with nothing of its own on it: its state is on the
   heap, and each step of its work is a function that returns before the thread waits (S10).
-  wit-bindgen 0.63 has no thread API, so the proxy declares `thread.new-indirect`,
+  wit-bindgen 0.64 has no thread API, so the proxy declares `thread.new-indirect`,
   `thread.resume-later` and the waitable-set built-ins from `$root` itself and exports its
   funcref table for the start function (S10). Once wit-bindgen's thread API is ready, relays
   use it instead and these declarations go.
@@ -1095,7 +1095,8 @@ with two generated proxies and the recorder:
   (`proxy:recorder/record`), which it prints to stdout. In a replay (`proxy:recorder/replay`)
   it reads the trace from stdin and keeps the cursor
   ([`trace::Cursor`](../crates/trace/src/lib.rs)): it checks each line, and tells the
-  runtime the trace's next line and, at a turn end, Rule 2's step. The lines' types
+  runtime the trace's next line and, at a turn end, the host's lines that line follows from
+  (`pending`). The lines' types
   (`proxy:recorder/types`) and Γ's (`proxy:util/gamma-types`) are no one's export, as an
   exported interface's types are always generated: the components share the composition's
   imports of them, which the host meets with nothing. Every binding takes them from the
@@ -1225,8 +1226,13 @@ keeps `make test` passing, and the format steps (a to c) keep today's linear cur
   `check` takes the first line left of the run line's chain, which must be enabled. `next` is
   the guest's first line left, `next_of` the first of a host chain, and `pending` the first
   host line left that `next` follows from, or any enabled one once the guest has none left.
-  Unit tests: `tests/trace.out` with its `#future-1` lines moved below the first `Callback`
-  replays the same, and one with a `Callback` above the `HostDone` it follows from fails.
+  Unit tests, on an inline trace of `/wait?ms=250`'s shape: with its `#future-1` lines moved
+  below the first `Callback` it replays the same, and with a `Callback` above the `HostDone` it
+  follows from it fails.
+  *Done.* `step` stays, on the DAG: it gives the first `pending` line before it looks at
+  `next`, and a resource's `HostDrop` waits only for the `ExportRet`s before it. That alone
+  replays `/random`: the trailers' host lines wait for the `Callback` that follows from them,
+  so one event is pending at each wait. `make test-http` passes, five runs of five.
 - **e. One loop for Rule 2.** `step`, `Step` and `next-step` go from `recorder.wit`, the
   recorder, `Cursor` and the runtime; `pending` takes their place. The runtime's `publish`
   does each `pending` line on its mock, then acts on `next`: an `Export` or a resource's
@@ -1234,6 +1240,10 @@ keeps `make test` passing, and the format steps (a to c) keep today's linear cur
   subtask's event to its parked call, and the end once there is none, or the guest is idle and
   it is neither. `next_export` is `publish` with the driver waiting. `publish` runs in every
   `before` hook and at every turn end.
+  *Done.* The cursor's `ready` became edges: a resource's `HostDrop` follows the `ExportRet`s
+  before it, so `pending` gives such an `ExportRet` while the drop waits for it, and `publish`
+  then waits for the exports proxy to report it. `next_export` always answers through its
+  channel.
 - **f. HTTP.** `make test-http` records and replays `/random` and `/wait?ms=250`
   (`tests/trace.out`, re-recorded), and joins `make test`. The Limits entry and "Trace format"
   describe the new format, and this section becomes the trace's.

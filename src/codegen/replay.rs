@@ -215,9 +215,20 @@ impl State {
                 }
             }
         });
-        let drop = self.drop_guest_resource(
-            quote! { &__parse(&Type::handle("resource"), &__handle).unwrap_handle() },
-        );
+        // A guest that exports no resource has none for the host to drop.
+        let drop = if self.guest_resources().is_empty() {
+            quote! {
+                __fail(format!("the trace drops {__handle}, but the guest exports no resource"))
+            }
+        } else {
+            let drop = self.drop_guest_resource(
+                quote! { &__parse(&Type::handle("resource"), &__handle).unwrap_handle() },
+            );
+            quote! {
+                #drop;
+                proxy::recorder::export_replay::host_dropped();
+            }
+        };
         parse_quote! {
             #sig {
                 use proxy::recorder::export_replay::{ExportCall, ExportEvent};
@@ -236,8 +247,7 @@ impl State {
                     match event {
                         ExportEvent::Call(call) => calls.push(wit_bindgen::spawn_local(__call(call))),
                         ExportEvent::Drop(__handle) => {
-                            #drop;
-                            proxy::recorder::export_replay::host_dropped();
+                            #drop
                         }
                     }
                 }

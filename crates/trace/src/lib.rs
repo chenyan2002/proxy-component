@@ -53,7 +53,7 @@ pub mod types {
 }
 pub use types::{
     Call, CallbackCode, CopyResult, CopyReturn, Event, ExportCall, ExportRet, GuestCancel,
-    GuestCopy, HostDone, HostRead, HostWrite, Ready, Ret, Returned, Side, Step, StreamCopy,
+    GuestCopy, HostDone, HostRead, HostWrite, Ready, Ret, Returned, Side, StreamCopy,
     WaitableEvent,
 };
 
@@ -218,16 +218,19 @@ impl std::fmt::Display for Event {
                 f.write_str("waitable-set.wait -> ")?;
                 display_ready(f, ready)
             }
-            Event::WaitableSetPoll(ready) | Event::Callback(ready) => {
-                f.write_str(match self {
-                    Event::WaitableSetPoll(_) => "waitable-set.poll -> ",
-                    _ => "callback ",
-                })?;
+            Event::WaitableSetPoll(ready) => {
+                f.write_str("waitable-set.poll -> ")?;
                 match ready {
                     Some(ready) => display_ready(f, ready),
                     None => f.write_str("none"),
                 }
             }
+            Event::Callback(Some(ready)) => {
+                f.write_str("callback ")?;
+                display_ready(f, ready)
+            }
+            // A callback with no event: the task runs again after it yielded.
+            Event::Callback(None) => f.write_str("resume"),
             Event::ThreadYield => f.write_str("thread.yield"),
             Event::CallbackCode(code) => write!(f, "-> {code:?}"),
             // A stream's copy has its length, a future's none.
@@ -272,11 +275,11 @@ impl std::fmt::Display for Event {
 }
 
 /// The event, prefixed by its thread, e.g. `#task-1: m(1)`, or by the host's object, e.g.
-/// `#stream-1 <- read 64`.
+/// `host #stream-1: read 64`.
 impl std::fmt::Display for Line {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match &self.side {
-            Side::Host(object) => write!(f, "{object} <- {}", self.event),
+            Side::Host(object) => write!(f, "host {object}: {}", self.event),
             Side::Guest(thread) => write!(f, "{thread}: {}", self.event),
         }
     }
