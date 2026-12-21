@@ -24,7 +24,7 @@ thread_local! {
 }
 
 use bindings::exports::proxy::recorder::{record as wr, replay as wp};
-use trace::{Line, Step};
+use trace::{Line, Side, Step};
 
 /// Runs `f` on the replay's cursor.
 fn cursor<R>(f: impl FnOnce(&mut Cursor) -> R) -> R {
@@ -50,8 +50,8 @@ impl wp::Guest for Component {
     fn next() -> Option<Line> {
         cursor(|c| c.next().cloned())
     }
-    fn next_of(task: String) -> Option<Line> {
-        cursor(|c| c.next_of(&task).cloned())
+    fn next_of(side: Side) -> Option<Line> {
+        cursor(|c| c.next_of(&side).cloned())
     }
     fn next_step(idle: bool) -> Result<Step, String> {
         cursor(|c| c.step(idle))

@@ -14,7 +14,7 @@ use std::cell::RefCell;
 
 use crate::{Context, Error, ExportEvent, Op, Reply, Runtime, Site};
 use gamma::{EndKind, Kind, Location, Slot};
-use trace::{Event, HostDone, HostRead, HostWrite, Line, Step};
+use trace::{Event, HostDone, HostRead, HostWrite, Line, Side, Step};
 
 mod bindings {
     wit_bindgen::generate!({
@@ -80,8 +80,8 @@ impl Context for Recorder {
     fn next(&self) -> Option<Line> {
         wp::next()
     }
-    fn next_of(&self, task: &str) -> Option<Line> {
-        wp::next_of(task)
+    fn next_of(&self, side: &Side) -> Option<Line> {
+        wp::next_of(side)
     }
     fn step(&self, idle: bool) -> Result<Step, Error> {
         wp::next_step(idle).map_err(Error)

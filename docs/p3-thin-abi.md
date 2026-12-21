@@ -400,7 +400,12 @@ its `Relate`.
 
 **Checks.** Every hook compares the guest's actual operation and outcome with the cursor
 before the guest continues. A mismatch reports the turn, thread, operation, expected and
-actual values.
+actual values. A built-in that may block has its line written when it returns, so its
+`before` hook also checks that the thread's next line (`next-of` its side) is that built-in's:
+a wait, a yield, a copy or cancel, and the callback after a `CallbackCode` of `Wait` or
+`Yield`. Otherwise a trace that has the thread do something else never lets the built-in
+return, and the replay hangs instead of failing. Other threads' lines may come first, as
+they run while this one blocks.
 
 **Fuzz and dialog** use the same rule with chosen values instead of a trace. It becomes a
 choice among the guest's pending operations, which gives schedule exploration.

@@ -59,25 +59,22 @@ impl Cursor {
         self.head().map(|i| &self.lines[i])
     }
 
-    /// The index of the next line of `task`, e.g. `#task-1`: the guest's on its implicit
-    /// thread, or the host's `ExportRet` of it.
-    fn of(&self, task: &str) -> Option<usize> {
-        let task = Some(task);
-        self.lines
-            .iter()
-            .position(|l| l.thread() == task || l.host_object() == task)
+    /// The index of the next line of `side`: of a guest's thread, or of the host's object.
+    fn of(&self, side: &Side) -> Option<usize> {
+        self.lines.iter().position(|l| l.side == *side)
     }
 
-    /// The next line of `task`, e.g. `#task-1`.
-    pub fn next_of(&self, task: &str) -> Option<&Line> {
-        self.of(task).map(|i| &self.lines[i])
+    /// The next line of `side`, e.g. a thread's, `Side::Guest("#task-1")`, or a task's
+    /// `ExportRet`, `Side::Host("#task-1")`.
+    pub fn next_of(&self, side: &Side) -> Option<&Line> {
+        self.of(side).map(|i| &self.lines[i])
     }
 
     /// Checks a line the run would write against the trace, and consumes the trace's: an
     /// `ExportRet` against its task's next line, the others against the guest's next line.
     pub fn push(&mut self, line: &Line) -> Result<(), String> {
-        let i = match (&line.event, line.host_object()) {
-            (Event::ExportRet(_), Some(task)) => self.of(task),
+        let i = match line.event {
+            Event::ExportRet(_) => self.of(&line.side),
             _ => self.head(),
         };
         match i {

@@ -167,7 +167,7 @@ interface %record {
 
 /// What the recorder keeps for the runtime in a replay: the trace, and its cursor.
 interface replay {
-  use types.{line, step};
+  use types.{line, side, step};
   /// Reads the trace from stdin. Before any other function of a replay.
   load: func();
   /// Checks a line the run would write against the trace, and consumes the trace's. An
@@ -177,8 +177,9 @@ interface replay {
   check: func(line: line) -> result<_, string>;
   /// The guest's next line, the first one left that is no `export-ret`.
   next: func() -> option<line>;
-  /// The next line of the task labeled `task`: its guest's, or the host's `export-ret` of it.
-  next-of: func(task: string) -> option<line>;
+  /// The next line of `side`: of a guest's thread, e.g. `guest("#task-1")`, or of the host's
+  /// object, e.g. `host("#task-1")` for the task's `export-ret`.
+  next-of: func(side: side) -> option<line>;
 
   /// What the trace has the host do at the end of a turn (Rule 2 of docs/p3-thin-abi.md),
   /// given whether the guest is `idle`: no task is live or about to enter, and no call waits

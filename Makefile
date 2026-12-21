@@ -226,6 +226,11 @@ test-p3:
 	echo '{"side":{"Guest":"#task-1"},"ThreadYield":null}' >> $(P3_OUT)/longer.out
 	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3_OUT)/longer.out 2> $(P3_OUT)/longer.err
 	grep -q 'the run ended before the trace.s {"side":{"Guest":"#task-1"},"ThreadYield":null}' $(P3_OUT)/longer.err
+	# A guest that waits where its trace has it do something else fails there: the wait's line
+	# is written when it returns, which this trace would never let it do
+	grep -v '"WaitableSetWait":{"source":"#subtask-2"' $(P3_OUT)/trace.out > $(P3_OUT)/nowait.out
+	! timeout 60 $(WASMTIME) --invoke 'start()' composed.wasm < $(P3_OUT)/nowait.out 2> $(P3_OUT)/nowait.err
+	grep -q 'the guest called waitable-set.wait, but the trace has' $(P3_OUT)/nowait.err
 	# Overlapping exports lent a borrow: #c is lent to task 1 and, once task 1 has returned, to
 	# task 3, while #d is lent to task 2
 	$(WASMTIME) --invoke 'start()' composed.wasm < $(P3)/lend.trace

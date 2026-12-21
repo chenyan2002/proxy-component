@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::task::Poll;
-use trace::{Cursor, Event, Line, Ready, Returned, Step, WaitableEvent};
+use trace::{Cursor, Event, Line, Ready, Returned, Side, Step, WaitableEvent};
 use wasmtime::StoreContextMut;
 use wasmtime::component::{Accessor, Component, Instance, Linker, TypedFunc};
 use wasmtime::{Config, Engine, Result, Store};
@@ -109,8 +109,8 @@ impl Context for Local {
     fn next(&self) -> Option<Line> {
         self.cursor().next().cloned()
     }
-    fn next_of(&self, task: &str) -> Option<Line> {
-        self.cursor().next_of(task).cloned()
+    fn next_of(&self, side: &Side) -> Option<Line> {
+        self.cursor().next_of(side).cloned()
     }
     fn step(&self, idle: bool) -> Result<Step, Error> {
         self.cursor().step(idle).map_err(Error)

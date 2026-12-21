@@ -269,8 +269,8 @@ pub trait Context {
     fn push(&mut self, line: Line) -> Result<(), Error>;
     /// Replay: the guest's next line.
     fn next(&self) -> Option<Line>;
-    /// Replay: the next line of `task`, e.g. `#task-1`.
-    fn next_of(&self, task: &str) -> Option<Line>;
+    /// Replay: the next line of `side`: a guest's thread's, or the host's object's.
+    fn next_of(&self, side: &Side) -> Option<Line>;
     /// Replay: Rule 2's step at the end of a turn.
     fn step(&self, idle: bool) -> Result<Step, Error>;
     /// Replay: the run ended.
@@ -464,17 +464,33 @@ impl<C: Context> Runtime<C> {
     /// the trace. The line names the thread: a spawned one's label, or else the task's, for its
     /// implicit thread.
     fn push_with(&mut self, at: &At, with: Vec<String>, event: Event) -> Result<(), Error> {
-        let thread = match (&at.thread, &at.task) {
-            (Some(thread), _) => thread.to_string(),
-            (None, Some(task)) => task.to_string(),
-            (None, None) => fail!("the guest did {event} in no task"),
+        let Some(side) = guest_side(at) else {
+            fail!("the guest did {event} in no task");
         };
-        let line = Line {
-            side: Side::Guest(thread),
-            with,
-            event,
-        };
+        let line = Line { side, with, event };
         self.ctx.push(line)
+    }
+
+    /// In a replay, a built-in that may block, whose line is written when it returns: checks
+    /// that the next line of the thread at `at` is one, `op`, by `is_op`. Otherwise a trace
+    /// that has the thread do something else would never let the built-in return, and the
+    /// replay would hang instead of failing. Other threads' lines may come first: they run
+    /// while this one blocks.
+    fn expect(&self, at: &At, op: &str, is_op: impl Fn(&Event) -> bool) -> Result<(), Error> {
+        if !self.replay {
+            return Ok(());
+        }
+        let Some(side) = guest_side(at) else {
+            fail!("the guest called {op} in no task");
+        };
+        match self.ctx.next_of(&side) {
+            Some(line) if is_op(&line.event) => Ok(()),
+            Some(line) => fail!(
+                "the guest called {op}, but the trace has {}",
+                trace::json(&line)
+            ),
+            None => fail!("the guest called {op}, but the trace has no more of its thread"),
+        }
     }
 
     /// The streams (`stream`) or futures whose end the guest writes (`write`), or reads, is in
@@ -823,7 +839,7 @@ impl<C: Context> Runtime<C> {
     /// the exports proxy to check the guest's against.
     pub fn replay_export_ret(&mut self, task: &str) -> Result<Option<String>, Error> {
         assert!(self.replay, "only a replay answers from the trace");
-        let ret = match self.ctx.next_of(&format!("#{task}")) {
+        let ret = match self.ctx.next_of(&Side::Host(format!("#{task}"))) {
             Some(Line {
                 event: Event::ExportRet(ExportRet { ret, .. }),
                 ..
@@ -1029,14 +1045,40 @@ impl<C: Context> Runtime<C> {
                 self.sync_caller = Some(slot);
             }
             // They block: the turn ends. Their lines are written when they return.
-            Op::Wait | Op::Yield => {
+            Op::Wait => {
+                let at = self.at(slot)?;
+                self.expect(&at, "waitable-set.wait", |e| {
+                    matches!(e, Event::WaitableSetWait(_))
+                })?;
+                self.current = None;
+                self.publish()?;
+            }
+            Op::Yield => {
+                let at = self.at(slot)?;
+                self.expect(&at, "thread.yield", |e| matches!(e, Event::ThreadYield))?;
                 self.current = None;
                 self.publish()?;
             }
             Op::Poll => self.publish()?,
             // A synchronous copy or cancel may block, so its turn ends; an async one doesn't,
             // and Rule 2 then has nothing to do.
-            Op::Copy { .. } | Op::Cancel { .. } => {
+            Op::Copy { write, .. } => {
+                let at = self.at(slot)?;
+                let (op, is_op): (_, fn(&Event) -> bool) = match write {
+                    true => ("a write", |e| matches!(e, Event::Write(_))),
+                    false => ("a read", |e| matches!(e, Event::Read(_))),
+                };
+                self.expect(&at, op, is_op)?;
+                self.current = None;
+                self.publish()?;
+            }
+            Op::Cancel { write, .. } => {
+                let at = self.at(slot)?;
+                let (op, is_op): (_, fn(&Event) -> bool) = match write {
+                    true => ("a cancel of a write", |e| matches!(e, Event::CancelWrite(_))),
+                    false => ("a cancel of a read", |e| matches!(e, Event::CancelRead(_))),
+                };
+                self.expect(&at, op, is_op)?;
                 self.current = None;
                 self.publish()?;
             }
@@ -1067,8 +1109,12 @@ impl<C: Context> Runtime<C> {
                     code => fail!("callback code {code} is not supported yet"),
                 };
                 self.push(&at, Event::CallbackCode(code))?;
-                if code == CallbackCode::Exit {
-                    label::close(&mut self.ctx, at.task.as_ref().unwrap())?;
+                match code {
+                    CallbackCode::Exit => label::close(&mut self.ctx, at.task.as_ref().unwrap())?,
+                    // The runtime calls the callback back, which is the thread's next line.
+                    CallbackCode::Wait | CallbackCode::Yield => {
+                        self.expect(&at, "the callback", |e| matches!(e, Event::Callback(_)))?
+                    }
                 }
                 self.current = None;
                 self.publish()?;
@@ -1251,6 +1297,16 @@ impl<C: Context> Runtime<C> {
         };
         label::close(&mut self.ctx, &subtask)?;
         Ok((Some(ready), vec![]))
+    }
+}
+
+/// The side of a guest's line at `at`: its thread, a spawned one's label, or else the task's,
+/// for its implicit thread. `None` outside of any task.
+fn guest_side(at: &At) -> Option<Side> {
+    match (&at.thread, &at.task) {
+        (Some(thread), _) => Some(Side::Guest(thread.to_string())),
+        (None, Some(task)) => Some(Side::Guest(task.to_string())),
+        (None, None) => None,
     }
 }
 
