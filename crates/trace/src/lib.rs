@@ -24,6 +24,10 @@ pub struct Line {
     /// The thread, when it is not the task's implicit thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<String>,
+    /// The streams and futures whose host's end the line meets, e.g. `#stream-1`: what a
+    /// guest's handle can be. Left out when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub with: Vec<String>,
     #[serde(flatten)]
     pub event: Event,
 }
@@ -58,6 +62,7 @@ impl Line {
         Line {
             task,
             thread: None,
+            with: vec![],
             event,
         }
     }
@@ -230,7 +235,7 @@ mod tests {
 {"HostWrite":{"end":"#stream-1","items":"[1, 2]"}}
 {"HostRead":{"end":"#stream-2","capacity":64}}
 {"HostDone":{"end":"#stream-2","count":2,"items":"[1, 2]","result":"Dropped"}}
-{"task":"#task-1","Read":{"end":"@0:3","len":64,"result":null}}
+{"task":"#task-1","with":["#stream-1","#stream-3"],"Read":{"end":"@0:3","len":64,"result":null}}
 {"task":"#task-1","Write":{"end":"@0:4","len":null,"result":{"count":0,"result":"Completed"}}}
 {"task":"#task-1","CancelRead":{"end":"@0:3","result":{"count":2,"result":"Cancelled"}}}
 "##;
@@ -245,6 +250,8 @@ mod tests {
             })
         );
         assert_eq!(lines[5].thread.as_deref(), Some("#thread-1"));
+        assert_eq!(lines[17].with, ["#stream-1", "#stream-3"]);
+        assert!(lines[16].with.is_empty());
         assert_eq!(print(&lines), text);
     }
 

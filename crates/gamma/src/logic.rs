@@ -585,6 +585,17 @@ impl Gamma {
         Ok(last)
     }
 
+    /// The live streams or futures of `kind` whose `end` is in the guest, in label order.
+    pub fn ends_in_guest(&self, kind: &Kind, end: EndKind) -> Vec<&str> {
+        self.bindings()
+            .filter(|(_, b)| {
+                b.kind == *kind
+                    && matches!(b.location, Some(Location::Pair(pair)) if pair.get(end) == Some(Place::Guest))
+            })
+            .map(|(label, _)| label)
+            .collect()
+    }
+
     /// Check (`expected`, the trace's handle value) or Synth (`None`) of an occurrence that
     /// `sender` sends in the task `scope`: the resource `id` of `ty`, own or `borrow`. Applies
     /// its rule, and returns the occurrence's handle value, e.g. `borrow-c`. A Lend lasts until
@@ -1419,6 +1430,24 @@ mod tests {
     }
 
     #[test]
+    fn the_ends_in_the_guest() {
+        let mut g = Gamma::new();
+        // The guest got the readable end of one stream, and kept the writable end of another.
+        let got = g.open(bytes(), None, None).unwrap();
+        g.attach_end(&got, &bytes(), EndKind::Readable).unwrap();
+        let sent = g.open(bytes(), None, None).unwrap();
+        g.attach_end(&sent, &bytes(), EndKind::Writable).unwrap();
+        let future = g.open(Kind::Future, None, None).unwrap();
+        g.attach_end(&future, &Kind::Future, EndKind::Readable).unwrap();
+        assert_eq!(g.ends_in_guest(&bytes(), EndKind::Readable), [got.as_str()]);
+        assert_eq!(g.ends_in_guest(&bytes(), EndKind::Writable), [sent.as_str()]);
+        assert_eq!(g.ends_in_guest(&Kind::Future, EndKind::Readable), [future.as_str()]);
+        // Once the guest drops its end, no handle of the guest's can be it.
+        g.drop_end(&got, EndKind::Readable).unwrap();
+        assert!(g.ends_in_guest(&bytes(), EndKind::Readable).is_empty());
+    }
+
+    #[test]
     fn a_stream_outlives_its_call() {
         let mut g = Gamma::new();
         let task = g.open(Kind::Task, None, None).unwrap();
@@ -1553,6 +1582,14 @@ macro_rules! export_gamma {
                 }
                 fn drop_end(label: String, end: $crate::EndKind) -> Result<bool, String> {
                     $crate::with(|g| g.drop_end(&label, end)).map_err(|e| e.to_string())
+                }
+                fn ends_in_guest(kind: $crate::Kind, end: $crate::EndKind) -> Vec<String> {
+                    $crate::with(|g| {
+                        g.ends_in_guest(&kind, end)
+                            .into_iter()
+                            .map(str::to_string)
+                            .collect()
+                    })
                 }
                 fn relate(
                     ty: $crate::ResourceType,

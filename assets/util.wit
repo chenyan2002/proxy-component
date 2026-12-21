@@ -112,6 +112,13 @@ interface gamma {
   /// guest's, once the relay sees it dropped. Returns whether it was the last, which consumes
   /// the label.
   drop-end: func(label: string, end: end-kind) -> result<bool, string>;
+  /// The live streams or futures, by `kind`, whose `end` is in the guest, in label order: the
+  /// ones a guest's handle for such an end can be, until the guest can name an end's pair
+  /// (`docs/p3-thin-abi.md`, "Pair identity").
+  ///
+  /// A stopgap: once the canonical ABI has `stream.pair-id` / `future.pair-id`, the runtime
+  /// gets the one label of the guest's handle from its pair's identity, and this goes.
+  ends-in-guest: func(kind: kind, end: end-kind) -> list<string>;
 
   // The resource rules (Bind, Lend, Move, Borrow), each picked by the owner, own or borrow, and
   // the sender. A Lend lasts for the task `scope`, the export call the host lends to.

@@ -245,6 +245,30 @@ so a replay can compare them as they are. What the trace lacks is the link betwe
 lines on a handle and the relay's lines on a label. Once the built-in exists, `@instance:handle`
 becomes the label, and nothing else in the trace changes.
 
+**Clean-up once the built-in exists.** Two stopgaps of the DAG trace (see
+[The trace as a DAG](#the-trace-as-a-dag)) go with it:
+- **Γ's `ends-in-guest`.** A guest's line on an end names that end's one label, from its
+  pair's identity, so the runtime no longer lists every end of the kind and direction that is
+  in the guest. `with` is then that label, which the event's `end` already is, so `with` on
+  stream and future lines goes too.
+- **`with` from the trace.** A replay can't recompute `with`: Γ learns of the guest's drop of
+  an end only when a relay or mock sees it `DROPPED`, at the host's time, and where the replay
+  moves host lines (step 6d) Γ would answer otherwise than in the record. So a replay takes
+  `with` from the trace and doesn't check it. With the label read from the handle at the line,
+  no Γ state is involved, and a replay checks the end like any value. Until then, hooking the
+  guest's drops of its ends only makes `with` finer.
+- **Todo: retire the guest's end when the guest sees it end.** Γ keeps an end "in the guest"
+  after the guest is done with it, when the relay's or mock's end was gone first and so never
+  sees the guest's drop. Retiring it at the relay's drop is wrong: the guest still holds its
+  end, and its next read sees `DROPPED` because of the host's drop, which is an edge. The point
+  is the guest's terminal observation, after which the canonical ABI lets it only drop the end:
+  a stream copy that ends `DROPPED`, or any completed copy of a future, in a `Ready` or a copy
+  that completes at once. That is a guest line, so record and replay agree. With the pair's
+  identity the runtime knows which label it is and retires that end. Until then it would know
+  only when one candidate is left (for a `DROPPED`, those whose host end is gone; for a future,
+  those whose host operation completed), so it is not built. It would take, e.g., the
+  trailers futures of earlier requests out of `/random`'s `with`.
+
 ### Traits
 
 | Trait | Status | Role |
@@ -531,8 +555,19 @@ pair (see [Pair identity](#pair-identity)), the runtime writes every stream or f
 handle could be: those of the operation's kind whose end of that direction is in the guest,
 which Γ knows (`end-pair`). The handle stays in the event, as a value the replay checks. Extra
 labels are extra edges, so this is sound, and exact unless the guest holds two ends of one kind
-and direction at once, as two overlapping requests that each write a body do. A replay computes
-`with` the same way, so a check compares it like any field.
+and direction at once, as two overlapping requests that each write a body do. A replay takes
+`with` from the trace and doesn't check it, as it doesn't `time`: Γ learns of the guest's drop
+of an end at the host's time, which a replay may place elsewhere, so Γ could answer otherwise.
+A hand-written trace may name the one end it means.
+
+As built, Γ also keeps ends the guest has dropped: it learns of the guest's drop only from a
+relay that sees it `DROPPED`, and a relay whose own end is gone first sees nothing. A stream the
+host dropped, or a future the relay read and dropped, stays "in the guest" for the rest of the
+run, so `with` grows with every such end: `/random` in `make test-http` has the trailers futures
+of the requests before it. Still sound, but coarse. Hooking the guest's drops of its ends
+(`{stream,future}.drop-{readable,writable}`, a `before` row each) would retire them where the
+dropped handle can be one end only. Both this and the ambiguity go with pair identities (see
+[Pair identity](#pair-identity), "Clean-up once the built-in exists").
 
 What is deliberately no edge:
 
@@ -1104,10 +1139,13 @@ keeps `make test` passing, and the format steps (a to c) keep today's linear cur
   the operation returned; the synchronous forms, which the runtime rejected, take the same
   path. Their `before` hook ends the turn and runs `publish`. `make test-p3-stream` records and
   replays with the new lines, and fails a trace whose guest write returns otherwise.
-- **b. `with`.** Γ answers which streams or futures of a kind have the end of a direction in
-  the guest (one function on `proxy:util/gamma`, in every copy of `util.wit`). The runtime fills
-  `with` on the copies and on a stream or future `Ready`. `line` gets `with`, left out when
-  empty.
+- **b. `with`.** *Done.* Γ's `ends-in-guest` answers which live streams or futures of a kind
+  have the end of a direction in the guest, in label order. The runtime fills `with` on the
+  copies and cancels and on a stream or future `Ready` in a record; `line` gets `with`, left out
+  when empty. A replay takes `with` from the trace and doesn't check it. `make test-p3-stream`
+  checks the `with` of a write and a future's read, and replays a trace whose `with` differs. Γ's stale ends make it coarse (see
+  [Format](#format)). `ends-in-guest` and `with` are stopgaps until pair identities (see
+  [Pair identity](#pair-identity)).
 - **c. `host`, and `Poll`.** `line` gets `host`: the end on `HostWrite`, `HostRead`,
   `HostDone` and an end's `HostDrop`, the task on `ExportRet`, whose `task` goes. `end` leaves
   the host's events, and an end's `HostDrop` has no payload, so `host-drop` takes an

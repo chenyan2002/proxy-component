@@ -6,9 +6,11 @@ pub struct Cursor {
     lines: std::collections::VecDeque<Line>,
 }
 
-/// A line without its timings, which no replay reproduces.
+/// A line without its timings, which no replay reproduces, and without its `with`, which the
+/// record computed and a replay takes from the trace.
 fn untimed(line: &Line) -> Line {
     let mut line = line.clone();
+    line.with.clear();
     match &mut line.event {
         Event::ExportRet(ExportRet { time, .. })
         | Event::Ret(Ret { time, .. })

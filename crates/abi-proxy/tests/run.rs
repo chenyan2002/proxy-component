@@ -6,7 +6,7 @@ use abi_instrument::{INTERFACE, instrument};
 use abi_proxy::{Context, Error, Export, ExportEvent, Op, Runtime, Site};
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
-use gamma::{Gamma, Kind, Location, Slot};
+use gamma::{EndKind, Gamma, Kind, Location, Slot};
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -82,6 +82,10 @@ impl Context for Local {
     }
     fn label_of(&self, kind: Kind, location: Location) -> Option<String> {
         self.gamma.label_of(&kind, location).map(str::to_string)
+    }
+    fn ends_in_guest(&self, kind: Kind, end: EndKind) -> Vec<String> {
+        let labels = self.gamma.ends_in_guest(&kind, end);
+        labels.into_iter().map(str::to_string).collect()
     }
     fn end_scope(&mut self, task: &str) {
         self.gamma.end_lends(task)

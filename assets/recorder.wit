@@ -115,7 +115,10 @@ interface types {
     host-read(host-read),
     host-done(host-done),
   }
-  record line { task: option<string>, thread: option<string>, event: event }
+  /// `with` is the streams and futures whose host's end the line meets: those the guest's
+  /// handle in a copy, a cancel or a stream or future `ready` can be, by Γ. Empty for the
+  /// other lines (`docs/p3-thin-abi.md`, "The trace as a DAG").
+  record line { task: option<string>, thread: option<string>, %with: list<string>, event: event }
 
   /// What the trace has the host do at the end of a turn of a replay (Rule 2 of
   /// docs/p3-thin-abi.md).

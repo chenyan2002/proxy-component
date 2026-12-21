@@ -54,7 +54,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 
 use futures_channel::oneshot;
-use gamma::{Kind, Location, Slot};
+use gamma::{EndKind, Kind, Location, Slot};
 use label::{Label, Subtask, Task, Thread};
 use trace::{
     Call as CallLine, CopyResult, Event, ExportCall, ExportRet, GuestCancel, GuestCopy, HostDone,
@@ -80,7 +80,7 @@ pub enum Op {
     /// `{stream,future}.{read,write}`, async or not: the guest's own copy on its end.
     Copy { write: bool, stream: bool },
     /// `{stream,future}.cancel-{read,write}`, async or not.
-    Cancel { write: bool },
+    Cancel { write: bool, stream: bool },
     /// Any other built-in, by name: not supported yet.
     Other(String),
 }
@@ -104,6 +104,7 @@ impl Op {
             "stream.cancel-read" | "stream.cancel-write" | "future.cancel-read"
             | "future.cancel-write" => Op::Cancel {
                 write: name.ends_with("write"),
+                stream: name.starts_with("stream"),
             },
             other => Op::Other(other.to_string()),
         }
@@ -246,6 +247,8 @@ pub trait Context {
     fn attach(&mut self, label: &str, kind: Kind, location: Location) -> Result<(), Error>;
     fn close(&mut self, label: &str, kind: Kind) -> Result<(), Error>;
     fn label_of(&self, kind: Kind, location: Location) -> Option<String>;
+    /// The live streams or futures of `kind` whose `end` is in the guest, in label order.
+    fn ends_in_guest(&self, kind: Kind, end: EndKind) -> Vec<String>;
     /// Ends the lends to `task`.
     fn end_scope(&mut self, task: &str);
     fn running(&self, slot: Slot) -> Option<(String, Option<String>)>;
@@ -437,12 +440,38 @@ impl<C: Context> Runtime<C> {
 
     /// Records a line, or checks it against the trace.
     fn push(&mut self, at: &At, event: Event) -> Result<(), Error> {
+        self.push_with(at, vec![], event)
+    }
+
+    /// Records a line that meets the host's ends `with`, or checks it against the trace.
+    fn push_with(&mut self, at: &At, with: Vec<String>, event: Event) -> Result<(), Error> {
         let line = Line {
             task: at.task.as_ref().map(Task::to_string),
             thread: at.thread.as_ref().map(Thread::to_string),
+            with,
             event,
         };
         self.ctx.push(line)
+    }
+
+    /// The streams (`stream`) or futures whose end the guest writes (`write`), or reads, is in
+    /// the guest: those a guest's handle for that end can be, until the guest can name its
+    /// pair (see [`end_name`]). Their labels, e.g. `#stream-1`, are a line's `with`.
+    ///
+    /// Record only. A replay takes `with` from the trace: Γ learns of the guest's drop of an
+    /// end at the host's time, which a replay may place elsewhere, so its answer could differ.
+    fn ends(&self, stream: bool, write: bool) -> Vec<String> {
+        if self.replay {
+            return vec![];
+        }
+        let kind = if stream { Kind::Stream } else { Kind::Future };
+        let end = if write {
+            EndKind::Writable
+        } else {
+            EndKind::Readable
+        };
+        let labels = self.ctx.ends_in_guest(kind, end);
+        labels.into_iter().map(|l| format!("#{l}")).collect()
     }
 
     /// In a replay, the subtask label of the trace's next line, if it is a call: Γ takes the
@@ -1027,9 +1056,10 @@ impl<C: Context> Runtime<C> {
                 };
                 let event = if write { Event::Write(copy) } else { Event::Read(copy) };
                 let at = self.at(slot)?;
-                self.push(&at, event)?;
+                let with = self.ends(stream, write);
+                self.push_with(&at, with, event)?;
             }
-            Op::Cancel { write } => {
+            Op::Cancel { write, stream } => {
                 self.current = Some(slot);
                 let cancel = GuestCancel {
                     end: end_name(slot, a),
@@ -1040,7 +1070,8 @@ impl<C: Context> Runtime<C> {
                     false => Event::CancelRead(cancel),
                 };
                 let at = self.at(slot)?;
-                self.push(&at, event)?;
+                let with = self.ends(stream, write);
+                self.push_with(&at, with, event)?;
             }
             Op::Wait | Op::Poll | Op::SubtaskDrop => {
                 fail!("{:?} has no after hook", site.op)
@@ -1155,7 +1186,10 @@ impl<C: Context> Runtime<C> {
                 source: end_name(slot, p1),
                 event: Self::copy_event(code, p2)?,
             };
-            return self.push(&at, Event::Ready(ready));
+            let stream = matches!(code, EVENT_STREAM_READ | EVENT_STREAM_WRITE);
+            let write = matches!(code, EVENT_STREAM_WRITE | EVENT_FUTURE_WRITE);
+            let with = self.ends(stream, write);
+            return self.push_with(&at, with, Event::Ready(ready));
         }
         let subtask = self.source(slot, code, p1)?;
         if p2 != RETURNED {

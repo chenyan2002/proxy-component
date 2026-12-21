@@ -13,7 +13,7 @@
 use std::cell::RefCell;
 
 use crate::{Context, Error, ExportEvent, Op, Reply, Runtime, Site};
-use gamma::{Kind, Location, Slot};
+use gamma::{EndKind, Kind, Location, Slot};
 use trace::{Event, HostDone, HostRead, HostWrite, Line, Step};
 
 mod bindings {
@@ -56,6 +56,9 @@ impl Context for Recorder {
     }
     fn label_of(&self, kind: Kind, location: Location) -> Option<String> {
         wg::label_of(&kind, location)
+    }
+    fn ends_in_guest(&self, kind: Kind, end: EndKind) -> Vec<String> {
+        wg::ends_in_guest(&kind, end)
     }
     fn end_scope(&mut self, task: &str) {
         wg::end_scope(task)

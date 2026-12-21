@@ -152,8 +152,12 @@ test-p3-stream:
 	grep -q '"args":\["#stream-3"\]' $(P3S_OUT)/trace.out
 	grep -q '{"HostDone":{"end":"#stream-3","count":4,"items":"\[1, 2, 3, 4\]","result":"Completed"}}' $(P3S_OUT)/trace.out
 	grep -q '{"HostDone":{"end":"#stream-3","count":0,"items":"\[\]","result":"Dropped"}}' $(P3S_OUT)/trace.out
-	# The guest's own write, which blocks until the relay reads it
-	grep -q '{"task":"#task-2","Write":{"end":"@0:2","len":4,"result":null}}' $(P3S_OUT)/trace.out
+	# The guest's own write, which blocks until the relay reads it, meets the stream it sent,
+	# the one stream whose writable end is in the guest
+	grep -q '{"task":"#task-2","with":\["#stream-3"\],"Write":{"end":"@0:2","len":4,"result":null}}' $(P3S_OUT)/trace.out
+	grep -q '{"task":"#task-2","with":\["#stream-3"\],"Ready":{"source":"@0:2","event":{"StreamWrite":{"count":4,"result":"Completed"}}}}' $(P3S_OUT)/trace.out
+	# A read of a future meets the futures alone
+	grep -q '{"task":"#task-3","with":\["#future-1"\],"Read":{"end":"@0:1","len":null,"result":null}}' $(P3S_OUT)/trace.out
 	# A future the host resolves
 	grep -q '{"HostWrite":{"end":"#future-1","items":"\[70\]"}}' $(P3S_OUT)/trace.out
 	# A stream the caller passes to an export, which the exports proxy hands to a relay
@@ -176,6 +180,9 @@ test-p3-stream:
 	sed -e 's/"Write":{"end":"@0:2","len":4,"result":null}/"Write":{"end":"@0:2","len":4,"result":{"count":4,"result":"Completed"}}/' $(P3S_OUT)/trace.out > $(P3S_OUT)/copy.out
 	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3S_OUT)/copy.out 2> $(P3S_OUT)/copy.err
 	grep -q 'the run has {"task":"#task-2","Write":{"end":"@0:2","len":4,"result":null}}' $(P3S_OUT)/copy.err
+	# A replay takes the ends a line meets from the trace, and doesn't check them
+	sed -e 's/"with":\["#stream-3"\],"Write"/"with":["#stream-2"],"Write"/' $(P3S_OUT)/trace.out > $(P3S_OUT)/with.out
+	$(WASMTIME) --invoke 'start()' composed.wasm < $(P3S_OUT)/with.out
 
 # Records and replays tests/fixtures/p3/guest.wat, a P3 guest with overlapping async exports
 # over an async import, between the host of host.wat and the driver of driver.wat (see
