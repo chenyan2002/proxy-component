@@ -57,8 +57,8 @@ use futures_channel::oneshot;
 use gamma::{Kind, Location, Slot};
 use label::{Label, Subtask, Task, Thread};
 use trace::{
-    Call as CallLine, CopyResult, Event, ExportCall, ExportRet, HostDone, Line, Ready, Ret,
-    Returned, Step, StreamCopy, WaitableEvent,
+    Call as CallLine, CopyResult, Event, ExportCall, ExportRet, GuestCancel, GuestCopy, HostDone,
+    Line, Ready, Ret, Returned, Step, StreamCopy, WaitableEvent,
 };
 
 /// What a hook site does, from the rewriter's site list.
@@ -77,6 +77,10 @@ pub enum Op {
     /// `thread.yield` and the other built-ins that yield and come back.
     Yield,
     SubtaskDrop,
+    /// `{stream,future}.{read,write}`, async or not: the guest's own copy on its end.
+    Copy { write: bool, stream: bool },
+    /// `{stream,future}.cancel-{read,write}`, async or not.
+    Cancel { write: bool },
     /// Any other built-in, by name: not supported yet.
     Other(String),
 }
@@ -93,6 +97,14 @@ impl Op {
             "waitable-set.poll" => Op::Poll,
             "thread.yield" | "thread.yield-then-resume" | "thread.yield-then-promote" => Op::Yield,
             "subtask.drop" => Op::SubtaskDrop,
+            "stream.read" | "stream.write" | "future.read" | "future.write" => Op::Copy {
+                write: name.ends_with("write"),
+                stream: name.starts_with("stream"),
+            },
+            "stream.cancel-read" | "stream.cancel-write" | "future.cancel-read"
+            | "future.cancel-write" => Op::Cancel {
+                write: name.ends_with("write"),
+            },
             other => Op::Other(other.to_string()),
         }
     }
@@ -134,6 +146,8 @@ const EVENT_STREAM_READ: u32 = 2;
 const EVENT_STREAM_WRITE: u32 = 3;
 const EVENT_FUTURE_READ: u32 = 4;
 const EVENT_FUTURE_WRITE: u32 = 5;
+/// What an async copy or cancel returns when it doesn't complete at once.
+const BLOCKED: u64 = 0xffff_ffff;
 /// Subtask states, in the low 4 bits of an async lowering's result and in a subtask event.
 const STARTED: u32 = 1;
 const RETURNED: u32 = 2;
@@ -950,6 +964,12 @@ impl<C: Context> Runtime<C> {
                 self.publish()?;
             }
             Op::Poll => self.publish()?,
+            // A synchronous copy or cancel may block, so its turn ends; an async one doesn't,
+            // and Rule 2 then has nothing to do.
+            Op::Copy { .. } | Op::Cancel { .. } => {
+                self.current = None;
+                self.publish()?;
+            }
             Op::SubtaskDrop => {}
             Op::Lower => fail!("an async lowering has no before hook"),
             Op::Other(name) => fail!("{name} is not supported yet"),
@@ -961,9 +981,9 @@ impl<C: Context> Runtime<C> {
         &mut self,
         site: u32,
         thread: u32,
-        _a: u32,
+        a: u32,
         _b: u32,
-        _c: u32,
+        c: u32,
         result: u64,
     ) -> Result<(), Error> {
         let (site, slot) = self.site(site, thread)?;
@@ -997,6 +1017,30 @@ impl<C: Context> Runtime<C> {
                 let at = self.at(slot)?;
                 self.push(&at, Event::Resume)?;
                 self.current = Some(slot);
+            }
+            Op::Copy { write, stream } => {
+                self.current = Some(slot);
+                let copy = GuestCopy {
+                    end: end_name(slot, a),
+                    len: stream.then_some(c),
+                    result: copy_outcome(result)?,
+                };
+                let event = if write { Event::Write(copy) } else { Event::Read(copy) };
+                let at = self.at(slot)?;
+                self.push(&at, event)?;
+            }
+            Op::Cancel { write } => {
+                self.current = Some(slot);
+                let cancel = GuestCancel {
+                    end: end_name(slot, a),
+                    result: copy_outcome(result)?,
+                };
+                let event = match write {
+                    true => Event::CancelWrite(cancel),
+                    false => Event::CancelRead(cancel),
+                };
+                let at = self.at(slot)?;
+                self.push(&at, event)?;
             }
             Op::Wait | Op::Poll | Op::SubtaskDrop => {
                 fail!("{:?} has no after hook", site.op)
@@ -1070,11 +1114,8 @@ impl<C: Context> Runtime<C> {
     /// packed result `packed`. The end is named by the guest's handle, as no hook sees an end
     /// cross (see [`end_name`]). Its relay's lines say what the other side did.
     fn copy_event(code: u32, packed: u32) -> Result<WaitableEvent, Error> {
-        let result = copy_result(packed & 0xf)?;
-        let copy = StreamCopy {
-            count: packed >> 4,
-            result,
-        };
+        let copy = stream_copy(packed)?;
+        let result = copy.result;
         Ok(match code {
             EVENT_STREAM_READ => WaitableEvent::StreamRead(copy),
             EVENT_STREAM_WRITE => WaitableEvent::StreamWrite(copy),
@@ -1148,6 +1189,22 @@ impl<C: Context> Runtime<C> {
 /// guest's handle to the relay's label.
 fn end_name(slot: Slot, index: u32) -> String {
     format!("@{}:{index}", slot.instance)
+}
+
+/// What a copy or cancel returned: `None` if BLOCKED, and else its count and copy result.
+fn copy_outcome(result: u64) -> Result<Option<StreamCopy>, Error> {
+    match result {
+        BLOCKED => Ok(None),
+        packed => stream_copy(packed as u32).map(Some),
+    }
+}
+
+/// A completed copy's packed result: the count in the high bits, the copy result in the low 4.
+fn stream_copy(packed: u32) -> Result<StreamCopy, Error> {
+    Ok(StreamCopy {
+        count: packed >> 4,
+        result: copy_result(packed & 0xf)?,
+    })
 }
 
 /// The canonical ABI's copy result `r`.

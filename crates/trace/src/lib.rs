@@ -49,8 +49,8 @@ pub mod types {
     pub use crate::bindings::proxy::recorder::types::*;
 }
 pub use types::{
-    Call, CopyResult, Event, ExportCall, ExportRet, HostDone, HostRead, HostWrite, Ready, Ret,
-    Returned, Step, StreamCopy, WaitableEvent,
+    Call, CopyResult, Event, ExportCall, ExportRet, GuestCancel, GuestCopy, HostDone, HostRead,
+    HostWrite, Ready, Ret, Returned, Step, StreamCopy, WaitableEvent,
 };
 
 impl Line {
@@ -101,6 +101,14 @@ impl std::fmt::Display for Event {
             CopyResult::Dropped => f.write_str(", dropped"),
             CopyResult::Cancelled => f.write_str(", cancelled"),
         };
+        // What the guest's own copy or cancel returned.
+        let outcome = |f: &mut std::fmt::Formatter<'_>, result: &Option<StreamCopy>| match result {
+            None => f.write_str(" -> blocked"),
+            Some(StreamCopy { count, result }) => {
+                write!(f, " -> {count}")?;
+                copy_result(f, result)
+            }
+        };
         match self {
             // As component-ui writes drops, e.g. `drop #x-1`
             Event::HostDrop(handle) | Event::GuestDrop(handle) => write!(f, "drop {handle}"),
@@ -148,6 +156,23 @@ impl std::fmt::Display for Event {
                     write!(f, " {count}")?;
                 }
                 copy_result(f, result)
+            }
+            Event::Read(copy) | Event::Write(copy) => {
+                let op = if matches!(self, Event::Read(_)) { "read" } else { "write" };
+                write!(f, "{} {op}", copy.end)?;
+                if let Some(len) = copy.len {
+                    write!(f, " {len}")?;
+                }
+                outcome(f, &copy.result)
+            }
+            Event::CancelRead(GuestCancel { end, result })
+            | Event::CancelWrite(GuestCancel { end, result }) => {
+                let op = match self {
+                    Event::CancelRead(_) => "cancel-read",
+                    _ => "cancel-write",
+                };
+                write!(f, "{end} {op}")?;
+                outcome(f, result)
             }
             Event::HostWrite(HostWrite { end, items }) => write!(f, "{end} <- write {items}"),
             Event::HostRead(HostRead { end, capacity }) => write!(f, "{end} <- read {capacity}"),
@@ -205,9 +230,12 @@ mod tests {
 {"HostWrite":{"end":"#stream-1","items":"[1, 2]"}}
 {"HostRead":{"end":"#stream-2","capacity":64}}
 {"HostDone":{"end":"#stream-2","count":2,"items":"[1, 2]","result":"Dropped"}}
+{"task":"#task-1","Read":{"end":"@0:3","len":64,"result":null}}
+{"task":"#task-1","Write":{"end":"@0:4","len":null,"result":{"count":0,"result":"Completed"}}}
+{"task":"#task-1","CancelRead":{"end":"@0:3","result":{"count":2,"result":"Cancelled"}}}
 "##;
         let lines = parse(text);
-        assert_eq!(lines.len(), 17);
+        assert_eq!(lines.len(), 20);
         assert_eq!(
             lines[1].event,
             Event::Call(Call {

@@ -44,9 +44,9 @@ fn is_async(options: &[CanonicalOption]) -> bool {
 /// The hooks of a site, or `None` if it isn't observed. Not hooked: deterministic guest
 /// operations that replay never answers (sets, joins, `resume-later`, `thread.index`,
 /// backpressure, context, resources, error contexts, `task.cancel`), synchronous calls
-/// and exports, which the WIT proxies see, async stream and future transfers and the
-/// creation, forwarding and drops of their ends, which a relay sees from its own end, and
-/// post-return, which may not call imports.
+/// and exports, which the WIT proxies see, the creation, forwarding and drops of stream and
+/// future ends, which a relay sees from its own end, and post-return, which may not call
+/// imports.
 pub(crate) fn row(site: &Site) -> Result<Option<Row>> {
     Ok(Some(match (site.kind, &site.op) {
         (Kind::PostReturn, _) => return Ok(None),
@@ -79,23 +79,9 @@ pub(crate) fn row(site: &Site) -> Result<Option<Row>> {
             | Op::ThreadSuspendThenPromote
             | Op::ThreadYieldThenPromote,
         ) => AROUND,
-        // A relay is the guest's peer for every stream and future, and sees each transfer
-        // from its own end (S9), so the async forms are not hooked. A synchronous one blocks
-        // its caller: a turn boundary, like `lower-sync`.
-        (
-            _,
-            Op::StreamRead { options, .. }
-            | Op::StreamWrite { options, .. }
-            | Op::FutureRead { options, .. }
-            | Op::FutureWrite { options, .. },
-        ) if is_async(options) => return Ok(None),
-        (
-            _,
-            Op::StreamCancelRead { async_, .. }
-            | Op::StreamCancelWrite { async_, .. }
-            | Op::FutureCancelRead { async_, .. }
-            | Op::FutureCancelWrite { async_, .. },
-        ) if *async_ => return Ok(None),
+        // What the guest's own copy returned, which depends on what the host's end had done
+        // by then: the trace's edge between the two. A synchronous one also blocks its
+        // caller: a turn boundary, like `lower-sync`.
         (
             _,
             Op::StreamRead { .. }

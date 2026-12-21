@@ -27,6 +27,18 @@ interface types {
   /// stream or future end's is the guest's handle, `@instance:handle`, until the guest can
   /// name an end's pair (`docs/p3-thin-abi.md`, "Pair identity").
   record ready { source: string, event: waitable-event }
+  /// The guest's own read or write on its end of a stream or future, and what it returned.
+  record guest-copy {
+    /// The guest's handle, `@instance:handle`, as a `ready`'s source.
+    end: string,
+    /// A stream operation's length in items. None for a future's.
+    len: option<u32>,
+    /// None if it returned BLOCKED: a `ready` gives its outcome later.
+    %result: option<stream-copy>,
+  }
+  /// The guest cancels its read or write on its end `end`, and what the cancel returned: none
+  /// if BLOCKED, and else the copy, which may have completed before the cancel.
+  record guest-cancel { end: string, %result: option<stream-copy> }
   // The host's side of a stream or future the guest shares with it, the other end of the
   // guest's: in no task, as `host-drop` is. The host's operation and the guest's on one stream
   // see the same count.
@@ -91,6 +103,13 @@ interface types {
     /// guest's observation of the completion is a scheduling point, which only the ABI hooks
     /// can see.
     ready(ready),
+    /// The guest reads or writes its end of a stream or future: the `after` hook of
+    /// `{stream,future}.{read,write}`, async or not. A future's count is 0.
+    read(guest-copy),
+    write(guest-copy),
+    /// The `after` hook of `{stream,future}.cancel-{read,write}`.
+    cancel-read(guest-cancel),
+    cancel-write(guest-cancel),
     /// The host's side of a stream or future, observed by relay on the proxy side.
     host-write(host-write),
     host-read(host-read),

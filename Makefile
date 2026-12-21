@@ -152,6 +152,8 @@ test-p3-stream:
 	grep -q '"args":\["#stream-3"\]' $(P3S_OUT)/trace.out
 	grep -q '{"HostDone":{"end":"#stream-3","count":4,"items":"\[1, 2, 3, 4\]","result":"Completed"}}' $(P3S_OUT)/trace.out
 	grep -q '{"HostDone":{"end":"#stream-3","count":0,"items":"\[\]","result":"Dropped"}}' $(P3S_OUT)/trace.out
+	# The guest's own write, which blocks until the relay reads it
+	grep -q '{"task":"#task-2","Write":{"end":"@0:2","len":4,"result":null}}' $(P3S_OUT)/trace.out
 	# A future the host resolves
 	grep -q '{"HostWrite":{"end":"#future-1","items":"\[70\]"}}' $(P3S_OUT)/trace.out
 	# A stream the caller passes to an export, which the exports proxy hands to a relay
@@ -170,6 +172,10 @@ test-p3-stream:
 	sed -e 's/"end":"#stream-1","count":3,/"end":"#stream-1","count":2,/' $(P3S_OUT)/trace.out > $(P3S_OUT)/count.out
 	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3S_OUT)/count.out 2> $(P3S_OUT)/count.err
 	grep -q 'the run has {"HostDone":{"end":"#stream-1","count":3,' $(P3S_OUT)/count.err
+	# ... and so is what the guest's own copies return
+	sed -e 's/"Write":{"end":"@0:2","len":4,"result":null}/"Write":{"end":"@0:2","len":4,"result":{"count":4,"result":"Completed"}}/' $(P3S_OUT)/trace.out > $(P3S_OUT)/copy.out
+	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3S_OUT)/copy.out 2> $(P3S_OUT)/copy.err
+	grep -q 'the run has {"task":"#task-2","Write":{"end":"@0:2","len":4,"result":null}}' $(P3S_OUT)/copy.err
 
 # Records and replays tests/fixtures/p3/guest.wat, a P3 guest with overlapping async exports
 # over an async import, between the host of host.wat and the driver of driver.wat (see
