@@ -2,9 +2,9 @@
 //! `assets/mock*.rs`, which the imports proxy holds for both proxies, and the `Relate` of an
 //! end, whose Elab and Check make one. The exports proxy gets the ends it gives the guest, and
 //! sends the ones it gets, through `proxy:conversion`.
-use super::util::{extract_arg_info, get_return_type, FullTypePath};
-use super::{State, EXPORT_RECORD_MODULE, EXPORT_REPLAY_MODULE};
-use syn::{parse_quote, visit_mut::VisitMut, Item};
+use super::util::{FullTypePath, extract_arg_info, get_return_type};
+use super::{EXPORT_RECORD_MODULE, EXPORT_REPLAY_MODULE, State};
+use syn::{Item, parse_quote, visit_mut::VisitMut};
 
 impl State {
     /// Whether the proxy is the imports proxy, which holds the runtime.

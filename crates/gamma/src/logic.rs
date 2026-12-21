@@ -1438,10 +1438,17 @@ mod tests {
         let sent = g.open(bytes(), None, None).unwrap();
         g.attach_end(&sent, &bytes(), EndKind::Writable).unwrap();
         let future = g.open(Kind::Future, None, None).unwrap();
-        g.attach_end(&future, &Kind::Future, EndKind::Readable).unwrap();
+        g.attach_end(&future, &Kind::Future, EndKind::Readable)
+            .unwrap();
         assert_eq!(g.ends_in_guest(&bytes(), EndKind::Readable), [got.as_str()]);
-        assert_eq!(g.ends_in_guest(&bytes(), EndKind::Writable), [sent.as_str()]);
-        assert_eq!(g.ends_in_guest(&Kind::Future, EndKind::Readable), [future.as_str()]);
+        assert_eq!(
+            g.ends_in_guest(&bytes(), EndKind::Writable),
+            [sent.as_str()]
+        );
+        assert_eq!(
+            g.ends_in_guest(&Kind::Future, EndKind::Readable),
+            [future.as_str()]
+        );
         // Once the guest drops its end, no handle of the guest's can be it.
         g.drop_end(&got, EndKind::Readable).unwrap();
         assert!(g.ends_in_guest(&bytes(), EndKind::Readable).is_empty());

@@ -23,6 +23,8 @@ interface types {
     future-read(copy-result),
     future-write(copy-result),
   }
+  /// What an async lift or its callback returns to the runtime: the callback code.
+  enum callback-code { exit, %yield, wait }
   /// The guest got `event` about the waitable `source`. A subtask's source is its label. A
   /// stream or future end's is the guest's handle, `@instance:handle`, until the guest can
   /// name an end's pair (`docs/p3-thin-abi.md`, "Pair identity").
@@ -33,24 +35,26 @@ interface types {
     end: string,
     /// A stream operation's length in items. None for a future's.
     len: option<u32>,
-    /// None if it returned BLOCKED: a `ready` gives its outcome later.
-    %result: option<stream-copy>,
+    /// What the built-in returned.
+    %result: copy-return,
   }
-  /// The guest cancels its read or write on its end `end`, and what the cancel returned: none
-  /// if BLOCKED, and else the copy, which may have completed before the cancel.
-  record guest-cancel { end: string, %result: option<stream-copy> }
+  /// What a copy or a cancel on the guest's end returns: BLOCKED, whose outcome a wait, a poll
+  /// or a callback gives later, or the copy, packed as the count and how it ended.
+  variant copy-return { blocked, copied(stream-copy) }
+  /// The guest cancels its read or write on its end `end`, and what the cancel returned:
+  /// BLOCKED, or the copy, which may have completed before the cancel.
+  record guest-cancel { end: string, %result: copy-return }
   // The host's side of a stream or future the guest shares with it, the other end of the
-  // guest's: in no task, as `host-drop` is. The host's operation and the guest's on one stream
-  // see the same count.
+  // guest's: in no task, on the line's `host` end. The host's operation and the guest's on one
+  // stream see the same count.
 
-  /// The host starts writing `items`, a WAVE list, to the guest's end `end`.
-  record host-write { end: string, items: string }
-  /// The host starts reading up to `capacity` items from the guest's end `end`.
-  record host-read { end: string, capacity: u32 }
-  /// The host's operation on the stream or future `end` completed: the count it wrote, or the
-  /// items it read as a WAVE list, and how it ended.
+  /// The host starts writing `items`, a WAVE list, to the guest's end.
+  record host-write { items: string }
+  /// The host starts reading up to `capacity` items from the guest's end.
+  record host-read { capacity: u32 }
+  /// The host's operation on its end completed: the count it wrote, or the items it read as a
+  /// WAVE list, and how it ended.
   record host-done {
-    end: string,
     count: u32,
     items: option<string>,
     %result: copy-result,
@@ -64,8 +68,9 @@ interface types {
     %export(export-call),
     /// The export function returned to the host.
     export-ret(export-ret),
-    /// The host drops a guest resource, or its end of a stream or future.
-    host-drop(string),
+    /// The host drops a guest resource, by its own handle value, in the guest's chain; or its
+    /// end of a stream or future, the line's `host`, with none.
+    host-drop(option<string>),
     /// The guest calls an import function.
     ///
     /// With no `method`, hooks alone: a call between two instances of the guest, which
@@ -85,40 +90,52 @@ interface types {
     ret(ret),
     /// The guest drops a host resource.
     guest-drop(string),
-    /// The guest blocks. The `before` hook of `waitable-set.wait`, or an exit
-    /// with WAIT.
-    wait,
-    /// The guest polls, and the source of the event it got, if any, which its `ready` line
-    /// gives next. The `event` hook of `waitable-set.poll`.
-    poll(option<string>),
-    /// The guest yields. The `before` hook of `thread.yield`, or an exit with
-    /// YIELD.
-    %yield,
-    /// The guest runs again after a yield. The `after` hook of `thread.yield`,
-    /// or a callback with no event.
-    %resume,
-    /// The guest got an event: a subtask returned, or its async read or write on a stream or
-    /// future end completed. It starts a turn. It comes from the `event` hook of
-    /// `waitable-set.wait` or `waitable-set.poll`, or the `before` hook of a callback. The
-    /// guest's observation of the completion is a scheduling point, which only the ABI hooks
-    /// can see.
-    ready(ready),
-    /// The guest reads or writes its end of a stream or future: the `after` hook of
-    /// `{stream,future}.{read,write}`, async or not. A future's count is 0.
+    // The canonical built-ins the guest calls, one line each, named after the built-in and
+    // written when it returns, with what it returned. One that blocks ends the guest's turn
+    // when it is called; the lines of others that run meanwhile come before its own.
+
+    /// `waitable-set.wait` returned the event it waited for (its `event` hook).
+    waitable-set-wait(ready),
+    /// `waitable-set.poll` returned an event, or none if nothing was pending yet (its `event`
+    /// hook). It doesn't block.
+    waitable-set-poll(option<ready>),
+    /// `thread.yield`, or another built-in that yields and comes back, returned (its `after`
+    /// hook).
+    thread-yield,
+    /// `stream.read` or `future.read` on the guest's end, async or not, returned (its `after`
+    /// hook): a stream's has its `len`, a future's none, and a future's count is 0. So does
+    /// `write`, of `stream.write` or `future.write`.
     read(guest-copy),
     write(guest-copy),
-    /// The `after` hook of `{stream,future}.cancel-{read,write}`.
+    /// `{stream,future}.cancel-read` and `cancel-write` returned (its `after` hook).
     cancel-read(guest-cancel),
     cancel-write(guest-cancel),
+
+    // `canon lift`'s callback protocol, for an async lift with a callback.
+
+    /// The lift's core function, or its callback, returned this callback code to the runtime
+    /// (the `after` hook of the lift or the callback). `exit` ends the task.
+    callback-code(callback-code),
+    /// The runtime called the task's callback with the event it waited for, or with none
+    /// after a yield (the callback's `before` hook).
+    callback(option<ready>),
     /// The host's side of a stream or future, observed by relay on the proxy side.
     host-write(host-write),
     host-read(host-read),
     host-done(host-done),
   }
+  /// Whose a line is. A host's names the object it acts on: its end of a stream or future, for
+  /// `host-write`, `host-read`, `host-done` and an end's `host-drop`, or the task whose
+  /// `export-ret` it saw. A guest's names the thread it runs on: its task's label for the
+  /// task's implicit thread, e.g. `#task-1`, or a spawned thread's, e.g. `#thread-1`, whose
+  /// task is the one that spawned it. That includes the host's `export` and its `host-drop` of
+  /// a guest resource, which start guest code: the export's task, and the task of the
+  /// resource's destructor.
+  variant side { host(string), guest(string) }
   /// `with` is the streams and futures whose host's end the line meets: those the guest's
-  /// handle in a copy, a cancel or a stream or future `ready` can be, by Γ. Empty for the
-  /// other lines (`docs/p3-thin-abi.md`, "The trace as a DAG").
-  record line { task: option<string>, thread: option<string>, %with: list<string>, event: event }
+  /// handle in a copy, a cancel or a stream or future event can be, by Γ. Empty for the other
+  /// lines (`docs/p3-thin-abi.md`, "The trace as a DAG").
+  record line { side: side, %with: list<string>, event: event }
 
   /// What the trace has the host do at the end of a turn of a replay (Rule 2 of
   /// docs/p3-thin-abi.md).
@@ -129,13 +146,13 @@ interface types {
     /// The exports proxy is to do this line now: an export call, or a host drop once every
     /// line before it is done.
     host(line),
-    /// The host completes the call `ret.subtask` with `ret.ret`: a subtask's `ready`, a poll's
-    /// hit included, or the return of a call its caller blocks in.
+    /// The host completes the call `ret.subtask` with `ret.ret`: a subtask's event, by a wait,
+    /// a poll or a callback, or the return of a call its caller blocks in.
     resolve(ret),
-    /// The host's end of a stream or future does this now: a `host-write`, `host-read`,
-    /// `host-done`, or a `host-drop` of the end. The replay's mock of the end does it, and the
-    /// next step follows.
-    host-end(event),
+    /// The host's end of a stream or future does this line now: a `host-write`, `host-read`,
+    /// `host-done`, or a `host-drop` of the end. The replay's mock of the line's `host` does
+    /// it, and the next step follows.
+    host-end(line),
     /// Nothing yet: the guest's next turn runs first.
     none,
   }
@@ -160,7 +177,7 @@ interface replay {
   check: func(line: line) -> result<_, string>;
   /// The guest's next line, the first one left that is no `export-ret`.
   next: func() -> option<line>;
-  /// The next line of the task labeled `task`.
+  /// The next line of the task labeled `task`: its guest's, or the host's `export-ret` of it.
   next-of: func(task: string) -> option<line>;
 
   /// What the trace has the host do at the end of a turn (Rule 2 of docs/p3-thin-abi.md),
@@ -188,8 +205,11 @@ interface export-record {
   /// task may still run.
   export-ret: func(task: string, ret: option<string>, time: option<u64>);
   /// The host drops a guest resource it holds: the own handle value, e.g. "#counter-2". The
-  /// ends of streams and futures are the imports proxy's relays', which write their lines.
+  /// drop runs the resource's destructor in a task of its own, until `host-dropped`. The ends
+  /// of streams and futures are the imports proxy's relays', which write their lines.
   host-drop: func(handle: string);
+  /// The drop `host-drop` reported returned: its destructor has run.
+  host-dropped: func();
 }
 
 /// The exports proxy's replay: it does what the trace has the host do.
@@ -209,6 +229,8 @@ interface export-replay {
   /// The export of `task` returned to the exports proxy. Returns the trace's result, for the
   /// exports proxy to check the guest's against.
   export-ret: func(task: string) -> option<string>;
+  /// The drop `next-export` gave returned: its destructor has run.
+  host-dropped: func();
   /// The run ended. Traps if the trace has a line the run never reached.
   finish: func();
 }

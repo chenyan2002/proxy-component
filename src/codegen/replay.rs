@@ -235,7 +235,10 @@ impl State {
                 while let Some(event) = proxy::recorder::export_replay::next_export().await {
                     match event {
                         ExportEvent::Call(call) => calls.push(wit_bindgen::spawn_local(__call(call))),
-                        ExportEvent::Drop(__handle) => #drop,
+                        ExportEvent::Drop(__handle) => {
+                            #drop;
+                            proxy::recorder::export_replay::host_dropped();
+                        }
                     }
                 }
                 for call in calls {

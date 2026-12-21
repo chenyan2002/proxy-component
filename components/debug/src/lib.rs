@@ -22,7 +22,10 @@ impl Guest for Component {
     fn now() -> u64 {
         use std::sync::OnceLock;
         static START: OnceLock<std::time::Instant> = OnceLock::new();
-        START.get_or_init(std::time::Instant::now).elapsed().as_nanos() as u64
+        START
+            .get_or_init(std::time::Instant::now)
+            .elapsed()
+            .as_nanos() as u64
     }
     fn exit(code: i32) {
         std::process::exit(code)

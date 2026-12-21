@@ -259,12 +259,16 @@ impl exports::proxy::recorder::start::Guest for Stub {
                     calls.push(wit_bindgen::spawn_local(__call(call)))
                 }
                 ExportEvent::Drop(__handle) => {
-                    let (__ty, __id) = __gamma::take(
-                        &__parse(&Type::handle("resource"), &__handle).unwrap_handle(),
-                    );
-                    match __ty.name.as_str() {
-                        _ => unreachable!(),
-                    }
+                    {
+                        let (__ty, __id) = __gamma::take(
+                            &__parse(&Type::handle("resource"), &__handle)
+                                .unwrap_handle(),
+                        );
+                        match __ty.name.as_str() {
+                            _ => unreachable!(),
+                        }
+                    };
+                    proxy::recorder::export_replay::host_dropped();
                 }
             }
         }

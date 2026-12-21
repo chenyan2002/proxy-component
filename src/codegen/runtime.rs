@@ -74,6 +74,9 @@ impl State {
                 fn host_drop(handle: String) {
                     abi_proxy::component::host_drop::<Io>(&handle)
                 }
+                fn host_dropped() {
+                    abi_proxy::component::host_dropped::<Io>()
+                }
             }
         }
     }
@@ -95,6 +98,9 @@ impl State {
                 }
                 fn export_ret(task: String) -> Option<String> {
                     abi_proxy::component::replay_export_ret::<Io>(&task)
+                }
+                fn host_dropped() {
+                    abi_proxy::component::host_dropped::<Io>()
                 }
                 fn finish() {
                     abi_proxy::component::finish::<Io>()

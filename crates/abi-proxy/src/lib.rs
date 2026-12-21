@@ -57,8 +57,9 @@ use futures_channel::oneshot;
 use gamma::{EndKind, Kind, Location, Slot};
 use label::{Label, Subtask, Task, Thread};
 use trace::{
-    Call as CallLine, CopyResult, Event, ExportCall, ExportRet, GuestCancel, GuestCopy, HostDone,
-    Line, Ready, Ret, Returned, Step, StreamCopy, WaitableEvent,
+    Call as CallLine, CallbackCode, CopyResult, CopyReturn, Event, ExportCall, ExportRet,
+    GuestCancel, GuestCopy, HostDone, Line, Ready, Ret, Returned, Side, Step, StreamCopy,
+    WaitableEvent,
 };
 
 /// What a hook site does, from the rewriter's site list.
@@ -78,9 +79,15 @@ pub enum Op {
     Yield,
     SubtaskDrop,
     /// `{stream,future}.{read,write}`, async or not: the guest's own copy on its end.
-    Copy { write: bool, stream: bool },
+    Copy {
+        write: bool,
+        stream: bool,
+    },
     /// `{stream,future}.cancel-{read,write}`, async or not.
-    Cancel { write: bool, stream: bool },
+    Cancel {
+        write: bool,
+        stream: bool,
+    },
     /// Any other built-in, by name: not supported yet.
     Other(String),
 }
@@ -101,7 +108,9 @@ impl Op {
                 write: name.ends_with("write"),
                 stream: name.starts_with("stream"),
             },
-            "stream.cancel-read" | "stream.cancel-write" | "future.cancel-read"
+            "stream.cancel-read"
+            | "stream.cancel-write"
+            | "future.cancel-read"
             | "future.cancel-write" => Op::Cancel {
                 write: name.ends_with("write"),
                 stream: name.starts_with("stream"),
@@ -154,7 +163,7 @@ const STARTED: u32 = 1;
 const RETURNED: u32 = 2;
 
 /// Where a line runs: its task and thread labels, without `#`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct At {
     task: Option<Task>,
     thread: Option<Thread>,
@@ -389,6 +398,8 @@ pub struct Runtime<C: Context> {
     entering: VecDeque<(Task, String)>,
     /// The thread of the current turn, between a turn start and a turn end.
     current: Option<Slot>,
+    /// The task of the host's drop of a guest resource, while its destructor runs.
+    dropping: Option<Task>,
     /// The open calls.
     calls: HashMap<Subtask, Call>,
     /// The thread entering a synchronous lowering, until its call is opened.
@@ -421,6 +432,7 @@ impl<C: Context> Runtime<C> {
             exported: HashSet::new(),
             entering: VecDeque::new(),
             current: None,
+            dropping: None,
             calls: HashMap::new(),
             sync_caller: None,
             waking: 0,
@@ -443,11 +455,22 @@ impl<C: Context> Runtime<C> {
         self.push_with(at, vec![], event)
     }
 
-    /// Records a line that meets the host's ends `with`, or checks it against the trace.
+    /// Records a host's line on `host`, an end or a task, or checks it against the trace.
+    fn push_host(&mut self, host: String, event: Event) -> Result<(), Error> {
+        self.ctx.push(Line::host(host, event))
+    }
+
+    /// Records a guest's line, at `at`, that meets the host's ends `with`, or checks it against
+    /// the trace. The line names the thread: a spawned one's label, or else the task's, for its
+    /// implicit thread.
     fn push_with(&mut self, at: &At, with: Vec<String>, event: Event) -> Result<(), Error> {
+        let thread = match (&at.thread, &at.task) {
+            (Some(thread), _) => thread.to_string(),
+            (None, Some(task)) => task.to_string(),
+            (None, None) => fail!("the guest did {event} in no task"),
+        };
         let line = Line {
-            task: at.task.as_ref().map(Task::to_string),
-            thread: at.thread.as_ref().map(Thread::to_string),
+            side: Side::Guest(thread),
             with,
             event,
         };
@@ -501,19 +524,21 @@ impl<C: Context> Runtime<C> {
         }
     }
 
-    /// Where the current turn runs, or else the synchronous export that runs now, whose lift
-    /// has no hooks. `None` outside of any task. A record's exports proxy calls each export as
-    /// it reports it, so that is the one it reported last. A replay's may take the next export
-    /// before it runs the one before, so that is the one it took first.
+    /// Where the current turn runs, or else the host's drop of a guest resource, whose
+    /// destructor runs now, or else the synchronous export that runs now. Neither has hooks.
+    /// `None` outside of any task. A record's exports proxy calls each export as it reports it,
+    /// so that is the one it reported last. A replay's may take the next export before it runs
+    /// the one before, so that is the one it took first.
     fn here(&self) -> Result<At, Error> {
         let entering = match self.replay {
             false => self.entering.back(),
             true => self.entering.front(),
         };
+        let task = self.dropping.as_ref().or(entering.map(|(task, _)| task));
         match self.current {
             Some(slot) => self.at(slot),
             None => Ok(At {
-                task: entering.map(|(task, _)| task.clone()),
+                task: task.cloned(),
                 thread: None,
             }),
         }
@@ -615,25 +640,20 @@ impl<C: Context> Runtime<C> {
     fn step(&mut self) -> Result<Step, Error> {
         loop {
             match self.ctx.step(self.idle())? {
-                Step::HostEnd(event) => self.host_end(event)?,
+                Step::HostEnd(line) => self.host_end(line)?,
                 step => return Ok(step),
             }
         }
     }
 
-    /// The mock of a host's end does the trace's `event`, and checks what came of it.
-    fn host_end(&mut self, event: Event) -> Result<(), Error> {
-        let (Event::HostWrite(trace::HostWrite { end, .. })
-        | Event::HostRead(trace::HostRead { end, .. })
-        | Event::HostDone(HostDone { end, .. })
-        | Event::HostDrop(end)) = &event
-        else {
-            unreachable!()
-        };
-        let Some(mock) = self.mocks.get_mut(end) else {
+    /// The mock of a host's end, the line's `host`, does the trace's `line`, and checks what
+    /// came of it.
+    fn host_end(&mut self, line: Line) -> Result<(), Error> {
+        let end = line.host_object().unwrap().to_string();
+        let Some(mock) = self.mocks.get_mut(&end) else {
             fail!("the trace has the host use {end}, which is no end the guest shares");
         };
-        let event = match event {
+        let event = match line.event {
             Event::HostWrite(write) => {
                 mock.write(&write.items);
                 Event::HostWrite(write)
@@ -642,26 +662,28 @@ impl<C: Context> Runtime<C> {
                 mock.read(read.capacity);
                 Event::HostRead(read)
             }
-            Event::HostDone(HostDone { end, .. }) => {
+            Event::HostDone(_) => {
                 let Some((count, items, result)) = mock.done() else {
                     fail!(
                         "the trace has the host's operation on {end} done, but the guest hasn't done its part"
                     );
                 };
                 Event::HostDone(HostDone {
-                    end,
                     count,
                     items,
                     result: copy_result(result)?,
                 })
             }
-            Event::HostDrop(end) => {
+            Event::HostDrop(None) => {
                 self.mocks.remove(&end).unwrap().drop_end();
-                Event::HostDrop(end)
+                Event::HostDrop(None)
             }
-            _ => unreachable!(),
+            event => fail!(
+                "the trace has the host's end {end} do {}, which it can't",
+                trace::json(&Line::host(end.clone(), event))
+            ),
         };
-        self.push(&At::default(), event)
+        self.push_host(end, event)
     }
 
     /// Replay: `mock` is the host's end of the stream or future `end`, e.g. `#stream-1`, which
@@ -761,13 +783,14 @@ impl<C: Context> Runtime<C> {
 
     /// Takes the trace's next line, an export call or a host drop, for the exports proxy.
     fn host_event(&mut self, line: Line) -> Result<ExportEvent, Error> {
+        let label = line.thread().map(unhash).map(str::to_string);
         match line.event {
             Event::Export(ExportCall { method, args }) => {
-                let task = label::open(&mut self.ctx, line.task.as_deref().map(unhash), None)?;
+                let task = label::open(&mut self.ctx, label.as_deref(), None)?;
                 Ok(ExportEvent::Call(self.enter(task, method, args)?))
             }
-            Event::HostDrop(handle) => {
-                self.push(&At::default(), Event::HostDrop(handle.clone()))?;
+            Event::HostDrop(Some(handle)) => {
+                self.drop_in(label.as_deref(), handle.clone())?;
                 Ok(ExportEvent::Drop(handle))
             }
             _ => unreachable!(),
@@ -785,11 +808,7 @@ impl<C: Context> Runtime<C> {
         let Some(task) = self.exported.take(task) else {
             fail!("#{task} returned to the proxy, but it is no export call");
         };
-        let at = At {
-            task: Some(task.clone()),
-            thread: None,
-        };
-        self.push(&at, Event::ExportRet(ExportRet { ret, time }))?;
+        self.push_host(task.to_string(), Event::ExportRet(ExportRet { ret, time }))?;
         // The guest has dropped the borrows the host lent it, as `task.return` requires (S8).
         self.ctx.end_scope(task.as_str());
         // A synchronous export has no hooks: it ends here.
@@ -816,14 +835,39 @@ impl<C: Context> Runtime<C> {
         Ok(ret)
     }
 
-    /// The host drops a guest resource it holds, outside of any task: the own handle value.
+    /// Record: the host drops a guest resource it holds, the own handle value. The drop runs
+    /// the resource's destructor in a task of its own, until [`Runtime::host_dropped`].
     pub fn host_drop(&mut self, handle: String) -> Result<(), Error> {
-        self.push(&At::default(), Event::HostDrop(handle))
+        self.drop_in(None, handle)
     }
 
-    /// The host's side of a stream or future, from a relay: in no task.
-    pub fn host_copy(&mut self, event: Event) -> Result<(), Error> {
-        self.push(&At::default(), event)
+    /// Opens the task of the host's drop of `handle`, with the trace's `label` in a replay.
+    fn drop_in(&mut self, label: Option<&str>, handle: String) -> Result<(), Error> {
+        if let Some(task) = &self.dropping {
+            fail!("the host dropped {handle} in the drop of {task}");
+        }
+        let task: Task = label::open(&mut self.ctx, label, None)?;
+        let at = At {
+            task: Some(task.clone()),
+            thread: None,
+        };
+        self.push(&at, Event::HostDrop(Some(handle)))?;
+        self.dropping = Some(task);
+        Ok(())
+    }
+
+    /// The host's drop of a guest resource returned: its destructor ran, and its task ends.
+    pub fn host_dropped(&mut self) -> Result<(), Error> {
+        let Some(task) = self.dropping.take() else {
+            fail!("a drop returned that the host did not start");
+        };
+        label::close(&mut self.ctx, &task)
+    }
+
+    /// The host's side of the stream or future `end`, e.g. `#stream-1`, from its relay: in no
+    /// task.
+    pub fn host_copy(&mut self, end: String, event: Event) -> Result<(), Error> {
+        self.push_host(end, event)
     }
 
     /// The guest drops a host resource it holds: the own handle value. A replay checks that the
@@ -972,23 +1016,20 @@ impl<C: Context> Runtime<C> {
                 label::attach(&mut self.ctx, &task, Location::Thread(slot))?;
                 self.current = Some(slot);
             }
+            // The runtime calls the callback, with the event it waited for, or none after a
+            // yield.
             Op::Callback => {
                 self.current = Some(slot);
-                self.observe(slot, a, b, c)?;
+                let at = self.at(slot)?;
+                let (ready, with) = self.delivered(slot, a, b, c)?;
+                self.push_with(&at, with, Event::Callback(ready))?;
             }
             Op::LowerSync => {
                 self.current = Some(slot);
                 self.sync_caller = Some(slot);
             }
-            Op::Wait => {
-                let at = self.at(slot)?;
-                self.push(&at, Event::Wait)?;
-                self.current = None;
-                self.publish()?;
-            }
-            Op::Yield => {
-                let at = self.at(slot)?;
-                self.push(&at, Event::Yield)?;
+            // They block: the turn ends. Their lines are written when they return.
+            Op::Wait | Op::Yield => {
                 self.current = None;
                 self.publish()?;
             }
@@ -1019,13 +1060,15 @@ impl<C: Context> Runtime<C> {
         match site.op {
             Op::Lift | Op::Callback => {
                 let at = self.at(slot)?;
-                match result & 0xf {
-                    EXIT => {
-                        label::close(&mut self.ctx, at.task.as_ref().unwrap())?;
-                    }
-                    YIELD => self.push(&at, Event::Yield)?,
-                    WAIT => self.push(&at, Event::Wait)?,
+                let code = match result & 0xf {
+                    EXIT => CallbackCode::Exit,
+                    YIELD => CallbackCode::Yield,
+                    WAIT => CallbackCode::Wait,
                     code => fail!("callback code {code} is not supported yet"),
+                };
+                self.push(&at, Event::CallbackCode(code))?;
+                if code == CallbackCode::Exit {
+                    label::close(&mut self.ctx, at.task.as_ref().unwrap())?;
                 }
                 self.current = None;
                 self.publish()?;
@@ -1044,7 +1087,7 @@ impl<C: Context> Runtime<C> {
             }
             Op::Yield => {
                 let at = self.at(slot)?;
-                self.push(&at, Event::Resume)?;
+                self.push(&at, Event::ThreadYield)?;
                 self.current = Some(slot);
             }
             Op::Copy { write, stream } => {
@@ -1054,7 +1097,11 @@ impl<C: Context> Runtime<C> {
                     len: stream.then_some(c),
                     result: copy_outcome(result)?,
                 };
-                let event = if write { Event::Write(copy) } else { Event::Read(copy) };
+                let event = if write {
+                    Event::Write(copy)
+                } else {
+                    Event::Read(copy)
+                };
                 let at = self.at(slot)?;
                 let with = self.ends(stream, write);
                 self.push_with(&at, with, event)?;
@@ -1116,29 +1163,18 @@ impl<C: Context> Runtime<C> {
         payload: (u32, u32),
     ) -> Result<(), Error> {
         let (site, slot) = self.site(site, thread)?;
-        match site.op {
-            Op::Wait => {
+        let at = self.at(slot)?;
+        let (ready, with) = self.delivered(slot, code, payload.0, payload.1)?;
+        let event = match (site.op, ready) {
+            (Op::Wait, Some(ready)) => {
                 self.current = Some(slot);
-                if code == EVENT_NONE {
-                    fail!("a wait returned no event");
-                }
-                self.observe(slot, code, payload.0, payload.1)
+                Event::WaitableSetWait(ready)
             }
-            Op::Poll => {
-                let at = self.at(slot)?;
-                let source = match code {
-                    EVENT_NONE => None,
-                    EVENT_STREAM_READ..=EVENT_FUTURE_WRITE => Some(end_name(slot, payload.0)),
-                    _ => Some(self.source(slot, code, payload.0)?.to_string()),
-                };
-                self.push(&at, Event::Poll(source))?;
-                if code == EVENT_NONE {
-                    return Ok(());
-                }
-                self.observe(slot, code, payload.0, payload.1)
-            }
-            _ => fail!("{:?} has no event hook", site.op),
-        }
+            (Op::Wait, None) => fail!("a wait returned no event"),
+            (Op::Poll, ready) => Event::WaitableSetPoll(ready),
+            (op, _) => fail!("{op:?} has no event hook"),
+        };
+        self.push_with(&at, with, event)
     }
 
     /// The guest got a stream or future event `code` on its end `index`: a copy ended with the
@@ -1173,13 +1209,18 @@ impl<C: Context> Runtime<C> {
         }
     }
 
-    /// The guest's thread `slot` got event `code` with payload `p1`, `p2`, by a wait, a poll or
-    /// a callback: a callback with no event resumes, and any other event is `Ready`.
-    fn observe(&mut self, slot: Slot, code: u32, p1: u32, p2: u32) -> Result<(), Error> {
-        let at = self.at(slot)?;
+    /// The event `code` with payload `p1`, `p2` that the guest's thread `slot` got by a wait, a
+    /// poll or a callback, none for `EVENT_NONE`, and the ends it meets, the line's `with`. A
+    /// subtask's event retires its label.
+    fn delivered(
+        &mut self,
+        slot: Slot,
+        code: u32,
+        p1: u32,
+        p2: u32,
+    ) -> Result<(Option<Ready>, Vec<String>), Error> {
         if code == EVENT_NONE {
-            self.push(&at, Event::Resume)?;
-            return Ok(());
+            return Ok((None, vec![]));
         }
         if let EVENT_STREAM_READ..=EVENT_FUTURE_WRITE = code {
             let ready = Ready {
@@ -1188,8 +1229,7 @@ impl<C: Context> Runtime<C> {
             };
             let stream = matches!(code, EVENT_STREAM_READ | EVENT_STREAM_WRITE);
             let write = matches!(code, EVENT_STREAM_WRITE | EVENT_FUTURE_WRITE);
-            let with = self.ends(stream, write);
-            return self.push_with(&at, with, Event::Ready(ready));
+            return Ok((Some(ready), self.ends(stream, write)));
         }
         let subtask = self.source(slot, code, p1)?;
         if p2 != RETURNED {
@@ -1202,18 +1242,15 @@ impl<C: Context> Runtime<C> {
             // No proxy sees a call between two instances of the guest.
             (false, _) => None,
         };
-        self.push(
-            &at,
-            Event::Ready(Ready {
-                source: subtask.to_string(),
-                event: WaitableEvent::Subtask(Returned {
-                    ret,
-                    time: call.time,
-                }),
+        let ready = Ready {
+            source: subtask.to_string(),
+            event: WaitableEvent::Subtask(Returned {
+                ret,
+                time: call.time,
             }),
-        )?;
+        };
         label::close(&mut self.ctx, &subtask)?;
-        Ok(())
+        Ok((Some(ready), vec![]))
     }
 }
 
@@ -1226,10 +1263,10 @@ fn end_name(slot: Slot, index: u32) -> String {
 }
 
 /// What a copy or cancel returned: `None` if BLOCKED, and else its count and copy result.
-fn copy_outcome(result: u64) -> Result<Option<StreamCopy>, Error> {
+fn copy_outcome(result: u64) -> Result<CopyReturn, Error> {
     match result {
-        BLOCKED => Ok(None),
-        packed => stream_copy(packed as u32).map(Some),
+        BLOCKED => Ok(CopyReturn::Blocked),
+        packed => stream_copy(packed as u32).map(CopyReturn::Copied),
     }
 }
 

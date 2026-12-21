@@ -91,6 +91,9 @@ impl exports::proxy::recorder::export_replay::Guest for Stub {
     fn export_ret(task: String) -> Option<String> {
         abi_proxy::component::replay_export_ret::<Io>(&task)
     }
+    fn host_dropped() {
+        abi_proxy::component::host_dropped::<Io>()
+    }
     fn finish() {
         abi_proxy::component::finish::<Io>()
     }

@@ -2,11 +2,11 @@
 //! relays of `assets/relay*.rs`, and the `ToProxy` and `Relate` of an end, which start one and
 //! label it. The relays are all the imports proxy's: the exports proxy hands its ends over
 //! through `proxy:conversion`.
-use super::util::{extract_arg_info, FullTypePath};
 use super::State;
+use super::util::{FullTypePath, extract_arg_info};
 use crate::Mode;
 use syn::visit_mut::VisitMut;
-use syn::{parse_quote, Item};
+use syn::{Item, parse_quote};
 
 impl State {
     /// Whether a stream or future end may cross the proxy.
@@ -198,7 +198,7 @@ impl State {
                     relay::Note::Done { end, count, items, result } => {
                         c::host_done::<Io>(end, count, items, result)
                     }
-                    relay::Note::Drop { end } => c::host_drop::<Io>(&end),
+                    relay::Note::Drop { end } => c::host_end_drop::<Io>(end),
                 }
             }
         }

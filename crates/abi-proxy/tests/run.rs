@@ -113,11 +113,7 @@ impl Context for Local {
         self.cursor().next_of(task).cloned()
     }
     fn step(&self, idle: bool) -> Result<Step, Error> {
-        let is_end = |h: &str| {
-            let label = h.strip_prefix('#').unwrap_or(h);
-            self.gamma.binding(label).is_some_and(|b| b.kind.has_ends())
-        };
-        self.cursor().step(idle, is_end).map_err(Error)
+        self.cursor().step(idle).map_err(Error)
     }
     fn finish(&self) -> Result<(), Error> {
         match &self.trace {
@@ -417,16 +413,12 @@ fn replay(
     Ok(results)
 }
 
-/// The lines of `task`, without it.
+/// The events of `task`'s lines: the guest's in it, and the host's `ExportRet` of it.
 fn of(lines: &[Line], task: &str) -> Vec<String> {
     lines
         .iter()
-        .filter(|l| l.task.as_deref() == Some(task))
-        .map(|l| {
-            let mut l = l.clone();
-            l.task = None;
-            trace::json(&l)
-        })
+        .filter(|l| l.thread() == Some(task) || l.host_object() == Some(task))
+        .map(|l| serde_json::to_string(&l.event).unwrap())
         .collect()
 }
 
@@ -457,11 +449,11 @@ fn overlapping_exports_record_their_own_turns() -> Result<()> {
             // At once: the result at the call site.
             r##"{"Call":{"subtask":"#subtask-1","method":"get","args":["1"]}}"##,
             r##"{"Ret":{"subtask":"#subtask-1","ret":"10","time":null}}"##,
-            // Pending: a poll misses, and a wait gets it.
+            // Pending: a poll gets nothing, and a stackful wait gets it.
             r##"{"Call":{"subtask":"#subtask-2","method":"get","args":["101"]}}"##,
-            r#"{"Poll":null}"#,
-            r#"{"Wait":null}"#,
-            r##"{"Ready":{"source":"#subtask-2","event":{"Subtask":{"ret":"1010","time":null}}}}"##,
+            r#"{"WaitableSetPoll":null}"#,
+            r##"{"WaitableSetWait":{"source":"#subtask-2","event":{"Subtask":{"ret":"1010","time":null}}}}"##,
+            r#"{"CallbackCode":"Exit"}"#,
             r#"{"ExportRet":{"ret":"1020","time":null}}"#,
         ]
     );
@@ -469,9 +461,10 @@ fn overlapping_exports_record_their_own_turns() -> Result<()> {
         of(&lines, "#task-3"),
         [
             r#"{"Export":{"method":"tick","args":["7"]}}"#,
-            r#"{"Yield":null}"#,
+            r#"{"CallbackCode":"Yield"}"#,
             // The callback, with no event.
-            r#"{"Resume":null}"#,
+            r#"{"Callback":null}"#,
+            r#"{"CallbackCode":"Exit"}"#,
             r#"{"ExportRet":{"ret":"8","time":null}}"#,
         ]
     );
@@ -480,9 +473,10 @@ fn overlapping_exports_record_their_own_turns() -> Result<()> {
         [
             r#"{"Export":{"method":"fetch","args":["5"]}}"#,
             r##"{"Call":{"subtask":"#subtask-5","method":"get","args":["105"]}}"##,
-            r#"{"Wait":null}"#,
+            r#"{"CallbackCode":"Wait"}"#,
             // The callback, with the subtask's return.
-            r##"{"Ready":{"source":"#subtask-5","event":{"Subtask":{"ret":"1050","time":null}}}}"##,
+            r##"{"Callback":{"source":"#subtask-5","event":{"Subtask":{"ret":"1050","time":null}}}}"##,
+            r#"{"CallbackCode":"Exit"}"#,
             r#"{"ExportRet":{"ret":"1050","time":null}}"#,
         ]
     );
@@ -493,22 +487,24 @@ fn overlapping_exports_record_their_own_turns() -> Result<()> {
             // A synchronous call: the result at the call site, after the caller blocked.
             r##"{"Call":{"subtask":"#subtask-6","method":"get","args":["103"]}}"##,
             r##"{"Ret":{"subtask":"#subtask-6","ret":"1030","time":null}}"##,
+            r#"{"CallbackCode":"Exit"}"#,
             r#"{"ExportRet":{"ret":"1030","time":null}}"#,
         ]
     );
     // Results are in the trace where the guest got them: the task-2 turn ran while task-1 waited,
     // and task-5's call blocked while the others ran.
     let at = |text| position(&lines, text);
-    assert!(at(r##"{"task":"#task-1","Wait":null}"##) < at(r##"{"task":"#task-2","Wait":null}"##));
     assert!(
-        at(r##"{"task":"#task-2","Wait":null}"##)
+        at(r##"{"side":{"Guest":"#task-2"},"WaitableSetPoll":null}"##)
             < at(
-                r##"{"task":"#task-1","Ready":{"source":"#subtask-2","event":{"Subtask":{"ret":"1010","time":null}}}}"##
+                r##"{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"#subtask-2","event":{"Subtask":{"ret":"1010","time":null}}}}"##
             )
     );
     assert!(
-        at(r##"{"task":"#task-4","Wait":null}"##)
-            < at(r##"{"task":"#task-5","Ret":{"subtask":"#subtask-6","ret":"1030","time":null}}"##)
+        at(r##"{"side":{"Guest":"#task-4"},"CallbackCode":"Wait"}"##)
+            < at(
+                r##"{"side":{"Guest":"#task-5"},"Ret":{"subtask":"#subtask-6","ret":"1030","time":null}}"##
+            )
     );
     // The trace reads back as written.
     assert_eq!(trace::parse(&trace::print(&lines)), lines);
@@ -549,7 +545,7 @@ fn a_replay_checks_the_export_s_result() -> Result<()> {
     let trace = tampered(|t| t.replace(r#""ret":"1010""#, r#""ret":"1011""#))?;
     let e = replay_error(&trace);
     assert!(
-        e.contains(r##"the trace has {"task":"#task-1","ExportRet":{"ret":"1020","time":null}}, but the run has {"task":"#task-1","ExportRet":{"ret":"1021","time":null}}"##),
+        e.contains(r##"the trace has {"side":{"Host":"#task-1"},"ExportRet":{"ret":"1020","time":null}}, but the run has {"side":{"Host":"#task-1"},"ExportRet":{"ret":"1021","time":null}}"##),
         "{e}"
     );
     Ok(())
@@ -559,15 +555,17 @@ fn a_replay_checks_the_export_s_result() -> Result<()> {
 fn a_replay_runs_to_the_end_of_the_trace() -> Result<()> {
     let mut trace = tampered(|t| t.replace("\"tick\"", "\"tock\""))?;
     trace.retain(|l| !matches!(&l.event, Event::Export(e) if e.method == "tock"));
-    trace.retain(|l| l.task.as_deref() != Some("#task-2"));
+    trace.retain(|l| l.thread() != Some("#task-2") && l.host_object() != Some("#task-2"));
     // The run ends where the trace does: a tick the trace lacks is never called.
     assert_eq!(replay(OVERLAP, replay_get, &trace)?, [1020, 1030]);
     // A trace with a line the run never reaches fails.
     let mut longer = trace.clone();
-    longer.push(Line::new(Some("#task-1".into()), Event::Yield));
+    longer.push(Line::guest("#task-1", Event::ThreadYield));
     let e = replay_error(&longer);
     assert!(
-        e.contains(r##"the run ended before the trace's {"task":"#task-1","Yield":null}"##),
+        e.contains(
+            r##"the run ended before the trace's {"side":{"Guest":"#task-1"},"ThreadYield":null}"##
+        ),
         "{e}"
     );
     Ok(())
@@ -581,13 +579,14 @@ fn a_call_between_instances_has_no_method() -> Result<()> {
     // before the callee's own lines.
     assert_eq!(
         trace::print(&lines),
-        r##"{"task":"#task-1","Export":{"method":"run","args":["41"]}}
-{"task":"#task-1","Call":{"subtask":"#subtask-1","method":null,"args":[]}}
-{"task":"#task-2","Yield":null}
-{"task":"#task-1","Wait":null}
-{"task":"#task-2","Resume":null}
-{"task":"#task-1","Ready":{"source":"#subtask-1","event":{"Subtask":{"ret":null,"time":null}}}}
-{"task":"#task-1","ExportRet":{"ret":"42","time":null}}
+        r##"{"side":{"Guest":"#task-1"},"Export":{"method":"run","args":["41"]}}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-1","method":null,"args":[]}}
+{"side":{"Guest":"#task-2"},"CallbackCode":"Yield"}
+{"side":{"Guest":"#task-2"},"Callback":null}
+{"side":{"Guest":"#task-2"},"CallbackCode":"Exit"}
+{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"#subtask-1","event":{"Subtask":{"ret":null,"time":null}}}}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Exit"}
+{"side":{"Host":"#task-1"},"ExportRet":{"ret":"42","time":null}}
 "##
     );
     assert_eq!(replay(CALL, |_| Ok(()), &lines)?, results);
@@ -651,16 +650,14 @@ mod runtime {
         r.before(1, 1, 9, 0, 0).unwrap();
         // The writer dropped its end after 1 more item.
         r.event(1, 1, 9, 2, (2, 1 << 4 | 1)).unwrap();
-        // A poll finds a future's read complete.
+        // A poll finds a future's read complete: its `Ready` alone.
         r.event(2, 1, 9, 4, (5, 0)).unwrap();
         assert_eq!(
-            json(r.ctx_mut().take_lines())[2..],
+            json(r.ctx_mut().take_lines())[1..],
             [
-                r##"{"task":"#task-1","Ready":{"source":"@0:2","event":{"StreamRead":{"count":3,"result":"Completed"}}}}"##,
-                r##"{"task":"#task-1","Wait":null}"##,
-                r##"{"task":"#task-1","Ready":{"source":"@0:2","event":{"StreamRead":{"count":1,"result":"Dropped"}}}}"##,
-                r##"{"task":"#task-1","Poll":"@0:5"}"##,
-                r##"{"task":"#task-1","Ready":{"source":"@0:5","event":{"FutureRead":"Completed"}}}"##,
+                r##"{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"@0:2","event":{"StreamRead":{"count":3,"result":"Completed"}}}}"##,
+                r##"{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"@0:2","event":{"StreamRead":{"count":1,"result":"Dropped"}}}}"##,
+                r##"{"side":{"Guest":"#task-1"},"WaitableSetPoll":{"source":"@0:5","event":{"FutureRead":"Completed"}}}"##,
             ]
         );
     }
@@ -687,12 +684,12 @@ mod runtime {
         r.after(LIFT, 1, 0, 0, 0, EXIT).unwrap();
         r.export_ret(&task, None, None).unwrap();
         assert_eq!(
-            json(r.ctx_mut().take_lines())[4..],
+            json(r.ctx_mut().take_lines())[3..],
             [
-                r##"{"task":"#task-1","Ready":{"source":"#subtask-1","event":{"Subtask":{"ret":"10","time":null}}}}"##,
-                r##"{"task":"#task-1","Wait":null}"##,
-                r##"{"task":"#task-1","Ready":{"source":"#subtask-2","event":{"Subtask":{"ret":"20","time":null}}}}"##,
-                r##"{"task":"#task-1","ExportRet":{"ret":null,"time":null}}"##,
+                r##"{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"#subtask-1","event":{"Subtask":{"ret":"10","time":null}}}}"##,
+                r##"{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"#subtask-2","event":{"Subtask":{"ret":"20","time":null}}}}"##,
+                r##"{"side":{"Guest":"#task-1"},"CallbackCode":"Exit"}"##,
+                r##"{"side":{"Host":"#task-1"},"ExportRet":{"ret":null,"time":null}}"##,
             ]
         );
         // Everything is closed, and the handles and the thread are free.
@@ -716,7 +713,7 @@ mod runtime {
             let source = format!("#subtask-{}", i + 1);
             assert_eq!(
                 delivered.event,
-                Event::Ready(Ready {
+                Event::WaitableSetWait(Ready {
                     source,
                     event: WaitableEvent::Subtask(Returned {
                         ret: Some(value.into()),

@@ -54,17 +54,11 @@ impl wp::Guest for Component {
         cursor(|c| c.next_of(&task).cloned())
     }
     fn next_step(idle: bool) -> Result<Step, String> {
-        cursor(|c| c.step(idle, is_end))
+        cursor(|c| c.step(idle))
     }
     fn finish() -> Result<(), String> {
         cursor(|c| c.finish())
     }
-}
-
-/// Whether the handle value `#L` is an end of a stream or future: Γ binds `L` at its kind.
-fn is_end(handle: &str) -> bool {
-    let label = handle.strip_prefix('#').unwrap_or(handle);
-    gamma::with(|g| g.binding(label).is_some_and(|b| b.kind.has_ends()))
 }
 
 // Γ, the one of the composition: the runtime's tasks and subtasks, and the resources of both

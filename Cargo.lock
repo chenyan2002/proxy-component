@@ -30,6 +30,7 @@ dependencies = [
  "futures",
  "futures-channel",
  "gamma",
+ "serde_json",
  "trace",
  "wasmtime",
  "wat",

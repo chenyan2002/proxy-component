@@ -126,17 +126,20 @@ impl State {
     /// Overrides wit-bindgen's `resource_from_raw_`, which the `[dtor]` of an exported resource
     /// calls, to record its drop before the actual drop. The drop is a Move to the owner by the
     /// side holding it: the guest in the imports component, the host in the exports component.
+    /// The host's runs the guest's destructor in a task of its own, which ends once it returns.
     pub fn generate_record_drop(&self, module_path: &[String], _resource: &str) -> syn::ImplItemFn {
         let is_export = !is_wrapped_module(&module_path[1]);
-        let (sender, report) = if is_export {
+        let (sender, report, dropped) = if is_export {
             (
                 quote! { Sender::Host },
                 quote! { proxy::recorder::export_record::host_drop(&wave) },
+                quote! { proxy::recorder::export_record::host_dropped() },
             )
         } else {
             (
                 quote! { Sender::Guest },
                 quote! { abi_proxy::component::guest_drop::<Io>(&wave) },
+                quote! {},
             )
         };
         parse_quote! {
@@ -146,6 +149,7 @@ impl State {
                     let wave = wasm_wave::to_string(&Relate::synth(&res, #sender)).unwrap();
                     #report;
                     drop(res);
+                    #dropped;
                 }
                 None
             }

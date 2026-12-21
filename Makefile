@@ -52,14 +52,14 @@ HTTP_OUT = target/http
 HTTP_HOST = 127.0.0.1
 HTTP_PORT = 18081
 # /echo is left out: it passes the request's trailers future back as the response's, so the
-# relay would read its own other end (see Limits in docs/p3-thin-abi.md). `wasmtime serve`
-# prefixes each line a request prints with `stdout [N] :: `, which the replay strips. The replay
-# may stop at /random, whose two events pending at one wait Wasmtime picks by its own state (see
+# relay would read its own other end (see Limits in docs/p3-thin-abi.md). `--no-logging-prefix`
+# keeps `wasmtime serve` from prefixing each line a request prints with `stdout [N] :: `. The
+# replay may stop at /random, whose two events pending at one wait Wasmtime picks by its own state (see
 # Limits in docs/p3-thin-abi.md).
 test-http:
 	mkdir -p $(HTTP_OUT)
 	$(INSTRUMENT) -m record tests/wasi_http_p3.wasm
-	wasmtime serve $(WASMTIME_FLAGS) -S p3=y,cli=y --addr $(HTTP_HOST):$(HTTP_PORT) composed.wasm > $(HTTP_OUT)/trace.out & echo $$! > $(HTTP_OUT)/serve.pid
+	wasmtime serve $(WASMTIME_FLAGS) -S p3=y,cli=y --no-logging-prefix --addr $(HTTP_HOST):$(HTTP_PORT) composed.wasm > $(HTTP_OUT)/trace.out & echo $$! > $(HTTP_OUT)/serve.pid
 	until nc -z $(HTTP_HOST) $(HTTP_PORT); do \
 		kill -0 $$(cat $(HTTP_OUT)/serve.pid) 2>/dev/null || exit 1; \
 		sleep 1; \
@@ -69,8 +69,7 @@ test-http:
 	curl -sf http://$(HTTP_HOST):$(HTTP_PORT)/random > /dev/null; \
 	status=$$?; kill $$(cat $(HTTP_OUT)/serve.pid); exit $$status
 	$(INSTRUMENT) -m replay tests/wasi_http_p3.wasm
-	sed 's/^stdout \[[0-9]*\] :: //' $(HTTP_OUT)/trace.out > $(HTTP_OUT)/trace.jsonl
-	$(WASMTIME) --invoke 'start()' composed.wasm < $(HTTP_OUT)/trace.jsonl
+	$(WASMTIME) --invoke 'start()' composed.wasm < $(HTTP_OUT)/trace.out
 
 # Records and replays the main component of tests/fixtures/proxy-run/guest, whose resources are
 # dropped by the guest and by the host, in a composition with a host and a driver (see compose.wac)
@@ -110,7 +109,7 @@ test-fixture:
 	! $(WASMTIME) --invoke 'start()' composed.wasm < $(FIXTURE_OUT)/swapped.out 2> $(FIXTURE_OUT)/swapped.err
 	grep -q '#counter-4 is bound at test:host/types@0.1.0.counter (the host.s), used at test:guest/tally@0.1.0.counter (the guest.s)' $(FIXTURE_OUT)/swapped.err
 	# A session moved back to the guest is no longer the host's to drop.
-	sed -e 's/{"HostDrop":"#session-1"}/{"HostDrop":"#session-3"}/' \
+	sed -e 's/"HostDrop":"#session-1"}/"HostDrop":"#session-3"}/' \
 	    $(FIXTURE_OUT)/trace.out > $(FIXTURE_OUT)/moved.out
 	! $(WASMTIME) --invoke 'start()' composed.wasm < $(FIXTURE_OUT)/moved.out 2> $(FIXTURE_OUT)/moved.err
 	grep -q '#session-3 is not bound' $(FIXTURE_OUT)/moved.err
@@ -143,43 +142,43 @@ test-p3-stream:
 	grep '^{' $(P3S_OUT)/record.out > $(P3S_OUT)/trace.out
 	# A stream the host makes: its relay's writes to the guest, which reads them, and its drop
 	grep -q '"Ret":{"subtask":"#subtask-1","ret":"#stream-1"' $(P3S_OUT)/trace.out
-	grep -q '{"HostWrite":{"end":"#stream-1","items":"\[1, 2, 3\]"}}' $(P3S_OUT)/trace.out
-	grep -q '"Ready":{"source":"@0:1","event":{"StreamRead":{"count":3,"result":"Completed"}}}' $(P3S_OUT)/trace.out
-	grep -q '{"HostDrop":"#stream-1"}' $(P3S_OUT)/trace.out
+	grep -q '{"side":{"Host":"#stream-1"},"HostWrite":{"items":"\[1, 2, 3\]"}}' $(P3S_OUT)/trace.out
+	grep -q '"WaitableSetWait":{"source":"@0:1","event":{"StreamRead":{"count":3,"result":"Completed"}}}' $(P3S_OUT)/trace.out
+	grep -q '{"side":{"Host":"#stream-1"},"HostDrop":null}' $(P3S_OUT)/trace.out
 	# The second stream's end gets the first one's handle
-	grep -q '{"HostWrite":{"end":"#stream-2","items":"\[1, 2, 3\]"}}' $(P3S_OUT)/trace.out
+	grep -q '{"side":{"Host":"#stream-2"},"HostWrite":{"items":"\[1, 2, 3\]"}}' $(P3S_OUT)/trace.out
 	# A stream the guest makes and sends: its relay reads the guest's writes, then its drop
 	grep -q '"args":\["#stream-3"\]' $(P3S_OUT)/trace.out
-	grep -q '{"HostDone":{"end":"#stream-3","count":4,"items":"\[1, 2, 3, 4\]","result":"Completed"}}' $(P3S_OUT)/trace.out
-	grep -q '{"HostDone":{"end":"#stream-3","count":0,"items":"\[\]","result":"Dropped"}}' $(P3S_OUT)/trace.out
+	grep -q '{"side":{"Host":"#stream-3"},"HostDone":{"count":4,"items":"\[1, 2, 3, 4\]","result":"Completed"}}' $(P3S_OUT)/trace.out
+	grep -q '{"side":{"Host":"#stream-3"},"HostDone":{"count":0,"items":"\[\]","result":"Dropped"}}' $(P3S_OUT)/trace.out
 	# The guest's own write, which blocks until the relay reads it, meets the stream it sent,
 	# the one stream whose writable end is in the guest
-	grep -q '{"task":"#task-2","with":\["#stream-3"\],"Write":{"end":"@0:2","len":4,"result":null}}' $(P3S_OUT)/trace.out
-	grep -q '{"task":"#task-2","with":\["#stream-3"\],"Ready":{"source":"@0:2","event":{"StreamWrite":{"count":4,"result":"Completed"}}}}' $(P3S_OUT)/trace.out
+	grep -q '{"side":{"Guest":"#task-2"},"with":\["#stream-3"\],"Write":{"end":"@0:2","len":4,"result":"Blocked"}}' $(P3S_OUT)/trace.out
+	grep -q '{"side":{"Guest":"#task-2"},"with":\["#stream-3"\],"WaitableSetWait":{"source":"@0:2","event":{"StreamWrite":{"count":4,"result":"Completed"}}}}' $(P3S_OUT)/trace.out
 	# A read of a future meets the futures alone
-	grep -q '{"task":"#task-3","with":\["#future-1"\],"Read":{"end":"@0:1","len":null,"result":null}}' $(P3S_OUT)/trace.out
+	grep -q '{"side":{"Guest":"#task-3"},"with":\["#future-1"\],"Read":{"end":"@0:1","len":null,"result":"Blocked"}}' $(P3S_OUT)/trace.out
 	# A future the host resolves
-	grep -q '{"HostWrite":{"end":"#future-1","items":"\[70\]"}}' $(P3S_OUT)/trace.out
+	grep -q '{"side":{"Host":"#future-1"},"HostWrite":{"items":"\[70\]"}}' $(P3S_OUT)/trace.out
 	# A stream the caller passes to an export, which the exports proxy hands to a relay
 	grep -q '"Export":{"method":"test:p3s/api.count","args":\["#stream-4"\]}' $(P3S_OUT)/trace.out
-	grep -q '{"HostWrite":{"end":"#stream-4","items":"\[1, 2, 3, 4, 5\]"}}' $(P3S_OUT)/trace.out
+	grep -q '{"side":{"Host":"#stream-4"},"HostWrite":{"items":"\[1, 2, 3, 4, 5\]"}}' $(P3S_OUT)/trace.out
 	$(INSTRUMENT) -m replay $(P3S_OUT)/guest.wasm
 	$(WASMTIME) --invoke 'start()' composed.wasm < $(P3S_OUT)/trace.out
 	# The host's writes are the guest's input ...
-	sed -e 's/{"HostWrite":{"end":"#stream-1","items":"\[1, 2, 3\]"}}/{"HostWrite":{"end":"#stream-1","items":"[1, 2, 4]"}}/' $(P3S_OUT)/trace.out > $(P3S_OUT)/write.out
+	sed -e 's/{"side":{"Host":"#stream-1"},"HostWrite":{"items":"\[1, 2, 3\]"}}/{"side":{"Host":"#stream-1"},"HostWrite":{"items":"[1, 2, 4]"}}/' $(P3S_OUT)/trace.out > $(P3S_OUT)/write.out
 	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3S_OUT)/write.out 2> $(P3S_OUT)/write.err
 	grep -qx 'expected 12, the guest sent 13' $(P3S_OUT)/write.err
 	# ... and what the host reads, and how many items the guest takes, are checked
 	sed -e 's/"items":"\[1, 2, 3, 4\]"/"items":"[1, 2, 3, 5]"/' $(P3S_OUT)/trace.out > $(P3S_OUT)/read.out
 	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3S_OUT)/read.out 2> $(P3S_OUT)/read.err
-	grep -q 'the run has {"HostDone":{"end":"#stream-3","count":4,"items":"\[1, 2, 3, 4\]"' $(P3S_OUT)/read.err
-	sed -e 's/"end":"#stream-1","count":3,/"end":"#stream-1","count":2,/' $(P3S_OUT)/trace.out > $(P3S_OUT)/count.out
+	grep -q 'the run has {"side":{"Host":"#stream-3"},"HostDone":{"count":4,"items":"\[1, 2, 3, 4\]"' $(P3S_OUT)/read.err
+	sed -e 's/{"side":{"Host":"#stream-1"},"HostDone":{"count":3,/{"side":{"Host":"#stream-1"},"HostDone":{"count":2,/' $(P3S_OUT)/trace.out > $(P3S_OUT)/count.out
 	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3S_OUT)/count.out 2> $(P3S_OUT)/count.err
-	grep -q 'the run has {"HostDone":{"end":"#stream-1","count":3,' $(P3S_OUT)/count.err
+	grep -q 'the run has {"side":{"Host":"#stream-1"},"HostDone":{"count":3,' $(P3S_OUT)/count.err
 	# ... and so is what the guest's own copies return
-	sed -e 's/"Write":{"end":"@0:2","len":4,"result":null}/"Write":{"end":"@0:2","len":4,"result":{"count":4,"result":"Completed"}}/' $(P3S_OUT)/trace.out > $(P3S_OUT)/copy.out
+	sed -e 's/"Write":{"end":"@0:2","len":4,"result":"Blocked"}/"Write":{"end":"@0:2","len":4,"result":{"Copied":{"count":4,"result":"Completed"}}}/' $(P3S_OUT)/trace.out > $(P3S_OUT)/copy.out
 	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3S_OUT)/copy.out 2> $(P3S_OUT)/copy.err
-	grep -q 'the run has {"task":"#task-2","Write":{"end":"@0:2","len":4,"result":null}}' $(P3S_OUT)/copy.err
+	grep -q 'the run has {"side":{"Guest":"#task-2"},"Write":{"end":"@0:2","len":4,"result":"Blocked"}}' $(P3S_OUT)/copy.err
 	# A replay takes the ends a line meets from the trace, and doesn't check them
 	sed -e 's/"with":\["#stream-3"\],"Write"/"with":["#stream-2"],"Write"/' $(P3S_OUT)/trace.out > $(P3S_OUT)/with.out
 	$(WASMTIME) --invoke 'start()' composed.wasm < $(P3S_OUT)/with.out
@@ -200,9 +199,12 @@ test-p3:
 	grep '^{' $(P3_OUT)/record.out > $(P3_OUT)/trace.out
 	# A result at once, one delivered by a wait, one the caller blocked for, and a poll that hits
 	grep -q '"Ret":{"subtask":"#subtask-1","ret":"10","time":[0-9a-z]*}' $(P3_OUT)/trace.out
-	grep -q '"Ready":{"source":"#subtask-2","event":{"Subtask":{"ret":"1010","time":[0-9a-z]*}}}' $(P3_OUT)/trace.out
+	grep -q '"WaitableSetWait":{"source":"#subtask-2","event":{"Subtask":{"ret":"1010","time":[0-9a-z]*}}}' $(P3_OUT)/trace.out
 	grep -q '"Ret":{"subtask":"#subtask-6","ret":"1030","time":[0-9a-z]*}' $(P3_OUT)/trace.out
-	grep -q '"Poll":"#subtask-7"' $(P3_OUT)/trace.out
+	grep -q '"WaitableSetPoll":{"source":"#subtask-7"' $(P3_OUT)/trace.out
+	# A callback-lifted task's wait: its callback code, then the callback with the event
+	grep -q '"CallbackCode":"Wait"' $(P3_OUT)/trace.out
+	grep -q '"Callback":{"source":"#subtask-5"' $(P3_OUT)/trace.out
 	# The host's counter given to an export, lent on to an import, and dropped by the guest
 	grep -q '"Export":{"method":"test:p3/api.keep","args":\["#counter-1"\]}' $(P3_OUT)/trace.out
 	grep -q '"method":"test:p3/host.read","args":\["#borrow-counter-1"\]' $(P3_OUT)/trace.out
@@ -221,15 +223,15 @@ test-p3:
 	grep -qx 'expected 1020, the guest sent 1021' $(P3_OUT)/ret.err
 	# A trace with a line the run never reaches fails
 	cp $(P3_OUT)/trace.out $(P3_OUT)/longer.out
-	echo '{"task":"#task-1","Yield":null}' >> $(P3_OUT)/longer.out
+	echo '{"side":{"Guest":"#task-1"},"ThreadYield":null}' >> $(P3_OUT)/longer.out
 	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3_OUT)/longer.out 2> $(P3_OUT)/longer.err
-	grep -q 'the run ended before the trace.s {"task":"#task-1","Yield":null}' $(P3_OUT)/longer.err
+	grep -q 'the run ended before the trace.s {"side":{"Guest":"#task-1"},"ThreadYield":null}' $(P3_OUT)/longer.err
 	# Overlapping exports lent a borrow: #c is lent to task 1 and, once task 1 has returned, to
 	# task 3, while #d is lent to task 2
 	$(WASMTIME) --invoke 'start()' composed.wasm < $(P3)/lend.trace
 	# Lending #c to task 3 before task 1 has returned fails
-	sed -e '7,8d' $(P3)/lend.trace > $(P3_OUT)/twice.trace
-	sed -n '7,8p' $(P3)/lend.trace >> $(P3_OUT)/twice.trace
+	sed -e '5,7d' $(P3)/lend.trace > $(P3_OUT)/twice.trace
+	sed -n '5,7p' $(P3)/lend.trace >> $(P3_OUT)/twice.trace
 	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3_OUT)/twice.trace 2> $(P3_OUT)/twice.err
 	grep -q '#c is already bound' $(P3_OUT)/twice.err
 

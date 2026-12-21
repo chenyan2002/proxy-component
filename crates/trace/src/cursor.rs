@@ -12,13 +12,16 @@ fn untimed(line: &Line) -> Line {
     let mut line = line.clone();
     line.with.clear();
     match &mut line.event {
-        Event::ExportRet(ExportRet { time, .. })
-        | Event::Ret(Ret { time, .. })
-        | Event::Ready(Ready {
-            event: WaitableEvent::Subtask(Returned { time, .. }),
-            ..
-        }) => *time = None,
-        _ => {}
+        Event::ExportRet(ExportRet { time, .. }) | Event::Ret(Ret { time, .. }) => *time = None,
+        event => {
+            if let Some(Ready {
+                event: WaitableEvent::Subtask(Returned { time, .. }),
+                ..
+            }) = event.ready_mut()
+            {
+                *time = None
+            }
+        }
     }
     line
 }
@@ -56,16 +59,25 @@ impl Cursor {
         self.head().map(|i| &self.lines[i])
     }
 
+    /// The index of the next line of `task`, e.g. `#task-1`: the guest's on its implicit
+    /// thread, or the host's `ExportRet` of it.
+    fn of(&self, task: &str) -> Option<usize> {
+        let task = Some(task);
+        self.lines
+            .iter()
+            .position(|l| l.thread() == task || l.host_object() == task)
+    }
+
     /// The next line of `task`, e.g. `#task-1`.
     pub fn next_of(&self, task: &str) -> Option<&Line> {
-        self.lines.iter().find(|l| l.task.as_deref() == Some(task))
+        self.of(task).map(|i| &self.lines[i])
     }
 
     /// Checks a line the run would write against the trace, and consumes the trace's: an
     /// `ExportRet` against its task's next line, the others against the guest's next line.
     pub fn push(&mut self, line: &Line) -> Result<(), String> {
-        let i = match line.event {
-            Event::ExportRet(_) => self.lines.iter().position(|l| l.task == line.task),
+        let i = match (&line.event, line.host_object()) {
+            (Event::ExportRet(_), Some(task)) => self.of(task),
             _ => self.head(),
         };
         match i {
@@ -98,40 +110,24 @@ impl Cursor {
 
     /// Rule 2, at the end of a turn: what the trace's next line has the host do, given whether
     /// the guest is `idle`: no task is live or about to enter, and no call waits for the trace.
-    /// `is_end` tells a host drop's handle value of a stream's or future's end, by Γ's kind of
-    /// its label, from a resource's.
-    pub fn step(&self, idle: bool, is_end: impl Fn(&str) -> bool) -> Result<Step, String> {
+    pub fn step(&self, idle: bool) -> Result<Step, String> {
         let Some(i) = self.head() else {
             return Ok(Step::End);
         };
         let line = &self.lines[i];
-        let is_host = matches!(
-            line.event,
-            Event::Export(_)
-                | Event::HostDrop(_)
-                | Event::HostWrite(_)
-                | Event::HostRead(_)
-                | Event::HostDone(_)
-        );
-        if idle && !is_host {
+        // `head` skips the host's `ExportRet`s, so a host line here is one of an end's.
+        if line.host_object().is_some() {
+            return Ok(Step::HostEnd(line.clone()));
+        }
+        let exports = matches!(line.event, Event::Export(_) | Event::HostDrop(_));
+        if idle && !exports {
             return Ok(Step::End);
         }
+        if let Some(ready) = line.event.ready() {
+            return Ok(resolve(ready));
+        }
         Ok(match &line.event {
-            Event::HostWrite(_) | Event::HostRead(_) | Event::HostDone(_) => {
-                Step::HostEnd(line.event.clone())
-            }
-            Event::HostDrop(end) if is_end(end) => Step::HostEnd(line.event.clone()),
             Event::Export(_) | Event::HostDrop(_) if self.ready(i) => Step::Host(line.clone()),
-            // A poll hit: its event must be pending before the poll.
-            Event::Poll(Some(source)) => match self.lines.get(i + 1).map(|l| &l.event) {
-                Some(Event::Ready(ready)) if ready.source == *source => resolve(ready),
-                _ => {
-                    return Err(format!(
-                        "the trace's poll of {source} is not followed by its event"
-                    ));
-                }
-            },
-            Event::Ready(ready) => resolve(ready),
             // A call its caller blocks in.
             Event::Ret(ret) => Step::Resolve(ret.clone()),
             _ => Step::None,

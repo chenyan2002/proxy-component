@@ -106,6 +106,9 @@ impl exports::proxy::recorder::export_record::Guest for Stub {
     fn host_drop(handle: String) {
         abi_proxy::component::host_drop::<Io>(&handle)
     }
+    fn host_dropped() {
+        abi_proxy::component::host_dropped::<Io>()
+    }
 }
 impl exports::wrapped_test::p3::host::Guest for Stub {
     type Counter = test::p3::host::Counter;

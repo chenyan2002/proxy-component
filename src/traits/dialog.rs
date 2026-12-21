@@ -98,18 +98,19 @@ impl Trait for DialogTrait {
         let enum_name = make_path(module_path, &enum_item.ident.to_string());
         let (impl_generics, ty_generics, where_clause) = enum_item.generics.split_for_impl();
         let cases = &wit.members;
-        let arms = enum_item
-            .variants
-            .iter()
-            .enumerate()
-            .map(|(idx, variant)| match &variant.fields {
-                syn::Fields::Unit => quote! { #idx => None },
-                syn::Fields::Unnamed(f) => {
-                    let ty = &f.unnamed.first().unwrap().ty;
-                    quote! { #idx => Some(<#ty as Dialog>::read_value(dep + 1, used)?) }
-                }
-                syn::Fields::Named(_) => unreachable!(),
-            });
+        let arms =
+            enum_item
+                .variants
+                .iter()
+                .enumerate()
+                .map(|(idx, variant)| match &variant.fields {
+                    syn::Fields::Unit => quote! { #idx => None },
+                    syn::Fields::Unnamed(f) => {
+                        let ty = &f.unnamed.first().unwrap().ty;
+                        quote! { #idx => Some(<#ty as Dialog>::read_value(dep + 1, used)?) }
+                    }
+                    syn::Fields::Named(_) => unreachable!(),
+                });
         let enum_wit_name = &wit.qualified_name;
         vec![parse_quote! {
             impl #impl_generics Dialog for #enum_name #ty_generics #where_clause {

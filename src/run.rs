@@ -56,7 +56,9 @@ impl debug_bindings::proxy::util::debug::Host for State {
     fn exit(&mut self, code: i32) -> wasmtime::Result<()> {
         // `wasi:cli/exit` doesn't return: trap, which `run` treats as the exit.
         self.exit_called = true;
-        Err(wasmtime::Error::msg(format!("the guest exited with {code}")))
+        Err(wasmtime::Error::msg(format!(
+            "the guest exited with {code}"
+        )))
     }
 }
 

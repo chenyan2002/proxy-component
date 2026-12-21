@@ -82,18 +82,19 @@ impl Trait for FuzzTrait {
     fn enum_trait(&self, module_path: &[String], enum_item: &ItemEnum, wit: &WitType) -> Vec<Item> {
         let enum_name = make_path(module_path, &enum_item.ident.to_string());
         let (impl_generics, ty_generics, where_clause) = enum_item.generics.split_for_impl();
-        let arms = enum_item
-            .variants
-            .iter()
-            .enumerate()
-            .map(|(idx, variant)| match &variant.fields {
-                syn::Fields::Unit => quote! { #idx => None },
-                syn::Fields::Unnamed(f) => {
-                    let ty = &f.unnamed.first().unwrap().ty;
-                    quote! { #idx => Some(<#ty as Generate>::generate(g)?) }
-                }
-                syn::Fields::Named(_) => unreachable!(),
-            });
+        let arms =
+            enum_item
+                .variants
+                .iter()
+                .enumerate()
+                .map(|(idx, variant)| match &variant.fields {
+                    syn::Fields::Unit => quote! { #idx => None },
+                    syn::Fields::Unnamed(f) => {
+                        let ty = &f.unnamed.first().unwrap().ty;
+                        quote! { #idx => Some(<#ty as Generate>::generate(g)?) }
+                    }
+                    syn::Fields::Named(_) => unreachable!(),
+                });
         let cases = &wit.members;
         let n = enum_item.variants.len();
         vec![parse_quote! {

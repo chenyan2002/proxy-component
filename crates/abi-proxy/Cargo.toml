@@ -12,6 +12,7 @@ trace = { path = "../trace", default-features = false }
 wit-bindgen.workspace = true
 
 [dev-dependencies]
+serde_json.workspace = true
 # The tests run Γ and the cursor in-process.
 gamma = { path = "../gamma" }
 trace = { path = "../trace" }

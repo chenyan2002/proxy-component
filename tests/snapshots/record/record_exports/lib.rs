@@ -220,6 +220,7 @@ impl exports::test::guest::api::GuestSession for wrapped_test::guest::api::Sessi
             let wave = wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap();
             proxy::recorder::export_record::host_drop(&wave);
             drop(res);
+            proxy::recorder::export_record::host_dropped();
         }
         None
     }
@@ -283,6 +284,7 @@ impl exports::test::guest::tally::GuestCounter for wrapped_test::guest::tally::C
             let wave = wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap();
             proxy::recorder::export_record::host_drop(&wave);
             drop(res);
+            proxy::recorder::export_record::host_dropped();
         }
         None
     }

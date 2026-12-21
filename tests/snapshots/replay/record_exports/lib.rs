@@ -314,20 +314,26 @@ impl exports::proxy::recorder::start::Guest for Stub {
                     calls.push(wit_bindgen::spawn_local(__call(call)))
                 }
                 ExportEvent::Drop(__handle) => {
-                    let (__ty, __id) = __gamma::take(
-                        &__parse(&Type::handle("resource"), &__handle).unwrap_handle(),
-                    );
-                    match __ty.name.as_str() {
-                        "test:guest/api@0.1.0.session" => {
-                            drop(unsafe { test::guest::api::Session::from_handle(__id) })
+                    {
+                        let (__ty, __id) = __gamma::take(
+                            &__parse(&Type::handle("resource"), &__handle)
+                                .unwrap_handle(),
+                        );
+                        match __ty.name.as_str() {
+                            "test:guest/api@0.1.0.session" => {
+                                drop(unsafe {
+                                    test::guest::api::Session::from_handle(__id)
+                                })
+                            }
+                            "test:guest/tally@0.1.0.counter" => {
+                                drop(unsafe {
+                                    test::guest::tally::Counter::from_handle(__id)
+                                })
+                            }
+                            _ => unreachable!(),
                         }
-                        "test:guest/tally@0.1.0.counter" => {
-                            drop(unsafe {
-                                test::guest::tally::Counter::from_handle(__id)
-                            })
-                        }
-                        _ => unreachable!(),
-                    }
+                    };
+                    proxy::recorder::export_replay::host_dropped();
                 }
             }
         }

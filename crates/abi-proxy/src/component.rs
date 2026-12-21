@@ -303,30 +303,42 @@ pub fn host_drop<H: Host>(handle: &str) {
     with::<H, _>(|rt| rt.host_drop(handle.to_string()))
 }
 
+/// The host's drop of a guest resource returned: its destructor has run.
+pub fn host_dropped<H: Host>() {
+    with::<H, _>(|rt| rt.host_dropped())
+}
+
 // The host's side of a stream or future, from the relays (see `docs/p3-thin-abi.md`,
 // "Recording"), which play the host's end of every one the guest shares.
 
 /// The host starts writing `items`, a WAVE list, to the guest's end `end`.
 pub fn host_write<H: Host>(end: String, items: String) {
-    with::<H, _>(|rt| rt.host_copy(Event::HostWrite(HostWrite { end, items })))
+    with::<H, _>(|rt| rt.host_copy(end, Event::HostWrite(HostWrite { items })))
 }
 
 /// The host starts reading up to `capacity` items from the guest's end `end`.
 pub fn host_read<H: Host>(end: String, capacity: u32) {
-    with::<H, _>(|rt| rt.host_copy(Event::HostRead(HostRead { end, capacity })))
+    with::<H, _>(|rt| rt.host_copy(end, Event::HostRead(HostRead { capacity })))
 }
 
 /// The host's operation on `end` completed with the copy result `result`.
 pub fn host_done<H: Host>(end: String, count: u32, items: Option<String>, result: u32) {
     with::<H, _>(|rt| {
         let result = crate::copy_result(result)?;
-        rt.host_copy(Event::HostDone(HostDone {
+        rt.host_copy(
             end,
-            count,
-            items,
-            result,
-        }))
+            Event::HostDone(HostDone {
+                count,
+                items,
+                result,
+            }),
+        )
     })
+}
+
+/// The host drops its end `end`.
+pub fn host_end_drop<H: Host>(end: String) {
+    with::<H, _>(|rt| rt.host_copy(end, Event::HostDrop(None)))
 }
 
 /// Replay: `mock` is the host's end of the stream or future `end` that crosses now, e.g.
