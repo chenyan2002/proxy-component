@@ -92,7 +92,7 @@ impl State {
                             task: export.task,
                             method: export.method,
                             args: export.args,
-                            ret: export.ret,
+                            expected_ret: export.expected_ret,
                         }),
                         abi_proxy::ExportEvent::Drop(handle) => ExportEvent::Drop(handle),
                     })

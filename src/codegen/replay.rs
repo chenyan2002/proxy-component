@@ -176,7 +176,7 @@ impl State {
             let relate_ret = if has_ret {
                 quote! {
                     let res = #func(#(#call_params),*)#await_;
-                    let __wave = ret.unwrap_or_else(|| {
+                    let __wave = expected_ret.unwrap_or_else(|| {
                         __fail(format!("{} returns a value, the trace has none", #display_name))
                     });
                     __check_ret(&res, &__wave);
@@ -185,7 +185,7 @@ impl State {
             } else {
                 quote! {
                     #func(#(#call_params),*)#await_;
-                    if let Some(wave) = ret {
+                    if let Some(wave) = expected_ret {
                         __fail(format!("{} returns nothing, the trace has {wave}", #display_name));
                     }
                     proxy::recorder::export_replay::export_ret(&task);
@@ -235,7 +235,7 @@ impl State {
             #sig {
                 use proxy::recorder::export_replay::{ExportCall, ExportEvent};
                 async fn __call(call: ExportCall) {
-                    let ExportCall { task, method, args, ret } = call;
+                    let ExportCall { task, method, args, expected_ret } = call;
                     match method.as_str() {
                         #(#arms)*
                         _ => __fail(format!("the trace calls {method}, which the guest doesn't export")),

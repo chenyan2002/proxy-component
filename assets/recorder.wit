@@ -196,8 +196,13 @@ interface export-record {
 /// The exports proxy's replay: it does what the trace has the host do.
 interface export-replay {
   /// An export the trace calls: its task's label, the method, its arguments, and the result the
-  /// trace has it return, for the exports proxy to check the guest's against.
-  record export-call { task: string, method: string, args: list<string>, ret: option<string> }
+  /// trace has it return, for the exports proxy to check the guest's against once it returns.
+  record export-call {
+    task: string,
+    method: string,
+    args: list<string>,
+    expected-ret: option<string>,
+  }
   /// What the host does next.
   variant export-event {
     /// Call an export.
@@ -209,7 +214,7 @@ interface export-replay {
   /// has no more guest lines, or no run could reach them.
   next-export: async func() -> option<export-event>;
   /// The export of `task` returned to the exports proxy, which checked its result against the
-  /// call's `ret`. The check made the mocks of the ends in it, for the host's lines on them,
+  /// call's `expected-ret`. The check made the mocks of the ends in it, for the host's lines on them,
   /// which follow the return.
   export-ret: func(task: string);
   /// The drop `next-export` gave returned: its destructor has run.

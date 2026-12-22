@@ -29,9 +29,8 @@ build-components:
 	cargo build -p recorder --target wasm32-wasip2 --release --features recorder/fastly,recorder/one-byte-page --target-dir target/fastly
 	cp target/fastly/wasm32-wasip2/release/recorder.wasm assets/recorder.fastly.one_byte_page.wasm
 
-# test-http is not in the list until streams and futures are replayed, nor test-fuzz and
-# test-dialog until fuzz and dialog run on the runtime.
-test: test-cargo test-fixture test-p3 test-p3-stream
+# test-fuzz and test-dialog are not in the list until fuzz and dialog run on the runtime.
+test: test-cargo test-fixture test-p3 test-p3-stream test-http
 
 # Snapshot tests of the generated sources
 test-cargo:

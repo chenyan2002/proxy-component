@@ -217,8 +217,9 @@ pub struct Export {
     pub task: String,
     pub method: String,
     pub args: Vec<String>,
-    /// In a replay, the trace's result, for the exports proxy to check the guest's against.
-    pub ret: Option<String>,
+    /// In a replay, the trace's result, for the exports proxy to check the guest's against once
+    /// the export returns.
+    pub expected_ret: Option<String>,
 }
 
 /// What the exports proxy does next in a replay.
@@ -766,7 +767,7 @@ impl<C: Context> Runtime<C> {
             task: task.as_str().to_string(),
             method: method.clone(),
             args: args.clone(),
-            ret: None,
+            expected_ret: None,
         };
         let at = At {
             task: Some(task.clone()),
@@ -822,7 +823,7 @@ impl<C: Context> Runtime<C> {
             Event::Export(ExportCall { method, args }) => {
                 let task = label::open(&mut self.ctx, label.as_deref(), None)?;
                 let mut export = self.enter(task, method, args)?;
-                export.ret = self.trace_ret(&export.task)?;
+                export.expected_ret = self.trace_ret(&export.task)?;
                 Ok(ExportEvent::Call(export))
             }
             Event::HostDrop(Some(handle)) => {
@@ -883,7 +884,7 @@ impl<C: Context> Runtime<C> {
     }
 
     /// In a replay, the export of `task` returned to the exports proxy, which checked its result
-    /// against the trace's, from [`Export::ret`]. The check made the mocks of the ends in it, so
+    /// against the trace's, from [`Export::expected_ret`]. The check made the mocks of the ends in it, so
     /// the host's lines on them may run now.
     pub fn replay_export_ret(&mut self, task: &str) -> Result<(), Error> {
         assert!(self.replay, "only a replay answers from the trace");

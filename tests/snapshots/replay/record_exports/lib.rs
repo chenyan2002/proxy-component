@@ -31,7 +31,7 @@ impl exports::proxy::recorder::start::Guest for Stub {
     async fn start() -> () {
         use proxy::recorder::export_replay::{ExportCall, ExportEvent};
         async fn __call(call: ExportCall) {
-            let ExportCall { task, method, args, ret } = call;
+            let ExportCall { task, method, args, expected_ret } = call;
             match method.as_str() {
                 "test:guest/api@0.1.0.run" => {
                     if args.len() != 2usize {
@@ -57,7 +57,7 @@ impl exports::proxy::recorder::start::Guest for Stub {
                     );
                     __set_scope(None);
                     let res = test::guest::api::run(&p, c);
-                    let __wave = ret
+                    let __wave = expected_ret
                         .unwrap_or_else(|| {
                             __fail(
                                 format!(
@@ -87,7 +87,7 @@ impl exports::proxy::recorder::start::Guest for Stub {
                     );
                     __set_scope(None);
                     let res = test::guest::api::classify(&s);
-                    let __wave = ret
+                    let __wave = expected_ret
                         .unwrap_or_else(|| {
                             __fail(
                                 format!(
@@ -117,7 +117,7 @@ impl exports::proxy::recorder::start::Guest for Stub {
                     );
                     __set_scope(None);
                     let res = test::guest::api::begin(c);
-                    let __wave = ret
+                    let __wave = expected_ret
                         .unwrap_or_else(|| {
                             __fail(
                                 format!(
@@ -148,7 +148,7 @@ impl exports::proxy::recorder::start::Guest for Stub {
                     );
                     __set_scope(None);
                     let res = test::guest::api::end(s);
-                    let __wave = ret
+                    let __wave = expected_ret
                         .unwrap_or_else(|| {
                             __fail(
                                 format!(
@@ -178,7 +178,7 @@ impl exports::proxy::recorder::start::Guest for Stub {
                     );
                     __set_scope(None);
                     let res = test::guest::api::peek(s);
-                    let __wave = ret
+                    let __wave = expected_ret
                         .unwrap_or_else(|| {
                             __fail(
                                 format!(
@@ -205,7 +205,7 @@ impl exports::proxy::recorder::start::Guest for Stub {
                     );
                     __set_scope(None);
                     let res = test::guest::api::Session::new(&name);
-                    let __wave = ret
+                    let __wave = expected_ret
                         .unwrap_or_else(|| {
                             __fail(
                                 format!(
@@ -236,7 +236,7 @@ impl exports::proxy::recorder::start::Guest for Stub {
                     );
                     __set_scope(None);
                     let res = test::guest::api::Session::name(self_);
-                    let __wave = ret
+                    let __wave = expected_ret
                         .unwrap_or_else(|| {
                             __fail(
                                 format!(
@@ -263,7 +263,7 @@ impl exports::proxy::recorder::start::Guest for Stub {
                     );
                     __set_scope(None);
                     let res = test::guest::tally::Counter::new(start);
-                    let __wave = ret
+                    let __wave = expected_ret
                         .unwrap_or_else(|| {
                             __fail(
                                 format!(
@@ -294,7 +294,7 @@ impl exports::proxy::recorder::start::Guest for Stub {
                     );
                     __set_scope(None);
                     let res = test::guest::tally::Counter::get(self_);
-                    let __wave = ret
+                    let __wave = expected_ret
                         .unwrap_or_else(|| {
                             __fail(
                                 format!(

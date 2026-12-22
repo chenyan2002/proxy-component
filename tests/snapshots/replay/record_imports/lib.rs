@@ -82,7 +82,7 @@ impl exports::proxy::recorder::export_replay::Guest for Stub {
                         task: export.task,
                         method: export.method,
                         args: export.args,
-                        ret: export.ret,
+                        expected_ret: export.expected_ret,
                     })
                 }
                 abi_proxy::ExportEvent::Drop(handle) => ExportEvent::Drop(handle),

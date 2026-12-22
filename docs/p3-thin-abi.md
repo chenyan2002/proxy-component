@@ -639,7 +639,7 @@ What is deliberately no edge:
   from a mock that the exports proxy makes only when it checks the result. The record's
   exports proxy converts the result before it reports the return, so the relays the
   conversion starts give the runtime the ends (`handed`). A replay's exports proxy gets the
-  trace's result with the call (`export-call.ret`), checks the guest's against it, which makes
+  trace's result with the call (`export-call.expected-ret`), checks the guest's against it, which makes
   the mocks, and only then reports the return (`export-ret`), when the host's lines on them may
   run.
 - **The guest's drop of an end.** The guest sees nothing by it. It must have cancelled or
@@ -656,7 +656,7 @@ never needs to reorder, since the run drives them. And an ambiguous handle adds 
 can leave two events pending as today. What the trace still lacks is unrelated to the order
 and belongs to step 4: the host cancelling an export, and the result of `subtask.cancel`.
 
-The end of `tests/trace.out` (`/wait?ms=250`) in this format, with the guest's two writes where
+The end of a trace of `tests/wasi_http_p3.wasm`'s `/wait?ms=250` in this format, with the guest's two writes where
 they presumably fell:
 
 ```jsonl
@@ -792,19 +792,21 @@ What this changes elsewhere:
     yielded. The host's call enters the guest at once, a replay's goes through the exports
     proxy first, so the ready task runs before it. `tests/fixtures/p3/driver.wat` calls its
     yielding export last for this reason.
-  - Two events pending at one wait. Wasmtime 51 picks the waitable of the lowest index in the
-    store's table (`WaitableSet::ready` is a `BTreeSet`), neither the guest's handle order nor
-    the order the events became pending (S9). The mocks run every host line before the wait,
-    so both are pending, and the mocks' indices differ from the relays'.
-    `tests/wasi_http_p3.wasm`'s `/random` has its body's stream and trailers' future pending
-    at one wait.
+  - Two events pending at one wait that the host did not make, e.g. on two streams the guest
+    holds both ends of. Wasmtime 51 picks the waitable of the lowest index in the store's table
+    (`WaitableSet::ready` is a `BTreeSet`), neither the guest's handle order nor the order the
+    events became pending (S9). Events the host's ends make are not affected: a replay makes
+    them pending one at a time (see [The trace as a DAG](#the-trace-as-a-dag)), even where the
+    record had two pending at one wait. In a record of `tests/wasi_http_p3.wasm`'s `/random`,
+    the body's stream and the trailers' future are both pending at one wait; its replay runs
+    the future's host lines only after the stream's event, so that wait has one. An ambiguous
+    handle's extra edges can still leave two pending in a replay.
 
   Fixes, none built:
-  - DAG replay (see [The trace as a DAG](#the-trace-as-a-dag)): the replay does a host line
-    only when the guest's next line follows from it, so at most one host-made event is pending
-    at a wait. It fixes the second case when the host's ends make the events, as in `/random`
-    and `tests/trace.out`. It does not fix the export case, nor events on streams the guest
-    holds both ends of: the host makes neither ready.
+  - DAG replay, built (see [The trace as a DAG](#the-trace-as-a-dag)): the replay does a host
+    line only when the guest's next line follows from it, so at most one host-made event is
+    pending at a wait. That is why the second case is only the events the host does not make.
+    It does not fix the export case either: the host makes neither ready.
   - Spec: in a deterministic profile, pick by the instance's own handle order, not the
     store's. That fixes pending events and ready threads, not the export case, whose ready set
     differs.
@@ -1182,8 +1184,8 @@ writes to `sum`; a `future<u32>`; and an export that reads a stream its caller m
 exports proxy hands to the imports proxy's relay. `make test-p3-stream`, in `make test`, records it and checks the driver's
 results and the relays' lines, then replays it with no host, and checks that edited items or
 counts fail. `tests/wasi_http_p3.wasm` records too, but for `/echo`, a loopback (see
-[Limits](#limits)), and replays two of its three requests: `/random` has two events pending at
-one wait, which Wasmtime picks another of (see [Limits](#limits)).
+[Limits](#limits)), and replays all three of its requests: `/random`, which has two events
+pending at one wait, since the DAG replay (step 6), and `make test-http` is in `make test`.
 
 *Done when* `make test-p3` covers a `stream<u8>`, a `future<u32>`, a `stream<stream<u8>>`, a
 future whose payload carries a resource, ends passed both ways, a guest-made stream, a dropped
@@ -1258,9 +1260,12 @@ keeps `make test` passing, and the format steps (a to c) keep today's linear cur
   channel. An `ExportRet` that hands the host a stream or future meets it in its `with`, so the
   host's lines on it wait for the return as well: `make test-p3-stream`'s `produce` returns a
   stream that the guest writes after returning.
-- **f. HTTP.** `make test-http` records and replays `/random` and `/wait?ms=250`
-  (`tests/trace.out`, re-recorded), and joins `make test`. The Limits entry and "Trace format"
-  describe the new format, and this section becomes the trace's.
+- **f. HTTP.** `make test-http` records and replays `/random` and `/wait`, and joins
+  `make test`. The Limits entry and "Trace format" describe the new format, and this section
+  becomes the trace's.
+  *Done.* `make test-http` replays its three requests and is in `make test`. The Limits entry
+  keeps the picks the DAG replay does not remove: an export called while another task is
+  ready, and events the host does not make.
 - **g. Maybe: no `HostDone` of a write**, once the guest's `Read` lines carry its count, if a
   write the guest never reads still checks.
 
