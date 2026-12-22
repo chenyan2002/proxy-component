@@ -299,7 +299,6 @@ const CALL_LOG: &str = "
     callback@1 before t1 0 0 0
     callback@1 after t1 0 0 0 -> 0x0
     waitable-set.wait event t1 set=2 code=1 1 2
-    subtask.drop before t1 1 0 0
     lift after t1 0 0 0 -> 0x0
 ";
 
@@ -330,7 +329,6 @@ fn each_instance_of_a_definition_gets_its_own_sites() -> Result<()> {
         [
             (0, 0, "lower"),
             (0, 0, "waitable-set.wait"),
-            (0, 0, "subtask.drop"),
             (0, 0, "lift"),
             (1, 1, "lift"),
             (1, 1, "callback"),
@@ -370,10 +368,7 @@ fn instances_nested_twice_add_their_bases() -> Result<()> {
         .iter()
         .map(|s| (s.instance, s.definition))
         .collect();
-    assert_eq!(
-        bases,
-        [(0, 0), (1, 1), (1, 1), (1, 1), (1, 1), (2, 2), (2, 2)]
-    );
+    assert_eq!(bases, [(0, 0), (1, 1), (1, 1), (1, 1), (2, 2), (2, 2)]);
     let ((result,), lines) = compare::<_, (u32,)>(&wat, |_| Ok(()), (41u32,))?;
     assert_eq!(result, 42);
     let expected = CALL_LOG
@@ -529,7 +524,6 @@ fn calls_between_instances_have_no_functions() -> Result<()> {
             // The root's lowering calls the callee, not the host.
             (0, "lower", vec![]),
             (0, "waitable-set.wait", vec![]),
-            (0, "subtask.drop", vec![]),
             (0, "lift", vec!["run"]),
             // Only the root calls the callee.
             (1, "lift", vec![]),

@@ -108,18 +108,19 @@ items are not captured from guest memory either, as the relay sees them (see
 | `canon lower`, sync, of an `async` function | before, after | The call can suspend the caller: a turn boundary. |
 | `{stream,future}.{read,write}` and `cancel-*` | before, after | What the guest's own copy returned depends on what the host's end had done by then. A sync one also blocks the caller: a turn boundary. |
 | `subtask.cancel` | before, after | Its result is nondeterministic. |
-| `subtask.drop` | before | Retires a slot before the guest can reuse it in the same turn. |
 
 **Not hooked:** `{stream,future}.new`, their drops and
 `forward`, `waitable-set.new` / `drop`,
 `waitable.join`, `thread.resume-later`, `thread.index`, `backpressure.*`, `context.*`,
-`resource.*`, `error-context.*`, `task.cancel`, and sync lowerings of plain synchronous
-functions. These are either deterministic guest actions that replay never has to answer, or
+`resource.*`, `error-context.*`, `task.cancel`, `subtask.drop`, and sync lowerings of plain
+synchronous functions. These are either deterministic guest actions that replay never has to answer, or
 already visible to the WIT proxies: the other end of every stream and future the guest shares
 with the outside is a relay's (see [Recording](#recording)), which sees its creation where an
 end crosses, and its drop as `DROPPED`. A guest's handle for an end appears only in an event's
 payload, which names it as it is until the guest can name its pair (see
-[Pair identity](#pair-identity)).
+[Pair identity](#pair-identity)). A subtask's handle is free in Γ once the subtask ends, at its
+delivery or its cancel's result, and the guest can drop it only after that, so its drop has
+nothing to retire.
 
 Dropping the set hooks is safe because replay never needs set membership. It means to make at
 most one event pending, the one the trace delivers next, and checks the source of what the guest
@@ -1248,8 +1249,15 @@ proxies too, as it does behind the relay, which is a scheduling step later (see
 Still to do: the blocked-cancel and resource-race fixtures, which don't exist on this branch
 (the `p3` branch's cancel events, `85d0540`, and its replay of a trace cut short by a trap,
 `5439c1c`, were on the old executor and were not brought over); a cancel of the guest's write,
-which a relay reading with a large buffer always takes whole; the host cancelling an export; and
-strict Γ checks on slot reuse.
+which a relay reading with a large buffer always takes whole; and the host cancelling an export.
+
+Γ's checks on slot reuse are as strict as Γ can make them. `attach` fails (`Taken`) when a
+subtask's handle or a thread's index is still a live binding's, and a subtask ends, and frees its
+handle, at its delivery or its cancel's result, before the guest may drop it. So `subtask.drop`
+is no longer hooked: its hook retired nothing. The guest's ends share the handle table, but Γ
+keeps no handle for an end until the guest can name its pair (see
+[Pair identity](#pair-identity)), so a subtask given an end's handle is the one reuse Γ can't
+catch.
 
 **5. Concurrency and modes.** Overlapping exports with identical arguments, sibling threads,
 diagnostics for unsupported schedules, the optional yield gate. Move fuzz and dialog onto the

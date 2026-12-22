@@ -94,8 +94,6 @@ pub(crate) fn row(site: &Site) -> Result<Option<Row>> {
             | Op::FutureCancelWrite { .. },
         ) => AROUND,
         (_, Op::SubtaskCancel { .. }) => AROUND,
-        // Retires the subtask's handle before the guest can reuse it in the same turn.
-        (_, Op::SubtaskDrop) => BEFORE,
         (_, Op::ThreadSpawnRef { .. } | Op::ThreadSpawnIndirect { .. }) => {
             bail!("shared-everything threads are unsupported")
         }
@@ -129,7 +127,6 @@ pub(crate) fn name(site: &Site) -> &'static str {
         (_, Op::FutureCancelRead { .. }) => "future.cancel-read",
         (_, Op::FutureCancelWrite { .. }) => "future.cancel-write",
         (_, Op::SubtaskCancel { .. }) => "subtask.cancel",
-        (_, Op::SubtaskDrop) => "subtask.drop",
         _ => "other",
     }
 }

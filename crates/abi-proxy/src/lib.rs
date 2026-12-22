@@ -77,7 +77,6 @@ pub enum Op {
     Poll,
     /// `thread.yield` and the other built-ins that yield and come back.
     Yield,
-    SubtaskDrop,
     /// `subtask.cancel`, async or not.
     SubtaskCancel,
     /// `{stream,future}.{read,write}`, async or not: the guest's own copy on its end.
@@ -105,7 +104,6 @@ impl Op {
             "waitable-set.wait" => Op::Wait,
             "waitable-set.poll" => Op::Poll,
             "thread.yield" | "thread.yield-then-resume" | "thread.yield-then-promote" => Op::Yield,
-            "subtask.drop" => Op::SubtaskDrop,
             "subtask.cancel" => Op::SubtaskCancel,
             "stream.read" | "stream.write" | "future.read" | "future.write" => Op::Copy {
                 write: name.ends_with("write"),
@@ -1151,7 +1149,6 @@ impl<C: Context> Runtime<C> {
                 self.current = None;
                 self.publish()?;
             }
-            Op::SubtaskDrop => {}
             Op::Lower => fail!("an async lowering has no before hook"),
             Op::Other(name) => fail!("{name} is not supported yet"),
         }
@@ -1255,7 +1252,7 @@ impl<C: Context> Runtime<C> {
                 };
                 self.push(&at, Event::SubtaskCancel(cancel))?;
             }
-            Op::Wait | Op::Poll | Op::SubtaskDrop => {
+            Op::Wait | Op::Poll => {
                 fail!("{:?} has no after hook", site.op)
             }
             Op::Other(name) => fail!("{name} is not supported yet"),
