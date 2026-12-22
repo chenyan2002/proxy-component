@@ -92,11 +92,12 @@ impl State {
                             task: export.task,
                             method: export.method,
                             args: export.args,
+                            ret: export.ret,
                         }),
                         abi_proxy::ExportEvent::Drop(handle) => ExportEvent::Drop(handle),
                     })
                 }
-                fn export_ret(task: String) -> Option<String> {
+                fn export_ret(task: String) {
                     abi_proxy::component::replay_export_ret::<Io>(&task)
                 }
                 fn host_dropped() {

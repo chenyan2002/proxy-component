@@ -627,9 +627,21 @@ What is deliberately no edge:
 
 - **A subtask.** Its `Call` and its `Ret` or event are both the guest's, so the chain orders
   them. `subtask` and `source` stay in the event.
-- **A resource, and the line that hands over a stream or future.** A label must be bound
-  before it is used, which Γ checks as the replay runs: the host's end of a stream does not
-  exist before the line that hands it over. `Export`'s rule stays `Cursor`'s.
+- **A resource, and a guest's line that hands over a stream or future.** A label must be
+  bound before it is used, which Γ checks as the replay runs. A `Call`, a `Ret` or an `Export`
+  is in the guest's chain, so the host's lines on an end it hands over come after it anyway.
+  `Export`'s rule stays `Cursor`'s.
+
+  The one hand-over that is an edge is an `ExportRet` that gives the host an end:
+  `{"side":{"Host":"#task-5"},"with":["#stream-5"],"ExportRet":{"ret":"#stream-5"}}`. It is
+  no guest line, so without its `with` the host's lines on the end would follow nothing of the
+  return, and a guest that writes the stream after returning would have the replay read it
+  from a mock that the exports proxy makes only when it checks the result. The record's
+  exports proxy converts the result before it reports the return, so the relays the
+  conversion starts give the runtime the ends (`handed`). A replay's exports proxy gets the
+  trace's result with the call (`export-call.ret`), checks the guest's against it, which makes
+  the mocks, and only then reports the return (`export-ret`), when the host's lines on them may
+  run.
 - **The guest's drop of an end.** The guest sees nothing by it. It must have cancelled or
   received a copy in flight first, or the drop traps, and those are lines.
 - **The host's `HostDrop` of a guest resource** runs the guest's destructor, in a task of
@@ -1243,7 +1255,9 @@ keeps `make test` passing, and the format steps (a to c) keep today's linear cur
   *Done.* The cursor's `ready` became edges: a resource's `HostDrop` follows the `ExportRet`s
   before it, so `pending` gives such an `ExportRet` while the drop waits for it, and `publish`
   then waits for the exports proxy to report it. `next_export` always answers through its
-  channel.
+  channel. An `ExportRet` that hands the host a stream or future meets it in its `with`, so the
+  host's lines on it wait for the return as well: `make test-p3-stream`'s `produce` returns a
+  stream that the guest writes after returning.
 - **f. HTTP.** `make test-http` records and replays `/random` and `/wait?ms=250`
   (`tests/trace.out`, re-recorded), and joins `make test`. The Limits entry and "Trace format"
   describe the new format, and this section becomes the trace's.

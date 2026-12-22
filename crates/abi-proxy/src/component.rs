@@ -290,12 +290,20 @@ pub fn export_ret<H: Host>(task: &str, ret: Option<String>, time: Option<u64>) {
     settle::<H>();
 }
 
-/// Replay: the export of `task` returned to the exports proxy. Returns the trace's result, for
-/// the exports proxy to check the guest's against.
-pub fn replay_export_ret<H: Host>(task: &str) -> Option<String> {
-    let ret = with::<H, _>(|rt| rt.replay_export_ret(task));
+/// Replay: the export of `task` returned to the exports proxy, which checked its result
+/// against the trace's.
+pub fn replay_export_ret<H: Host>(task: &str) {
+    with::<H, _>(|rt| rt.replay_export_ret(task));
     settle::<H>();
-    ret
+}
+
+/// Record: the exports proxy hands the host the stream or future `label` in an export's
+/// result.
+pub fn handed<H: Host>(label: &str) {
+    with::<H, _>(|rt| {
+        rt.handed(label);
+        Ok(())
+    })
 }
 
 /// Record: the host drops a guest resource: the own handle value.

@@ -6,6 +6,8 @@
 ;;   and drops it. Returns the host's sum.
 ;; - `resolve(x)`: reads the future that `later(x)` returns, and returns its value.
 ;; - `count(s)`: reads all of s, a stream the caller made, and returns the sum of its bytes.
+;; - `produce(n)`: makes a stream, returns its readable end, then writes the bytes 1..=n to it
+;;   and drops it, so the caller reads what the guest writes after the export returned.
 (component
   (import "test:p3s/host" (instance $host
     (export "open" (func async (param "n" u32) (result (stream u8))))
@@ -37,6 +39,7 @@
   (canon waitable-set.drop (core func $close))
   (canon subtask.drop (core func $subdrop))
   (canon task.return (result u32) (core func $return))
+  (canon task.return (result $s) (core func $return_s))
   (core module $guest
     (import "" "mem" (memory 1))
     (import "" "open" (func $open (param i32 i32) (result i32)))
@@ -55,6 +58,7 @@
     (import "" "close" (func $close (param i32)))
     (import "" "subdrop" (func $subdrop (param i32)))
     (import "" "return" (func $return (param i32)))
+    (import "" "return_s" (func $return_s (param i32)))
     ;; Waits for the one event of `h`, and returns its payload. The event is at 32.
     (func $wait_on (param $h i32) (result i32) (local $set i32)
       (local.set $set (call $new))
@@ -112,7 +116,14 @@
       (call $fdropr (local.get $h))
       (call $return (i32.load (i32.const 20))))
     (func (export "count") (param $h i32)
-      (call $return (call $read_all (local.get $h)))))
+      (call $return (call $read_all (local.get $h))))
+    (func (export "produce") (param $n i32) (local $ends i64) (local $w i32)
+      (local.set $ends (call $snew))
+      (local.set $w (i32.wrap_i64 (i64.shr_u (local.get $ends) (i64.const 32))))
+      (call $return_s (i32.wrap_i64 (local.get $ends)))
+      (if (i32.eq (call $swrite (local.get $w) (i32.const 512) (local.get $n)) (i32.const -1))
+        (then (drop (call $wait_on (local.get $w)))))
+      (call $sdropw (local.get $w))))
   (core instance $g (instantiate $guest (with "" (instance
     (export "mem" (memory $mem))
     (export "open" (func $open_a)) (export "sum" (func $sum_a)) (export "later" (func $later_a))
@@ -121,12 +132,14 @@
     (export "fread" (func $fread)) (export "fdropr" (func $fdropr))
     (export "new" (func $new)) (export "join" (func $join)) (export "wait" (func $wait))
     (export "close" (func $close)) (export "subdrop" (func $subdrop))
-    (export "return" (func $return))))))
+    (export "return" (func $return)) (export "return_s" (func $return_s))))))
   (func $relay async (param "n" u32) (result u32) (canon lift (core func $g "relay") async))
   (func $make async (param "n" u32) (result u32) (canon lift (core func $g "make") async))
   (func $resolve async (param "x" u32) (result u32) (canon lift (core func $g "resolve") async))
   (func $count async (param "s" $s) (result u32) (canon lift (core func $g "count") async))
+  (func $produce async (param "n" u32) (result $s) (canon lift (core func $g "produce") async))
   (instance $api
     (export "relay" (func $relay)) (export "make" (func $make))
-    (export "resolve" (func $resolve)) (export "count" (func $count)))
+    (export "resolve" (func $resolve)) (export "count" (func $count))
+    (export "produce" (func $produce)))
   (export "test:p3s/api" (instance $api)))

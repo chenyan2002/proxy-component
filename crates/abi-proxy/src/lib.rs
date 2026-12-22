@@ -217,6 +217,8 @@ pub struct Export {
     pub task: String,
     pub method: String,
     pub args: Vec<String>,
+    /// In a replay, the trace's result, for the exports proxy to check the guest's against.
+    pub ret: Option<String>,
 }
 
 /// What the exports proxy does next in a replay.
@@ -410,6 +412,9 @@ pub struct Runtime<C: Context> {
     /// In a replay, the host's ends of the streams and futures, by their trace name, e.g.
     /// `#stream-1`.
     mocks: HashMap<String, Box<dyn MockEnd>>,
+    /// In a record, the streams and futures the exports proxy hands the host in the result it
+    /// relates now, until its `ExportRet`, whose `with` they are.
+    handed: Vec<String>,
 }
 
 impl<C: Context> Runtime<C> {
@@ -438,6 +443,7 @@ impl<C: Context> Runtime<C> {
             sync_caller: None,
             waking: 0,
             mocks: HashMap::new(),
+            handed: Vec::new(),
         }
     }
 
@@ -760,6 +766,7 @@ impl<C: Context> Runtime<C> {
             task: task.as_str().to_string(),
             method: method.clone(),
             args: args.clone(),
+            ret: None,
         };
         let at = At {
             task: Some(task.clone()),
@@ -814,7 +821,9 @@ impl<C: Context> Runtime<C> {
         match line.event {
             Event::Export(ExportCall { method, args }) => {
                 let task = label::open(&mut self.ctx, label.as_deref(), None)?;
-                Ok(ExportEvent::Call(self.enter(task, method, args)?))
+                let mut export = self.enter(task, method, args)?;
+                export.ret = self.trace_ret(&export.task)?;
+                Ok(ExportEvent::Call(export))
             }
             Event::HostDrop(Some(handle)) => {
                 self.drop_in(label.as_deref(), handle.clone())?;
@@ -826,6 +835,9 @@ impl<C: Context> Runtime<C> {
 
     /// The export of `task`, an export call that has not returned, returned `ret` to the exports
     /// proxy. The task may still run, until it exits.
+    ///
+    /// The line meets the streams and futures in `ret`: the host gets their ends with it, so its
+    /// lines on them follow it. A replay's exports proxy has made their mocks by then.
     pub fn export_ret(
         &mut self,
         task: &str,
@@ -835,7 +847,12 @@ impl<C: Context> Runtime<C> {
         let Some(task) = self.exported.take(task) else {
             fail!("#{task} returned to the proxy, but it is no export call");
         };
-        self.push_host(task.to_string(), Event::ExportRet(ExportRet { ret, time }))?;
+        let line = Line {
+            side: Side::Host(task.to_string()),
+            with: std::mem::take(&mut self.handed),
+            event: Event::ExportRet(ExportRet { ret, time }),
+        };
+        self.ctx.push(line)?;
         // The guest has dropped the borrows the host lent it, as `task.return` requires (S8).
         self.ctx.end_scope(task.as_str());
         // A synchronous export has no hooks: it ends here.
@@ -846,9 +863,29 @@ impl<C: Context> Runtime<C> {
         self.publish()
     }
 
-    /// In a replay, the export of `task` returned to the exports proxy: the trace's result, for
-    /// the exports proxy to check the guest's against.
-    pub fn replay_export_ret(&mut self, task: &str) -> Result<Option<String>, Error> {
+    /// Record: the exports proxy hands the host the stream or future `label`, e.g. `stream-1`,
+    /// in the result of the export it relates now.
+    pub fn handed(&mut self, label: &str) {
+        self.handed.push(format!("#{label}"));
+    }
+
+    /// In a replay, the trace's result of the export of `task`. A trace with no return of it has
+    /// none, and fails once the export returns.
+    fn trace_ret(&self, task: &str) -> Result<Option<String>, Error> {
+        match self.ctx.next_of(&Side::Host(format!("#{task}"))) {
+            Some(Line {
+                event: Event::ExportRet(ExportRet { ret, .. }),
+                ..
+            }) => Ok(ret),
+            Some(line) => fail!("#{task} returns next, but the trace has {}", trace::json(&line)),
+            None => Ok(None),
+        }
+    }
+
+    /// In a replay, the export of `task` returned to the exports proxy, which checked its result
+    /// against the trace's, from [`Export::ret`]. The check made the mocks of the ends in it, so
+    /// the host's lines on them may run now.
+    pub fn replay_export_ret(&mut self, task: &str) -> Result<(), Error> {
         assert!(self.replay, "only a replay answers from the trace");
         let ret = match self.ctx.next_of(&Side::Host(format!("#{task}"))) {
             Some(Line {
@@ -858,8 +895,7 @@ impl<C: Context> Runtime<C> {
             Some(line) => fail!("#{task} returned, but the trace has {}", trace::json(&line)),
             None => fail!("#{task} returned, but the trace has no more of it"),
         };
-        self.export_ret(task, ret.clone(), None)?;
-        Ok(ret)
+        self.export_ret(task, ret, None)
     }
 
     /// Record: the host drops a guest resource it holds, the own handle value. The drop runs

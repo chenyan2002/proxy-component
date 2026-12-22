@@ -89,6 +89,20 @@ impl State {
         } else {
             quote! { mut }
         };
+        // An export's result is converted before its return is reported: the conversion hands
+        // the result's ends to their relays, and the `ExportRet` meets them.
+        let convert_ret = if is_export {
+            quote! {
+                let __out = #res;
+                #close;
+                __out
+            }
+        } else {
+            quote! {
+                #close;
+                #res
+            }
+        };
         // Times the call alone, without the value conversions around it.
         let record_ret = if get_return_type(&sig.output).is_none() {
             quote! {
@@ -105,8 +119,7 @@ impl State {
                let __time = proxy::util::debug::now() - __start;
                #set_ret_sender
                let __ret = Some(wasm_wave::to_string(&Relate::synth(&res, #ret_sender)).unwrap());
-               #close;
-               #res
+               #convert_ret
             }
         };
         parse_quote! {

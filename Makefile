@@ -134,11 +134,11 @@ test-p3-stream:
 	for f in guest host driver; do wasm-tools parse $(P3S)/$$f.wat -o $(P3S_OUT)/$$f.wasm || exit 1; done
 	# The driver's results without the proxies, which the record must match
 	wac compose $(P3S)/compose.wac -d test:host=$(P3S_OUT)/host.wasm -d test:main=$(P3S_OUT)/guest.wasm -d test:driver=$(P3S_OUT)/driver.wasm -o $(P3S_OUT)/plain.wasm
-	$(WASMTIME) --invoke 'run()' $(P3S_OUT)/plain.wasm | grep -qx '(12, 10, 70, 15)'
+	$(WASMTIME) --invoke 'run()' $(P3S_OUT)/plain.wasm | grep -qx '(12, 10, 70, 15, 21)'
 	$(INSTRUMENT) -m record $(P3S_OUT)/guest.wasm
 	wac compose $(P3S)/compose.wac -d test:host=$(P3S_OUT)/host.wasm -d test:main=composed.wasm -d test:driver=$(P3S_OUT)/driver.wasm -o $(P3S_OUT)/record.wasm
 	$(WASMTIME) --invoke 'run()' $(P3S_OUT)/record.wasm > $(P3S_OUT)/record.out
-	tail -1 $(P3S_OUT)/record.out | grep -qx '(12, 10, 70, 15)'
+	tail -1 $(P3S_OUT)/record.out | grep -qx '(12, 10, 70, 15, 21)'
 	grep '^{' $(P3S_OUT)/record.out > $(P3S_OUT)/trace.out
 	# A stream the host makes: its relay's writes to the guest, which reads them, and its drop
 	grep -q '"Ret":{"subtask":"#subtask-1","ret":"#stream-1"' $(P3S_OUT)/trace.out
@@ -162,6 +162,9 @@ test-p3-stream:
 	# A stream the caller passes to an export, which the exports proxy hands to a relay
 	grep -q '"Export":{"method":"test:p3s/api.count","args":\["#stream-4"\]}' $(P3S_OUT)/trace.out
 	grep -q '{"side":{"Host":"#stream-4"},"HostWrite":{"items":"\[1, 2, 3, 4, 5\]"}}' $(P3S_OUT)/trace.out
+	# A stream an export returns, which the guest writes after it returned: the return hands the
+	# host its end, so it meets the stream
+	grep -q '{"side":{"Host":"#task-5"},"with":\["#stream-5"\],"ExportRet":{"ret":"#stream-5"' $(P3S_OUT)/trace.out
 	$(INSTRUMENT) -m replay $(P3S_OUT)/guest.wasm
 	$(WASMTIME) --invoke 'start()' composed.wasm < $(P3S_OUT)/trace.out
 	# The host's writes are the guest's input ...
@@ -182,6 +185,11 @@ test-p3-stream:
 	# A replay orders lines by the ends they meet, from the trace, and doesn't check them
 	sed -e 's/"with":\["#stream-3"\],"Write"/"with":["#stream-2"],"Write"/' $(P3S_OUT)/trace.out > $(P3S_OUT)/with.out
 	$(WASMTIME) --invoke 'start()' composed.wasm < $(P3S_OUT)/with.out
+	# Without that `with`, the host's lines on the stream would come before the return, when the
+	# replay has no mock of its end yet
+	sed -e 's/"with":\["#stream-5"\],"ExportRet"/"ExportRet"/' $(P3S_OUT)/trace.out > $(P3S_OUT)/handed.out
+	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3S_OUT)/handed.out 2> $(P3S_OUT)/handed.err
+	grep -q 'the trace has the host use #stream-5, which is no end the guest shares' $(P3S_OUT)/handed.err
 
 # Records and replays tests/fixtures/p3/guest.wat, a P3 guest with overlapping async exports
 # over an async import, between the host of host.wat and the driver of driver.wat (see

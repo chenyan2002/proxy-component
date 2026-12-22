@@ -31,7 +31,7 @@ impl exports::proxy::recorder::start::Guest for Stub {
     async fn start() -> () {
         use proxy::recorder::export_replay::{ExportCall, ExportEvent};
         async fn __call(call: ExportCall) {
-            let ExportCall { task, method, args } = call;
+            let ExportCall { task, method, args, ret } = call;
             match method.as_str() {
                 "test:guest/api@0.1.0.run" => {
                     if args.len() != 2usize {
@@ -57,7 +57,7 @@ impl exports::proxy::recorder::start::Guest for Stub {
                     );
                     __set_scope(None);
                     let res = test::guest::api::run(&p, c);
-                    let __wave = proxy::recorder::export_replay::export_ret(&task)
+                    let __wave = ret
                         .unwrap_or_else(|| {
                             __fail(
                                 format!(
@@ -67,6 +67,7 @@ impl exports::proxy::recorder::start::Guest for Stub {
                             )
                         });
                     __check_ret(&res, &__wave);
+                    proxy::recorder::export_replay::export_ret(&task);
                 }
                 "test:guest/api@0.1.0.classify" => {
                     if args.len() != 1usize {
@@ -86,7 +87,7 @@ impl exports::proxy::recorder::start::Guest for Stub {
                     );
                     __set_scope(None);
                     let res = test::guest::api::classify(&s);
-                    let __wave = proxy::recorder::export_replay::export_ret(&task)
+                    let __wave = ret
                         .unwrap_or_else(|| {
                             __fail(
                                 format!(
@@ -96,6 +97,7 @@ impl exports::proxy::recorder::start::Guest for Stub {
                             )
                         });
                     __check_ret(&res, &__wave);
+                    proxy::recorder::export_replay::export_ret(&task);
                 }
                 "test:guest/api@0.1.0.begin" => {
                     if args.len() != 1usize {
@@ -115,7 +117,7 @@ impl exports::proxy::recorder::start::Guest for Stub {
                     );
                     __set_scope(None);
                     let res = test::guest::api::begin(c);
-                    let __wave = proxy::recorder::export_replay::export_ret(&task)
+                    let __wave = ret
                         .unwrap_or_else(|| {
                             __fail(
                                 format!(
@@ -125,6 +127,7 @@ impl exports::proxy::recorder::start::Guest for Stub {
                             )
                         });
                     __check_ret(&res, &__wave);
+                    proxy::recorder::export_replay::export_ret(&task);
                     std::mem::forget(res);
                 }
                 "test:guest/api@0.1.0.end" => {
@@ -145,7 +148,7 @@ impl exports::proxy::recorder::start::Guest for Stub {
                     );
                     __set_scope(None);
                     let res = test::guest::api::end(s);
-                    let __wave = proxy::recorder::export_replay::export_ret(&task)
+                    let __wave = ret
                         .unwrap_or_else(|| {
                             __fail(
                                 format!(
@@ -155,6 +158,7 @@ impl exports::proxy::recorder::start::Guest for Stub {
                             )
                         });
                     __check_ret(&res, &__wave);
+                    proxy::recorder::export_replay::export_ret(&task);
                 }
                 "test:guest/api@0.1.0.peek" => {
                     if args.len() != 1usize {
@@ -174,7 +178,7 @@ impl exports::proxy::recorder::start::Guest for Stub {
                     );
                     __set_scope(None);
                     let res = test::guest::api::peek(s);
-                    let __wave = proxy::recorder::export_replay::export_ret(&task)
+                    let __wave = ret
                         .unwrap_or_else(|| {
                             __fail(
                                 format!(
@@ -184,6 +188,7 @@ impl exports::proxy::recorder::start::Guest for Stub {
                             )
                         });
                     __check_ret(&res, &__wave);
+                    proxy::recorder::export_replay::export_ret(&task);
                 }
                 "new test:guest/api/session@0.1.0" => {
                     if args.len() != 1usize {
@@ -200,7 +205,7 @@ impl exports::proxy::recorder::start::Guest for Stub {
                     );
                     __set_scope(None);
                     let res = test::guest::api::Session::new(&name);
-                    let __wave = proxy::recorder::export_replay::export_ret(&task)
+                    let __wave = ret
                         .unwrap_or_else(|| {
                             __fail(
                                 format!(
@@ -210,6 +215,7 @@ impl exports::proxy::recorder::start::Guest for Stub {
                             )
                         });
                     __check_ret(&res, &__wave);
+                    proxy::recorder::export_replay::export_ret(&task);
                     std::mem::forget(res);
                 }
                 "test:guest/api/session@0.1.0.name" => {
@@ -230,7 +236,7 @@ impl exports::proxy::recorder::start::Guest for Stub {
                     );
                     __set_scope(None);
                     let res = test::guest::api::Session::name(self_);
-                    let __wave = proxy::recorder::export_replay::export_ret(&task)
+                    let __wave = ret
                         .unwrap_or_else(|| {
                             __fail(
                                 format!(
@@ -240,6 +246,7 @@ impl exports::proxy::recorder::start::Guest for Stub {
                             )
                         });
                     __check_ret(&res, &__wave);
+                    proxy::recorder::export_replay::export_ret(&task);
                 }
                 "new test:guest/tally/counter@0.1.0" => {
                     if args.len() != 1usize {
@@ -256,7 +263,7 @@ impl exports::proxy::recorder::start::Guest for Stub {
                     );
                     __set_scope(None);
                     let res = test::guest::tally::Counter::new(start);
-                    let __wave = proxy::recorder::export_replay::export_ret(&task)
+                    let __wave = ret
                         .unwrap_or_else(|| {
                             __fail(
                                 format!(
@@ -266,6 +273,7 @@ impl exports::proxy::recorder::start::Guest for Stub {
                             )
                         });
                     __check_ret(&res, &__wave);
+                    proxy::recorder::export_replay::export_ret(&task);
                     std::mem::forget(res);
                 }
                 "test:guest/tally/counter@0.1.0.get" => {
@@ -286,7 +294,7 @@ impl exports::proxy::recorder::start::Guest for Stub {
                     );
                     __set_scope(None);
                     let res = test::guest::tally::Counter::get(self_);
-                    let __wave = proxy::recorder::export_replay::export_ret(&task)
+                    let __wave = ret
                         .unwrap_or_else(|| {
                             __fail(
                                 format!(
@@ -296,6 +304,7 @@ impl exports::proxy::recorder::start::Guest for Stub {
                             )
                         });
                     __check_ret(&res, &__wave);
+                    proxy::recorder::export_replay::export_ret(&task);
                 }
                 _ => {
                     __fail(

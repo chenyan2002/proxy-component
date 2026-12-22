@@ -42,12 +42,13 @@ impl exports::test::p3::api::Guest for Stub {
         let __ret = Some(
             wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap(),
         );
+        let __out = res.to_proxy();
         proxy::recorder::export_record::export_ret(
             &__call,
             __ret.as_deref(),
             Some(__time),
         );
-        res.to_proxy()
+        __out
     }
     async fn tick(x: u32) -> u32 {
         let __call = proxy::recorder::export_record::open_export();
@@ -63,12 +64,13 @@ impl exports::test::p3::api::Guest for Stub {
         let __ret = Some(
             wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap(),
         );
+        let __out = res.to_proxy();
         proxy::recorder::export_record::export_ret(
             &__call,
             __ret.as_deref(),
             Some(__time),
         );
-        res.to_proxy()
+        __out
     }
     async fn fetch(x: u32) -> u32 {
         let __call = proxy::recorder::export_record::open_export();
@@ -84,12 +86,13 @@ impl exports::test::p3::api::Guest for Stub {
         let __ret = Some(
             wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap(),
         );
+        let __out = res.to_proxy();
         proxy::recorder::export_record::export_ret(
             &__call,
             __ret.as_deref(),
             Some(__time),
         );
-        res.to_proxy()
+        __out
     }
     async fn block(x: u32) -> u32 {
         let __call = proxy::recorder::export_record::open_export();
@@ -105,12 +108,13 @@ impl exports::test::p3::api::Guest for Stub {
         let __ret = Some(
             wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap(),
         );
+        let __out = res.to_proxy();
         proxy::recorder::export_record::export_ret(
             &__call,
             __ret.as_deref(),
             Some(__time),
         );
-        res.to_proxy()
+        __out
     }
     async fn spin(x: u32) -> u32 {
         let __call = proxy::recorder::export_record::open_export();
@@ -126,12 +130,13 @@ impl exports::test::p3::api::Guest for Stub {
         let __ret = Some(
             wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap(),
         );
+        let __out = res.to_proxy();
         proxy::recorder::export_record::export_ret(
             &__call,
             __ret.as_deref(),
             Some(__time),
         );
-        res.to_proxy()
+        __out
     }
     async fn peek(c: &exports::test::p3::api::Counter) -> u32 {
         let __call = proxy::recorder::export_record::open_export();
@@ -147,12 +152,13 @@ impl exports::test::p3::api::Guest for Stub {
         let __ret = Some(
             wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap(),
         );
+        let __out = res.to_proxy();
         proxy::recorder::export_record::export_ret(
             &__call,
             __ret.as_deref(),
             Some(__time),
         );
-        res.to_proxy()
+        __out
     }
     async fn keep(c: exports::test::p3::api::Counter) -> u32 {
         let __call = proxy::recorder::export_record::open_export();
@@ -168,12 +174,13 @@ impl exports::test::p3::api::Guest for Stub {
         let __ret = Some(
             wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap(),
         );
+        let __out = res.to_proxy();
         proxy::recorder::export_record::export_ret(
             &__call,
             __ret.as_deref(),
             Some(__time),
         );
-        res.to_proxy()
+        __out
     }
     async fn fresh(x: u32) -> u32 {
         let __call = proxy::recorder::export_record::open_export();
@@ -189,12 +196,13 @@ impl exports::test::p3::api::Guest for Stub {
         let __ret = Some(
             wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap(),
         );
+        let __out = res.to_proxy();
         proxy::recorder::export_record::export_ret(
             &__call,
             __ret.as_deref(),
             Some(__time),
         );
-        res.to_proxy()
+        __out
     }
 }
 impl ValueTyped for test::p3::host::Counter {

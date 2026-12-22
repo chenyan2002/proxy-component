@@ -4,8 +4,8 @@ use std::collections::HashMap;
 /// A replay's position in its trace, a DAG over its lines (`docs/p3-thin-abi.md`, "The trace as
 /// a DAG"). Two lines are ordered if they name a common object, in file order:
 /// - the guest's lines are one chain;
-/// - a host's lines are the chain of their object, with the guest's lines that name it in
-///   `with`.
+/// - a host's lines are the chain of their object, with the other lines that name it in
+///   `with`: the guest's lines that meet an end, and an `ExportRet` that hands the host one.
 ///
 /// So a line's predecessors are the last earlier line of each chain it is in. A host's drop of
 /// a guest resource also follows every `ExportRet` before it, one of which gave the host the
@@ -27,12 +27,13 @@ enum Chain<'a> {
 
 /// The chains `line` is in.
 fn chains(line: &Line) -> Vec<Chain<'_>> {
-    match &line.side {
-        Side::Host(object) => vec![Chain::Object(object)],
-        Side::Guest(_) => std::iter::once(Chain::Guest)
-            .chain(line.with.iter().map(|end| Chain::Object(end)))
-            .collect(),
-    }
+    let own = match &line.side {
+        Side::Host(object) => Chain::Object(object),
+        Side::Guest(_) => Chain::Guest,
+    };
+    std::iter::once(own)
+        .chain(line.with.iter().map(|end| Chain::Object(end)))
+        .collect()
 }
 
 /// A line without its timings, which no replay reproduces, and without its `with`, which the
@@ -326,6 +327,30 @@ mod tests {
         cursor.push(&lines[2]).unwrap();
         assert_eq!(cursor.pending(), None);
         cursor.push(&lines[3]).unwrap();
+        cursor.finish().unwrap();
+    }
+
+    #[test]
+    fn an_end_the_return_hands_over_waits_for_it() {
+        let lines = parse(
+            r##"{"side":{"Guest":"#task-1"},"Export":{"method":"m.produce","args":[]}}
+{"side":{"Guest":"#task-1"},"Write":{"end":"@0:2","len":6,"result":"Blocked"}}
+{"side":{"Host":"#task-1"},"with":["#stream-1"],"ExportRet":{"ret":"#stream-1"}}
+{"side":{"Host":"#stream-1"},"HostRead":{"capacity":64}}
+{"side":{"Guest":"#task-1"},"with":["#stream-1"],"WaitableSetWait":{"source":"@0:2","event":{"StreamWrite":{"count":6,"result":"Completed"}}}}
+"##,
+        );
+        let mut cursor = Cursor::new(lines.clone());
+        cursor.push(&lines[0]).unwrap();
+        cursor.push(&lines[1]).unwrap();
+        // The wait follows from the host's read, which follows from the return that gave the
+        // host its end: the replay waits for the exports proxy to report the return first.
+        assert_eq!(cursor.pending(), Some(&lines[2]));
+        assert!(cursor.push(&lines[3]).unwrap_err().contains("before it"));
+        cursor.push(&lines[2]).unwrap();
+        assert_eq!(cursor.pending(), Some(&lines[3]));
+        cursor.push(&lines[3]).unwrap();
+        cursor.push(&lines[4]).unwrap();
         cursor.finish().unwrap();
     }
 

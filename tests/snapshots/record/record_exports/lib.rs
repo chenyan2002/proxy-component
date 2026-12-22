@@ -52,12 +52,13 @@ impl exports::test::guest::api::Guest for Stub {
         let __ret = Some(
             wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap(),
         );
+        let __out = res.to_proxy();
         proxy::recorder::export_record::export_ret(
             &__call,
             __ret.as_deref(),
             Some(__time),
         );
-        res.to_proxy()
+        __out
     }
     fn classify(
         s: exports::test::guest::api::Shape,
@@ -79,12 +80,13 @@ impl exports::test::guest::api::Guest for Stub {
         let __ret = Some(
             wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap(),
         );
+        let __out = res.to_proxy();
         proxy::recorder::export_record::export_ret(
             &__call,
             __ret.as_deref(),
             Some(__time),
         );
-        res.to_proxy()
+        __out
     }
     fn begin(
         c: exports::test::guest::api::Counter,
@@ -106,12 +108,13 @@ impl exports::test::guest::api::Guest for Stub {
         let __ret = Some(
             wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap(),
         );
+        let __out = res.to_proxy();
         proxy::recorder::export_record::export_ret(
             &__call,
             __ret.as_deref(),
             Some(__time),
         );
-        res.to_proxy()
+        __out
     }
     fn end(s: exports::test::guest::api::Session) -> String {
         let __call = proxy::recorder::export_record::open_export();
@@ -131,12 +134,13 @@ impl exports::test::guest::api::Guest for Stub {
         let __ret = Some(
             wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap(),
         );
+        let __out = res.to_proxy();
         proxy::recorder::export_record::export_ret(
             &__call,
             __ret.as_deref(),
             Some(__time),
         );
-        res.to_proxy()
+        __out
     }
     fn peek(s: exports::test::guest::api::SessionBorrow<'_>) -> String {
         let __call = proxy::recorder::export_record::open_export();
@@ -156,12 +160,13 @@ impl exports::test::guest::api::Guest for Stub {
         let __ret = Some(
             wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap(),
         );
+        let __out = res.to_proxy();
         proxy::recorder::export_record::export_ret(
             &__call,
             __ret.as_deref(),
             Some(__time),
         );
-        res.to_proxy()
+        __out
     }
 }
 impl exports::test::guest::api::GuestSession for wrapped_test::guest::api::Session {
@@ -183,12 +188,13 @@ impl exports::test::guest::api::GuestSession for wrapped_test::guest::api::Sessi
         let __ret = Some(
             wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap(),
         );
+        let __out = res;
         proxy::recorder::export_record::export_ret(
             &__call,
             __ret.as_deref(),
             Some(__time),
         );
-        res
+        __out
     }
     fn name(&self) -> String {
         let __call = proxy::recorder::export_record::open_export();
@@ -208,12 +214,13 @@ impl exports::test::guest::api::GuestSession for wrapped_test::guest::api::Sessi
         let __ret = Some(
             wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap(),
         );
+        let __out = res.to_proxy();
         proxy::recorder::export_record::export_ret(
             &__call,
             __ret.as_deref(),
             Some(__time),
         );
-        res.to_proxy()
+        __out
     }
     unsafe fn resource_from_raw_(handle: *mut Option<Self>) -> Option<Self> {
         if let Some(res) = *unsafe { Box::from_raw(handle) } {
@@ -247,12 +254,13 @@ impl exports::test::guest::tally::GuestCounter for wrapped_test::guest::tally::C
         let __ret = Some(
             wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap(),
         );
+        let __out = res;
         proxy::recorder::export_record::export_ret(
             &__call,
             __ret.as_deref(),
             Some(__time),
         );
-        res
+        __out
     }
     fn get(&self) -> u32 {
         let __call = proxy::recorder::export_record::open_export();
@@ -272,12 +280,13 @@ impl exports::test::guest::tally::GuestCounter for wrapped_test::guest::tally::C
         let __ret = Some(
             wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap(),
         );
+        let __out = res.to_proxy();
         proxy::recorder::export_record::export_ret(
             &__call,
             __ret.as_deref(),
             Some(__time),
         );
-        res.to_proxy()
+        __out
     }
     unsafe fn resource_from_raw_(handle: *mut Option<Self>) -> Option<Self> {
         if let Some(res) = *unsafe { Box::from_raw(handle) } {

@@ -303,13 +303,21 @@ impl State {
                 quote! { relay::stream_for(end, label, Sender::Host) }
             }
             Mode::Record if func_name.starts_with("relay_stream_out_") => {
-                quote! { relay::stream_for(end, label, Sender::Guest) }
+                quote! {
+                    let (end, label) = relay::stream_for(end, label, Sender::Guest);
+                    abi_proxy::component::handed::<Io>(&label);
+                    (end, label)
+                }
             }
             Mode::Record if func_name.starts_with("relay_future_in_") => {
                 quote! { relay::future_for(end, label, Sender::Host) }
             }
             Mode::Record if func_name.starts_with("relay_future_out_") => {
-                quote! { relay::future_for(end, label, Sender::Guest) }
+                quote! {
+                    let (end, label) = relay::future_for(end, label, Sender::Guest);
+                    abi_proxy::component::handed::<Io>(&label);
+                    (end, label)
+                }
             }
             Mode::Record => quote! { x.to_proxy() },
             // The ends of the exports proxy, which the imports proxy's mocks hold.
