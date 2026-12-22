@@ -8,6 +8,9 @@
 ;; - `count(s)`: reads all of s, a stream the caller made, and returns the sum of its bytes.
 ;; - `produce(n)`: makes a stream, returns its readable end, then writes the bytes 1..=n to it
 ;;   and drops it, so the caller reads what the guest writes after the export returned.
+;; - `peek(n)`: reads `open(n)` with room for 64 bytes, which blocks, yields so that the host's
+;;   bytes reach the pending read, then cancels the read and drops the stream. Returns the
+;;   cancel's result, count * 16 + copy result: a cancel of a copy that moved some items.
 (component
   (import "test:p3s/host" (instance $host
     (export "open" (func async (param "n" u32) (result (stream u8))))
@@ -29,6 +32,7 @@
   (canon stream.new $s (core func $snew))
   (canon stream.read $s async (memory $mem) (core func $sread))
   (canon stream.write $s async (memory $mem) (core func $swrite))
+  (canon stream.cancel-read $s (core func $scancelr))
   (canon stream.drop-readable $s (core func $sdropr))
   (canon stream.drop-writable $s (core func $sdropw))
   (canon future.read $f async (memory $mem) (core func $fread))
@@ -38,6 +42,7 @@
   (canon waitable-set.wait (memory $mem) (core func $wait))
   (canon waitable-set.drop (core func $close))
   (canon subtask.drop (core func $subdrop))
+  (canon thread.yield (core func $yield))
   (canon task.return (result u32) (core func $return))
   (canon task.return (result $s) (core func $return_s))
   (core module $guest
@@ -48,6 +53,7 @@
     (import "" "snew" (func $snew (result i64)))
     (import "" "sread" (func $sread (param i32 i32 i32) (result i32)))
     (import "" "swrite" (func $swrite (param i32 i32 i32) (result i32)))
+    (import "" "scancelr" (func $scancelr (param i32) (result i32)))
     (import "" "sdropr" (func $sdropr (param i32)))
     (import "" "sdropw" (func $sdropw (param i32)))
     (import "" "fread" (func $fread (param i32 i32) (result i32)))
@@ -57,6 +63,7 @@
     (import "" "wait" (func $wait (param i32 i32) (result i32)))
     (import "" "close" (func $close (param i32)))
     (import "" "subdrop" (func $subdrop (param i32)))
+    (import "" "yield" (func $yield (result i32)))
     (import "" "return" (func $return (param i32)))
     (import "" "return_s" (func $return_s (param i32)))
     ;; Waits for the one event of `h`, and returns its payload. The event is at 32.
@@ -117,6 +124,18 @@
       (call $return (i32.load (i32.const 20))))
     (func (export "count") (param $h i32)
       (call $return (call $read_all (local.get $h))))
+    (func (export "peek") (param $n i32) (local $h i32) (local $st i32) (local $i i32)
+      (call $finish (call $open (local.get $n) (i32.const 16)))
+      (local.set $h (i32.load (i32.const 16)))
+      (local.set $st (call $sread (local.get $h) (i32.const 256) (i32.const 64)))
+      (if (i32.eq (local.get $st) (i32.const -1)) (then
+        (loop $more
+          (drop (call $yield))
+          (local.set $i (i32.add (local.get $i) (i32.const 1)))
+          (br_if $more (i32.lt_u (local.get $i) (i32.const 5))))
+        (local.set $st (call $scancelr (local.get $h)))))
+      (call $sdropr (local.get $h))
+      (call $return (local.get $st)))
     (func (export "produce") (param $n i32) (local $ends i64) (local $w i32)
       (local.set $ends (call $snew))
       (local.set $w (i32.wrap_i64 (i64.shr_u (local.get $ends) (i64.const 32))))
@@ -128,18 +147,21 @@
     (export "mem" (memory $mem))
     (export "open" (func $open_a)) (export "sum" (func $sum_a)) (export "later" (func $later_a))
     (export "snew" (func $snew)) (export "sread" (func $sread)) (export "swrite" (func $swrite))
+    (export "scancelr" (func $scancelr))
     (export "sdropr" (func $sdropr)) (export "sdropw" (func $sdropw))
     (export "fread" (func $fread)) (export "fdropr" (func $fdropr))
     (export "new" (func $new)) (export "join" (func $join)) (export "wait" (func $wait))
     (export "close" (func $close)) (export "subdrop" (func $subdrop))
+    (export "yield" (func $yield))
     (export "return" (func $return)) (export "return_s" (func $return_s))))))
   (func $relay async (param "n" u32) (result u32) (canon lift (core func $g "relay") async))
   (func $make async (param "n" u32) (result u32) (canon lift (core func $g "make") async))
   (func $resolve async (param "x" u32) (result u32) (canon lift (core func $g "resolve") async))
   (func $count async (param "s" $s) (result u32) (canon lift (core func $g "count") async))
+  (func $peek async (param "n" u32) (result u32) (canon lift (core func $g "peek") async))
   (func $produce async (param "n" u32) (result $s) (canon lift (core func $g "produce") async))
   (instance $api
     (export "relay" (func $relay)) (export "make" (func $make))
     (export "resolve" (func $resolve)) (export "count" (func $count))
-    (export "produce" (func $produce)))
+    (export "peek" (func $peek)) (export "produce" (func $produce)))
   (export "test:p3s/api" (instance $api)))

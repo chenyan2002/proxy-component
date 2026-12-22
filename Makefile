@@ -133,11 +133,11 @@ test-p3-stream:
 	for f in guest host driver; do wasm-tools parse $(P3S)/$$f.wat -o $(P3S_OUT)/$$f.wasm || exit 1; done
 	# The driver's results without the proxies, which the record must match
 	wac compose $(P3S)/compose.wac -d test:host=$(P3S_OUT)/host.wasm -d test:main=$(P3S_OUT)/guest.wasm -d test:driver=$(P3S_OUT)/driver.wasm -o $(P3S_OUT)/plain.wasm
-	$(WASMTIME) --invoke 'run()' $(P3S_OUT)/plain.wasm | grep -qx '(12, 10, 70, 15, 21)'
+	$(WASMTIME) --invoke 'run()' $(P3S_OUT)/plain.wasm | grep -qx '(12, 10, 70, 15, 21, 49)'
 	$(INSTRUMENT) -m record $(P3S_OUT)/guest.wasm
 	wac compose $(P3S)/compose.wac -d test:host=$(P3S_OUT)/host.wasm -d test:main=composed.wasm -d test:driver=$(P3S_OUT)/driver.wasm -o $(P3S_OUT)/record.wasm
 	$(WASMTIME) --invoke 'run()' $(P3S_OUT)/record.wasm > $(P3S_OUT)/record.out
-	tail -1 $(P3S_OUT)/record.out | grep -qx '(12, 10, 70, 15, 21)'
+	tail -1 $(P3S_OUT)/record.out | grep -qx '(12, 10, 70, 15, 21, 49)'
 	grep '^{' $(P3S_OUT)/record.out > $(P3S_OUT)/trace.out
 	# A stream the host makes: its relay's writes to the guest, which reads them, and its drop
 	grep -q '"Ret":{"subtask":"#subtask-1","ret":"#stream-1"' $(P3S_OUT)/trace.out
@@ -164,6 +164,8 @@ test-p3-stream:
 	# A stream an export returns, which the guest writes after it returned: the return hands the
 	# host its end, so it meets the stream
 	grep -q '{"side":{"Host":"#task-5"},"with":\["#stream-5"\],"ExportRet":{"ret":"#stream-5"' $(P3S_OUT)/trace.out
+	# A cancel of a read that the host's bytes reached first returns them, and the host's drop
+	grep -q '"CancelRead":{"end":"@0:2","result":{"Copied":{"count":3,"result":"Dropped"}}}' $(P3S_OUT)/trace.out
 	$(INSTRUMENT) -m replay $(P3S_OUT)/guest.wasm
 	$(WASMTIME) --invoke 'start()' composed.wasm < $(P3S_OUT)/trace.out
 	# The host's writes are the guest's input ...
@@ -189,6 +191,10 @@ test-p3-stream:
 	sed -e 's/"with":\["#stream-5"\],"ExportRet"/"ExportRet"/' $(P3S_OUT)/trace.out > $(P3S_OUT)/handed.out
 	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3S_OUT)/handed.out 2> $(P3S_OUT)/handed.err
 	grep -q 'the trace has the host use #stream-5, which is no end the guest shares' $(P3S_OUT)/handed.err
+	# A replay does the host's lines a cancel meets before it, so its count is checked
+	sed -e 's/"CancelRead":{"end":"@0:2","result":{"Copied":{"count":3,/"CancelRead":{"end":"@0:2","result":{"Copied":{"count":2,/' $(P3S_OUT)/trace.out > $(P3S_OUT)/cancel.out
+	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3S_OUT)/cancel.out 2> $(P3S_OUT)/cancel.err
+	grep -q 'the run has {"side":{"Guest":"#task-6"},"CancelRead":{"end":"@0:2","result":{"Copied":{"count":3,"result":"Dropped"}}}}' $(P3S_OUT)/cancel.err
 
 # Records and replays tests/fixtures/p3/guest.wat, a P3 guest with overlapping async exports
 # over an async import, between the host of host.wat and the driver of driver.wat (see

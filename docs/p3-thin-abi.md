@@ -1235,11 +1235,21 @@ built-in, with what it returned:
   or the proxy lifting its async forwarding functions with a callback of its own, as the relays
   declare their built-ins by hand.
 
+A cancel of a stream copy that moved some items records and replays with nothing new.
+`tests/fixtures/p3-stream`'s `peek(3)` reads the host's stream with room for 64, which blocks,
+yields, and cancels: the host's 3 bytes and its drop reached the pending read first, so the
+cancel returns `{"Copied":{"count":3,"result":"Dropped"}}`. The cancel's line meets the stream in
+`with`, so a replay does the host's write and drop on the mock before the cancel, which then
+returns the same. `make test-p3-stream` checks the line, and that a trace with another count
+fails. The fixture's host yields before it writes, so that the guest's read blocks without the
+proxies too, as it does behind the relay, which is a scheduling step later (see
+[Limits](#limits)).
+
 Still to do: the blocked-cancel and resource-race fixtures, which don't exist on this branch
 (the `p3` branch's cancel events, `85d0540`, and its replay of a trace cut short by a trap,
-`5439c1c`, were on the old executor and were not brought over); a stream or future cancel of a
-copy that moved some items, which the guest's `CancelRead` and `CancelWrite` lines (step 6a)
-already record; the host cancelling an export; and strict Γ checks on slot reuse.
+`5439c1c`, were on the old executor and were not brought over); a cancel of the guest's write,
+which a relay reading with a large buffer always takes whole; the host cancelling an export; and
+strict Γ checks on slot reuse.
 
 **5. Concurrency and modes.** Overlapping exports with identical arguments, sibling threads,
 diagnostics for unsupported schedules, the optional yield gate. Move fuzz and dialog onto the

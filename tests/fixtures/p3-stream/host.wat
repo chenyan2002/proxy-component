@@ -1,5 +1,6 @@
 ;; The host of guest.wat, with stackful async exports:
-;; - `open(n)` returns a stream, then writes the bytes 1..=n to it in one write and drops it.
+;; - `open(n)` returns a stream, yields, then writes the bytes 1..=n to it in one write and drops
+;;   it. The yield lets the caller's first read of it block, with no proxy between them too.
 ;; - `sum(s)` reads s until its writer drops it, and returns the sum of its bytes.
 ;; - `later(x)` returns a future, then writes x * 10 to it and drops it.
 (component
@@ -22,6 +23,7 @@
   (canon waitable.join (core func $join))
   (canon waitable-set.wait (memory $mem) (core func $wait))
   (canon waitable-set.drop (core func $close))
+  (canon thread.yield (core func $yield))
   (canon task.return (result $s) (core func $ret_s))
   (canon task.return (result $f) (core func $ret_f))
   (canon task.return (result u32) (core func $ret_u))
@@ -39,6 +41,7 @@
     (import "" "join" (func $join (param i32 i32)))
     (import "" "wait" (func $wait (param i32 i32) (result i32)))
     (import "" "close" (func $close (param i32)))
+    (import "" "yield" (func $yield (result i32)))
     (import "" "ret_s" (func $ret_s (param i32)))
     (import "" "ret_f" (func $ret_f (param i32)))
     (import "" "ret_u" (func $ret_u (param i32)))
@@ -72,6 +75,7 @@
       (local.set $ends (call $snew))
       (local.set $w (i32.wrap_i64 (i64.shr_u (local.get $ends) (i64.const 32))))
       (call $ret_s (i32.wrap_i64 (local.get $ends)))
+      (drop (call $yield))
       (if (i32.eq (call $swrite (local.get $w) (i32.const 512) (local.get $n)) (i32.const -1))
         (then (drop (call $wait_on (local.get $w)))))
       (call $sdropw (local.get $w)))
@@ -91,7 +95,7 @@
     (export "sdropr" (func $sdropr)) (export "sdropw" (func $sdropw))
     (export "fnew" (func $fnew)) (export "fwrite" (func $fwrite)) (export "fdropw" (func $fdropw))
     (export "new" (func $new)) (export "join" (func $join)) (export "wait" (func $wait))
-    (export "close" (func $close))
+    (export "close" (func $close)) (export "yield" (func $yield))
     (export "ret_s" (func $ret_s)) (export "ret_f" (func $ret_f)) (export "ret_u" (func $ret_u))))))
   (func $open async (param "n" u32) (result $s) (canon lift (core func $i "open") async))
   (func $sum async (param "s" $s) (result u32) (canon lift (core func $i "sum") async))

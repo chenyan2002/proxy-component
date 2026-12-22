@@ -1,6 +1,7 @@
 ;; Calls guest.wat's exports as a host would, one at a time: `relay(3)`, `make(4)`,
 ;; `resolve(7)`, `count` of a stream it writes the bytes 1..=5 to, and `produce(6)`, whose stream
-;; it reads to its end. Returns their results in that order, `produce`'s as the sum of its bytes.
+;; it reads to its end, and `peek(3)`. Returns their results in that order, `produce`'s as the sum
+;; of its bytes.
 (component
   (type $s (stream u8))
   (import "test:p3s/api" (instance $api
@@ -8,12 +9,14 @@
     (export "make" (func async (param "n" u32) (result u32)))
     (export "resolve" (func async (param "x" u32) (result u32)))
     (export "count" (func async (param "s" (stream u8)) (result u32)))
-    (export "produce" (func async (param "n" u32) (result (stream u8))))))
+    (export "produce" (func async (param "n" u32) (result (stream u8))))
+    (export "peek" (func async (param "n" u32) (result u32)))))
   (alias export $api "relay" (func $relay))
   (alias export $api "make" (func $make))
   (alias export $api "resolve" (func $resolve))
   (alias export $api "count" (func $count))
   (alias export $api "produce" (func $produce))
+  (alias export $api "peek" (func $peek))
   (core module $base
     (memory (export "mem") 1)
     (data (i32.const 512) "\01\02\03\04\05\06\07\08"))
@@ -24,6 +27,7 @@
   (canon lower (func $resolve) (core func $resolve_s))
   (canon lower (func $count) async (memory $mem) (core func $count_a))
   (canon lower (func $produce) (core func $produce_s))
+  (canon lower (func $peek) (core func $peek_s))
   (canon stream.read $s async (memory $mem) (core func $sread))
   (canon stream.drop-readable $s (core func $sdropr))
   (canon stream.new $s (core func $snew))
@@ -34,7 +38,7 @@
   (canon waitable-set.wait (memory $mem) (core func $wait))
   (canon waitable-set.drop (core func $close))
   (canon subtask.drop (core func $subdrop))
-  (type $results (tuple u32 u32 u32 u32 u32))
+  (type $results (tuple u32 u32 u32 u32 u32 u32))
   (canon task.return (result $results) (core func $return))
   (core module $driver
     (import "" "mem" (memory 1))
@@ -43,6 +47,7 @@
     (import "" "resolve" (func $resolve (param i32) (result i32)))
     (import "" "count" (func $count (param i32 i32) (result i32)))
     (import "" "produce" (func $produce (param i32) (result i32)))
+    (import "" "peek" (func $peek (param i32) (result i32)))
     (import "" "sread" (func $sread (param i32 i32 i32) (result i32)))
     (import "" "sdropr" (func $sdropr (param i32)))
     (import "" "snew" (func $snew (result i64)))
@@ -53,7 +58,7 @@
     (import "" "wait" (func $wait (param i32 i32) (result i32)))
     (import "" "close" (func $close (param i32)))
     (import "" "subdrop" (func $subdrop (param i32)))
-    (import "" "return" (func $return (param i32 i32 i32 i32 i32)))
+    (import "" "return" (func $return (param i32 i32 i32 i32 i32 i32)))
     ;; Waits for the one event of `h`, and returns its payload. The event is at 32.
     (func $wait_on (param $h i32) (result i32) (local $set i32)
       (local.set $set (call $new))
@@ -97,12 +102,13 @@
           (br_if $again (i32.ne (call $wait_on (local.get $sub)) (i32.const 2))))
         (call $subdrop (local.get $sub))))
       (call $return (local.get $a) (local.get $b) (local.get $c) (i32.load (i32.const 16))
-        (call $read_all (call $produce (i32.const 6))))))
+        (call $read_all (call $produce (i32.const 6))) (call $peek (i32.const 3)))))
   (core instance $i (instantiate $driver (with "" (instance
     (export "mem" (memory $mem))
     (export "relay" (func $relay_s)) (export "make" (func $make_s))
     (export "resolve" (func $resolve_s)) (export "count" (func $count_a))
-    (export "produce" (func $produce_s)) (export "sread" (func $sread))
+    (export "produce" (func $produce_s)) (export "peek" (func $peek_s))
+    (export "sread" (func $sread))
     (export "sdropr" (func $sdropr))
     (export "snew" (func $snew)) (export "swrite" (func $swrite)) (export "sdropw" (func $sdropw))
     (export "new" (func $new)) (export "join" (func $join)) (export "wait" (func $wait))
