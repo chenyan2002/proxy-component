@@ -42,7 +42,12 @@ fn untimed(line: &Line) -> Line {
     let mut line = line.clone();
     line.with.clear();
     match &mut line.event {
-        Event::ExportRet(ExportRet { time, .. }) | Event::Ret(Ret { time, .. }) => *time = None,
+        Event::ExportRet(ExportRet { time, .. })
+        | Event::Ret(Ret { time, .. })
+        | Event::SubtaskCancel(SubtaskCancel {
+            result: CancelReturn::Returned(Returned { time, .. }),
+            ..
+        }) => *time = None,
         event => {
             if let Some(Ready {
                 event: WaitableEvent::Subtask(Returned { time, .. }),

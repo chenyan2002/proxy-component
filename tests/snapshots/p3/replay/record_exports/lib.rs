@@ -250,6 +250,59 @@ impl exports::proxy::recorder::start::Guest for Stub {
                     __check_ret(&res, &__wave);
                     proxy::recorder::export_replay::export_ret(&task);
                 }
+                "test:p3/api.abort" => {
+                    if args.len() != 1usize {
+                        __fail(
+                            format!(
+                                "{} takes {} arguments, the trace has {}",
+                                "test:p3/api.abort", 1usize, args.len()
+                            ),
+                        );
+                    }
+                    __set_scope(Some(&task));
+                    let x = <u32 as Relate>::elab(
+                        &__parse(&<u32 as ValueTyped>::value_type(), &args[0usize]),
+                    );
+                    __set_scope(None);
+                    let res = test::p3::api::abort(x).await;
+                    let __wave = expected_ret
+                        .unwrap_or_else(|| {
+                            __fail(
+                                format!(
+                                    "{} returns a value, the trace has none",
+                                    "test:p3/api.abort"
+                                ),
+                            )
+                        });
+                    __check_ret(&res, &__wave);
+                    proxy::recorder::export_replay::export_ret(&task);
+                }
+                "test:p3/api.late" => {
+                    if args.len() != 1usize {
+                        __fail(
+                            format!(
+                                "{} takes {} arguments, the trace has {}",
+                                "test:p3/api.late", 1usize, args.len()
+                            ),
+                        );
+                    }
+                    __set_scope(Some(&task));
+                    let x = <u32 as Relate>::elab(
+                        &__parse(&<u32 as ValueTyped>::value_type(), &args[0usize]),
+                    );
+                    __set_scope(None);
+                    let res = test::p3::api::late(x).await;
+                    let __wave = expected_ret
+                        .unwrap_or_else(|| {
+                            __fail(
+                                format!(
+                                    "{} returns a value, the trace has none", "test:p3/api.late"
+                                ),
+                            )
+                        });
+                    __check_ret(&res, &__wave);
+                    proxy::recorder::export_replay::export_ret(&task);
+                }
                 _ => {
                     __fail(
                         format!(

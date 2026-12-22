@@ -57,9 +57,9 @@ use futures_channel::oneshot;
 use gamma::{EndKind, Kind, Location, Slot};
 use label::{Label, Subtask, Task, Thread};
 use trace::{
-    Call as CallLine, CallbackCode, CopyResult, CopyReturn, Event, ExportCall, ExportRet,
-    GuestCancel, GuestCopy, HostDone, Line, Ready, Ret, Returned, Side, StreamCopy,
-    WaitableEvent,
+    Call as CallLine, CallbackCode, CancelReturn, CopyResult, CopyReturn, Event, ExportCall,
+    ExportRet, GuestCancel, GuestCopy, HostDone, Line, Ready, Ret, Returned, Side, StreamCopy,
+    SubtaskCancel, WaitableEvent,
 };
 
 /// What a hook site does, from the rewriter's site list.
@@ -78,6 +78,8 @@ pub enum Op {
     /// `thread.yield` and the other built-ins that yield and come back.
     Yield,
     SubtaskDrop,
+    /// `subtask.cancel`, async or not.
+    SubtaskCancel,
     /// `{stream,future}.{read,write}`, async or not: the guest's own copy on its end.
     Copy {
         write: bool,
@@ -104,6 +106,7 @@ impl Op {
             "waitable-set.poll" => Op::Poll,
             "thread.yield" | "thread.yield-then-resume" | "thread.yield-then-promote" => Op::Yield,
             "subtask.drop" => Op::SubtaskDrop,
+            "subtask.cancel" => Op::SubtaskCancel,
             "stream.read" | "stream.write" | "future.read" | "future.write" => Op::Copy {
                 write: name.ends_with("write"),
                 stream: name.starts_with("stream"),
@@ -161,6 +164,9 @@ const BLOCKED: u64 = 0xffff_ffff;
 /// Subtask states, in the low 4 bits of an async lowering's result and in a subtask event.
 const STARTED: u32 = 1;
 const RETURNED: u32 = 2;
+/// The states a cancelled subtask ends in: before its callee started, and before it returned.
+const CANCELLED_BEFORE_STARTED: u32 = 3;
+const CANCELLED_BEFORE_RETURNED: u32 = 4;
 
 /// Where a line runs: its task and thread labels, without `#`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -672,6 +678,11 @@ impl<C: Context> Runtime<C> {
             }
             // A call its caller blocks in.
             Event::Ret(Ret { subtask, ret, .. }) => self.resolve(subtask, ret.clone()),
+            // A cancel that came too late: the call returned first.
+            Event::SubtaskCancel(SubtaskCancel {
+                subtask,
+                result: CancelReturn::Returned(Returned { ret, .. }),
+            }) => self.resolve(subtask, ret.clone()),
             event => {
                 if let Some(Ready {
                     source,
@@ -1130,6 +1141,16 @@ impl<C: Context> Runtime<C> {
                 self.current = None;
                 self.publish()?;
             }
+            // A synchronous cancel may block until the callee has ended, so its turn ends; the
+            // trace's result tells Rule 2 whether the call returned before the cancel.
+            Op::SubtaskCancel => {
+                let at = self.at(slot)?;
+                self.expect(&at, "subtask.cancel", |e| {
+                    matches!(e, Event::SubtaskCancel(_))
+                })?;
+                self.current = None;
+                self.publish()?;
+            }
             Op::SubtaskDrop => {}
             Op::Lower => fail!("an async lowering has no before hook"),
             Op::Other(name) => fail!("{name} is not supported yet"),
@@ -1213,6 +1234,26 @@ impl<C: Context> Runtime<C> {
                 let at = self.at(slot)?;
                 let with = self.ends(stream, write);
                 self.push_with(&at, with, event)?;
+            }
+            Op::SubtaskCancel => {
+                self.current = Some(slot);
+                let at = self.at(slot)?;
+                let subtask = self.source(slot, EVENT_SUBTASK, a)?;
+                let result = match result {
+                    BLOCKED => CancelReturn::Blocked,
+                    r => match self.ended(&subtask, r as u32)? {
+                        Some(returned) => CancelReturn::Returned(returned),
+                        None if r as u32 == CANCELLED_BEFORE_STARTED => {
+                            CancelReturn::CancelledBeforeStarted
+                        }
+                        None => CancelReturn::CancelledBeforeReturned,
+                    },
+                };
+                let cancel = SubtaskCancel {
+                    subtask: subtask.to_string(),
+                    result,
+                };
+                self.push(&at, Event::SubtaskCancel(cancel))?;
             }
             Op::Wait | Op::Poll | Op::SubtaskDrop => {
                 fail!("{:?} has no after hook", site.op)
@@ -1326,25 +1367,48 @@ impl<C: Context> Runtime<C> {
             return Ok((Some(ready), self.ends(stream, write)));
         }
         let subtask = self.source(slot, code, p1)?;
-        if p2 != RETURNED {
-            fail!("subtask state {p2} is not supported yet");
-        }
-        let call = self.calls.remove(&subtask).unwrap();
-        let ret = match (call.external, call.result) {
-            (true, Some(ret)) => ret,
-            (true, None) => fail!("{subtask} was delivered before the host gave its result"),
-            // No proxy sees a call between two instances of the guest.
-            (false, _) => None,
+        let event = match self.ended(&subtask, p2)? {
+            Some(returned) => WaitableEvent::Subtask(returned),
+            None if p2 == CANCELLED_BEFORE_RETURNED => WaitableEvent::SubtaskCancelled,
+            None => fail!("a subtask event has state {p2}"),
         };
         let ready = Ready {
             source: subtask.to_string(),
-            event: WaitableEvent::Subtask(Returned {
-                ret,
-                time: call.time,
-            }),
+            event,
         };
-        label::close(&mut self.ctx, &subtask)?;
         Ok((Some(ready), vec![]))
+    }
+
+    /// The guest learned that `subtask` ended in `state`, by an event or by its cancel: retires
+    /// it, and returns its result if it returned, or none if it was cancelled.
+    fn ended(&mut self, subtask: &Subtask, state: u32) -> Result<Option<Returned>, Error> {
+        let returned = match state {
+            RETURNED => {
+                let call = self.calls.remove(subtask).unwrap();
+                let ret = match (call.external, call.result) {
+                    (true, Some(ret)) => ret,
+                    (true, None) => {
+                        fail!("{subtask} was delivered before the host gave its result")
+                    }
+                    // No proxy sees a call between two instances of the guest.
+                    (false, _) => None,
+                };
+                Some(Returned {
+                    ret,
+                    time: call.time,
+                })
+            }
+            CANCELLED_BEFORE_STARTED | CANCELLED_BEFORE_RETURNED => {
+                self.calls.remove(subtask);
+                // A replay's parked call never gets the trace's answer: its forwarding code was
+                // dropped with the callee's task.
+                self.waiting.parked.remove(subtask);
+                None
+            }
+            state => fail!("subtask state {state} is not supported yet"),
+        };
+        label::close(&mut self.ctx, subtask)?;
+        Ok(returned)
     }
 }
 

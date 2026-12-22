@@ -654,7 +654,7 @@ the guest's every outcome, so a replay can place each host line. The order is no
 in two places, both harmless. The guest's chain orders turns that may commute, which a replay
 never needs to reorder, since the run drives them. And an ambiguous handle adds edges, which
 can leave two events pending as today. What the trace still lacks is unrelated to the order
-and belongs to step 4: the host cancelling an export, and the result of `subtask.cancel`.
+and belongs to step 4: the host cancelling an export.
 
 The end of a trace of `tests/wasi_http_p3.wasm`'s `/wait?ms=250` in this format, with the guest's two writes where
 they presumably fell:
@@ -1196,12 +1196,58 @@ records and replays `tests/wasi_http_p3.wasm` and joins `make test`.
 the mock end's; `subtask.cancel`; strict Γ checks on slot reuse.
 *Done when* the blocked-cancel and resource-race fixtures pass.
 
+*Started.* `subtask.cancel` records and replays. Its line is the guest's, named after the
+built-in, with what it returned:
+
+```jsonl
+{"side":{"Guest":"#task-12"},"SubtaskCancel":{"subtask":"#subtask-15","result":"CancelledBeforeReturned"}}
+{"side":{"Guest":"#task-13"},"SubtaskCancel":{"subtask":"#subtask-16","result":{"Returned":{"ret":"1130","time":25583}}}}
+```
+
+- **The result** is `Blocked`, `CancelledBeforeStarted`, `CancelledBeforeReturned`, or
+  `Returned` with the call's result, when the cancel came after the host had returned. A cancel
+  that returned `Blocked` ends with a SUBTASK event, `Subtask` or the new `SubtaskCancelled`.
+  Each of these retires the subtask's label, as a delivery does.
+- **Replay** needs nothing new from the proxies. The callee of the guest's cancel is the imports
+  proxy's task, which wit-bindgen ends when it is cancelled: it drops the forwarding code, which
+  in a record cancels the host's call, and calls `task.cancel`. A replay's parked call is
+  dropped with it, and the runtime forgets it. A `Returned` is Rule 2's to place: the cancel's
+  `before` hook completes the parked call, as for a `Ret`, so the call has returned when the
+  cancel runs, and the cancel returns RETURNED as it did in the record.
+- **The fixture**: `tests/fixtures/p3`'s host ends a cancelled `get` with `task.cancel`.
+  `abort` cancels a pending `get` at once, and `late` cancels one after yielding until the host
+  answered. `make test-p3` checks both lines, and that a trace whose `abort` cancel came too
+  late replays a guest that returns 2 instead of 4.
+- **Not reproduced yet: a cancel that blocks.** A host may take turns to finish a cancel. With
+  the fixture's host changed to yield three times on TASK_CANCELLED, and `abort`'s cancel made
+  async (which needs `-W component-model-more-async-builtins`), the record writes
+  `"result":"Blocked"`, and its replay fails: the run's cancel returns
+  `CancelledBeforeReturned`. A synchronous cancel that blocked fails the same way once another
+  task's lines fall inside it. The trace has what a replay needs: the `Blocked`, and the
+  `SubtaskCancelled` delivery later. What stops it is wit-bindgen: on TASK_CANCELLED its export
+  glue drops the forwarding future, whose `TaskCancelOnDrop` calls `task.cancel` at once, so the
+  imports proxy's task has ended before the guest's cancel returns.
+
+  The fix is a parked call that stays parked: on TASK_CANCELLED the proxy's task keeps waiting,
+  and Rule 2 ends it with `task.cancel` when the guest's next line is its `SubtaskCancelled`, as
+  it ends a parked call with `task.return` at its delivery (S1). It needs an async export of the
+  imports proxy that sees its cancellation instead of being dropped: an opt-in in wit-bindgen,
+  or the proxy lifting its async forwarding functions with a callback of its own, as the relays
+  declare their built-ins by hand.
+
+Still to do: the blocked-cancel and resource-race fixtures, which don't exist on this branch
+(the `p3` branch's cancel events, `85d0540`, and its replay of a trace cut short by a trap,
+`5439c1c`, were on the old executor and were not brought over); a stream or future cancel of a
+copy that moved some items, which the guest's `CancelRead` and `CancelWrite` lines (step 6a)
+already record; the host cancelling an export; and strict Γ checks on slot reuse.
+
 **5. Concurrency and modes.** Overlapping exports with identical arguments, sibling threads,
 diagnostics for unsupported schedules, the optional yield gate. Move fuzz and dialog onto the
 same runtime. Add the stock-Wasmtime tests to `make test` and CI.
 
-**6. DAG replay.** *Proposed* (see [The trace as a DAG](#the-trace-as-a-dag)). Each step
-keeps `make test` passing, and the format steps (a to c) keep today's linear cursor.
+**6. DAG replay.** *Done* (see [The trace as a DAG](#the-trace-as-a-dag)), but g, which was
+weighed and left out. Each step kept `make test` passing, and the format steps (a to c) kept the
+linear cursor.
 
 - **a. The guest's copies.** *Done.* The site table hooks the async `{stream,future}.{read,write}`
   and `cancel-*` (`AROUND`, as their synchronous forms already were). The runtime's `after`
@@ -1266,7 +1312,14 @@ keeps `make test` passing, and the format steps (a to c) keep today's linear cur
   *Done.* `make test-http` replays its three requests and is in `make test`. The Limits entry
   keeps the picks the DAG replay does not remove: an export called while another task is
   ready, and events the host does not make.
-- **g. Maybe: no `HostDone` of a write**, once the guest's `Read` lines carry its count, if a
-  write the guest never reads still checks.
+- **g. No `HostDone` of a host write.** *Left out.* The idea: the guest's own lines already
+  have the count of each copy (a `Read` that completed at once, or the event of one that
+  blocked), so the host's `HostDone` of a write repeats it, and the mock could collect the
+  completion when it starts its next operation. `HostDrop` is not in question. It stays: a
+  write's `HostDone` is the only line for a copy the guest never completes. When the guest drops
+  its end unread, the host's write ends `Dropped`, and no guest line says so, since a drop of an
+  end is not hooked (the `/wait` trace's `#future-2`). Without it the check of that drop goes,
+  and the mock needs a rule for when to collect a completion no line names. One line per write
+  is not worth that.
 
 S1 and S4 gated step 2, and both pass. S2, S3, S5, S6, S9 and S10 gate step 3, and all pass.

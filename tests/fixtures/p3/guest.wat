@@ -7,6 +7,10 @@
 ;; - `block` (stackful): a synchronous call of `get(x + 100)`, which blocks.
 ;; - `spin` (stackful): `get(x + 100)` is pending. It yields until the host has answered, so a
 ;;   poll gets the return. Returns it + 1.
+;; - `abort` (stackful): `get(x + 100)` is pending, and a synchronous `subtask.cancel` ends it
+;;   before it returns. Returns the cancel's state, CANCELLED_BEFORE_RETURNED (4).
+;; - `late` (stackful): `get(x + 100)` is pending. It yields until the host has answered, so its
+;;   cancel comes too late and returns RETURNED. Returns the result.
 ;; With the host's resource `counter`, whose async `read` is always pending, each of these
 ;; lends its counter on to `read`, waits, drops the counter and returns the read's result:
 ;; - `peek(c)` (stackful): c is lent to the export.
@@ -35,6 +39,7 @@
   (canon waitable-set.wait (memory $mem) (core func $wait))
   (canon waitable-set.poll (memory $mem) (core func $poll))
   (canon subtask.drop (core func $drop))
+  (canon subtask.cancel (core func $cancel))
   (canon waitable-set.drop (core func $close))
   (canon task.return (result u32) (core func $return))
   (canon context.get i32 0 (core func $ctx_get))
@@ -57,6 +62,7 @@
     (import "" "make" (func $make (param i32) (result i32)))
     (import "" "read" (func $read (param i32 i32) (result i32)))
     (import "" "rdrop" (func $rdrop (param i32)))
+    (import "" "cancel" (func $cancel (param i32) (result i32)))
     ;; A task's two results and its event, at 64 * (x & 0xff).
     (func (export "run") (param $x i32) (local $base i32) (local $state i32) (local $sub i32) (local $set i32)
       (local.set $base (i32.shl (i32.and (local.get $x) (i32.const 0xff)) (i32.const 6)))
@@ -127,6 +133,28 @@
       (call $drop (local.get $sub))
       (call $close (local.get $set))
       (call $return (i32.add (i32.load (local.get $base)) (i32.const 1))))
+    ;; The result at 64 * (x & 0xff).
+    (func (export "abort") (param $x i32) (local $base i32) (local $state i32) (local $sub i32)
+      (local.set $base (i32.shl (i32.and (local.get $x) (i32.const 0xff)) (i32.const 6)))
+      (local.set $state (call $get (i32.add (local.get $x) (i32.const 100)) (local.get $base)))
+      (if (i32.ne (i32.and (local.get $state) (i32.const 15)) (i32.const 1)) (then unreachable))
+      (local.set $sub (i32.shr_u (local.get $state) (i32.const 4)))
+      (local.set $state (call $cancel (local.get $sub)))
+      (call $drop (local.get $sub))
+      (call $return (local.get $state)))
+    (func (export "late") (param $x i32) (local $base i32) (local $state i32) (local $sub i32) (local $n i32)
+      (local.set $base (i32.shl (i32.and (local.get $x) (i32.const 0xff)) (i32.const 6)))
+      (local.set $state (call $get (i32.add (local.get $x) (i32.const 100)) (local.get $base)))
+      (if (i32.ne (i32.and (local.get $state) (i32.const 15)) (i32.const 1)) (then unreachable))
+      (local.set $sub (i32.shr_u (local.get $state) (i32.const 4)))
+      (loop $again
+        (drop (call $yield))
+        (local.set $n (i32.add (local.get $n) (i32.const 1)))
+        (br_if $again (i32.lt_u (local.get $n) (i32.const 20))))
+      ;; RETURNED: the result is in place.
+      (if (i32.ne (call $cancel (local.get $sub)) (i32.const 2)) (then unreachable))
+      (call $drop (local.get $sub))
+      (call $return (i32.load (local.get $base))))
     ;; Reads the counter of handle h, waits for the result, drops h and returns the result.
     ;; The result and the event are at 1024 + 64 * h.
     (func $read_and_drop (param $h i32) (local $base i32) (local $state i32) (local $sub i32) (local $set i32)
@@ -155,7 +183,8 @@
     (export "drop" (func $drop)) (export "close" (func $close)) (export "return" (func $return))
     (export "ctx_get" (func $ctx_get)) (export "ctx_set" (func $ctx_set))
     (export "get_sync" (func $get_sync)) (export "yield" (func $yield))
-    (export "make" (func $make_c)) (export "read" (func $read_a)) (export "rdrop" (func $rdrop))))))
+    (export "make" (func $make_c)) (export "read" (func $read_a)) (export "rdrop" (func $rdrop))
+    (export "cancel" (func $cancel))))))
   (func $run async (param "x" u32) (result u32)
     (canon lift (core func $g "run") async))
   (func $tick async (param "x" u32) (result u32)
@@ -172,6 +201,10 @@
     (canon lift (core func $g "keep") async))
   (func $fresh async (param "x" u32) (result u32)
     (canon lift (core func $g "fresh") async))
+  (func $abort async (param "x" u32) (result u32)
+    (canon lift (core func $g "abort") async))
+  (func $late async (param "x" u32) (result u32)
+    (canon lift (core func $g "late") async))
   ;; Re-exports the host's `counter` with the functions, as wit-component does, so that the
   ;; interface uses the host's type.
   (component $shim
@@ -184,14 +217,17 @@
     (import "peek" (func $peek async (param "c" (borrow $t)) (result u32)))
     (import "keep" (func $keep async (param "c" (own $t)) (result u32)))
     (import "fresh" (func $fresh async (param "x" u32) (result u32)))
+    (import "abort" (func $abort async (param "x" u32) (result u32)))
+    (import "late" (func $late async (param "x" u32) (result u32)))
     (export $e "counter" (type $t))
     (export "run" (func $run)) (export "tick" (func $tick)) (export "fetch" (func $fetch))
     (export "block" (func $block)) (export "spin" (func $spin))
     (export "peek" (func $peek) (func async (param "c" (borrow $e)) (result u32)))
     (export "keep" (func $keep) (func async (param "c" (own $e)) (result u32)))
-    (export "fresh" (func $fresh)))
+    (export "fresh" (func $fresh)) (export "abort" (func $abort)) (export "late" (func $late)))
   (instance $api (instantiate $shim
     (with "counter" (type $counter)) (with "run" (func $run)) (with "tick" (func $tick))
     (with "fetch" (func $fetch)) (with "block" (func $block)) (with "spin" (func $spin))
-    (with "peek" (func $peek)) (with "keep" (func $keep)) (with "fresh" (func $fresh))))
+    (with "peek" (func $peek)) (with "keep" (func $keep)) (with "fresh" (func $fresh))
+    (with "abort" (func $abort)) (with "late" (func $late))))
   (export "test:p3/api" (instance $api)))

@@ -18,11 +18,25 @@ interface types {
   /// A future's carries no count: its one value was copied if it completed.
   variant waitable-event {
     subtask(returned),
+    /// A SUBTASK event with state CANCELLED_BEFORE_RETURNED: the subtask the guest cancelled
+    /// with a `subtask-cancel` that returned BLOCKED ended without a result.
+    subtask-cancelled,
     stream-read(stream-copy),
     stream-write(stream-copy),
     future-read(copy-result),
     future-write(copy-result),
   }
+  /// What `subtask.cancel` returns: BLOCKED, whose outcome a later SUBTASK event gives, or the
+  /// subtask's final state. The cancel came too late when the subtask had returned, and the
+  /// guest has its result.
+  variant cancel-return {
+    blocked,
+    returned(returned),
+    cancelled-before-started,
+    cancelled-before-returned,
+  }
+  /// The guest cancels the subtask `subtask`, and what the cancel returned.
+  record subtask-cancel { subtask: string, %result: cancel-return }
   /// What an async lift or its callback returns to the runtime: the callback code.
   enum callback-code { exit, %yield, wait }
   /// The guest got `event` about the waitable `source`. A subtask's source is its label. A
@@ -110,6 +124,8 @@ interface types {
     /// `{stream,future}.cancel-read` and `cancel-write` returned (its `after` hook).
     cancel-read(guest-cancel),
     cancel-write(guest-cancel),
+    /// `subtask.cancel`, async or not, returned (its `after` hook).
+    subtask-cancel(subtask-cancel),
 
     // `canon lift`'s callback protocol, for an async lift with a callback.
 

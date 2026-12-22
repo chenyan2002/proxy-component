@@ -202,7 +202,7 @@ test-p3:
 	wac compose $(P3)/compose.wac -d test:host=$(P3_OUT)/host.wasm -d test:main=composed.wasm -d test:driver=$(P3_OUT)/driver.wasm -o $(P3_OUT)/record.wasm
 	$(WASMTIME) --invoke 'run()' $(P3_OUT)/record.wasm > $(P3_OUT)/record.out
 	# The driver's results, the same as without the proxies, after the trace
-	tail -1 $(P3_OUT)/record.out | grep -qx '(1020, 1040, 1050, 1030, 8, 1091, 10, 20, 30, 40, 50)'
+	tail -1 $(P3_OUT)/record.out | grep -qx '(1020, 1040, 1050, 1030, 8, 1091, 10, 20, 30, 40, 50, 4, 1130)'
 	grep '^{' $(P3_OUT)/record.out > $(P3_OUT)/trace.out
 	# A result at once, one delivered by a wait, one the caller blocked for, and a poll that hits
 	grep -q '"Ret":{"subtask":"#subtask-1","ret":"10","time":[0-9a-z]*}' $(P3_OUT)/trace.out
@@ -218,6 +218,9 @@ test-p3:
 	grep -q '"GuestDrop":"#counter-1"' $(P3_OUT)/trace.out
 	# A counter the guest makes
 	grep -q '"Ret":{"subtask":"#subtask-[0-9]*","ret":"#counter-4"' $(P3_OUT)/trace.out
+	# A cancel that ends a pending call, and one that comes after the call returned
+	grep -q '"SubtaskCancel":{"subtask":"#subtask-15","result":"CancelledBeforeReturned"}' $(P3_OUT)/trace.out
+	grep -q '"SubtaskCancel":{"subtask":"#subtask-16","result":{"Returned":{"ret":"1130",' $(P3_OUT)/trace.out
 	$(INSTRUMENT) -m replay $(P3_OUT)/guest.wasm
 	$(WASMTIME) --invoke 'start()' composed.wasm < $(P3_OUT)/trace.out
 	# A replay checks the guest's calls against the trace ...
@@ -228,6 +231,11 @@ test-p3:
 	sed -e 's/"ret":"1010"/"ret":"1011"/' $(P3_OUT)/trace.out > $(P3_OUT)/ret.out
 	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3_OUT)/ret.out 2> $(P3_OUT)/ret.err
 	grep -qx 'expected 1020, the guest sent 1021' $(P3_OUT)/ret.err
+	# ... including whether a cancel came too late: then the replay delivers the call's result
+	# first, so the guest's cancel returns RETURNED, and abort returns 2
+	sed -e 's/"subtask":"#subtask-15","result":"CancelledBeforeReturned"/"subtask":"#subtask-15","result":{"Returned":{"ret":"1110","time":null}}/' $(P3_OUT)/trace.out > $(P3_OUT)/late.out
+	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3_OUT)/late.out 2> $(P3_OUT)/late.err
+	grep -qx 'expected 4, the guest sent 2' $(P3_OUT)/late.err
 	# A trace with a line the run never reaches fails
 	cp $(P3_OUT)/trace.out $(P3_OUT)/longer.out
 	echo '{"side":{"Guest":"#task-1"},"ThreadYield":null}' >> $(P3_OUT)/longer.out

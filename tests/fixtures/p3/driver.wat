@@ -1,6 +1,7 @@
 ;; Calls guest.wat's exports as a host would: `run(1)`, `run(2)`, `fetch(5)`, `block(3)` and
 ;; `tick(7)` at once, then `spin(9)` alone, then at once `keep` with counters 1, 2 and 3, which it
-;; makes and gives away, `fresh(4)` and `fresh(5)`. Returns their results in that order.
+;; makes and gives away, `fresh(4)` and `fresh(5)`, then `abort(11)` alone and `late(13)` alone.
+;; Returns their results in that order.
 ;;
 ;; It calls no `peek`: a record cannot pass a borrow of the host's resource to an export yet.
 ;; lend.trace replays `peek` instead.
@@ -23,7 +24,9 @@
     (export "block" (func async (param "x" u32) (result u32)))
     (export "spin" (func async (param "x" u32) (result u32)))
     (export "keep" (func async (param "c" (own $counter)) (result u32)))
-    (export "fresh" (func async (param "x" u32) (result u32)))))
+    (export "fresh" (func async (param "x" u32) (result u32)))
+    (export "abort" (func async (param "x" u32) (result u32)))
+    (export "late" (func async (param "x" u32) (result u32)))))
   (alias export $api "run" (func $run))
   (alias export $api "tick" (func $tick))
   (alias export $api "fetch" (func $fetch))
@@ -31,6 +34,8 @@
   (alias export $api "spin" (func $spin))
   (alias export $api "keep" (func $keep))
   (alias export $api "fresh" (func $fresh))
+  (alias export $api "abort" (func $abort))
+  (alias export $api "late" (func $late))
   (core module $base (memory (export "mem") 1))
   (core instance $b (instantiate $base))
   (alias core export $b "mem" (core memory $mem))
@@ -41,12 +46,14 @@
   (canon lower (func $spin) async (memory $mem) (core func $spin_a))
   (canon lower (func $keep) async (memory $mem) (core func $keep_a))
   (canon lower (func $fresh) async (memory $mem) (core func $fresh_a))
+  (canon lower (func $abort) async (memory $mem) (core func $abort_a))
+  (canon lower (func $late) async (memory $mem) (core func $late_a))
   (canon lower (func $make) (core func $make_c))
   (canon waitable-set.new (core func $new))
   (canon waitable.join (core func $join))
   (canon waitable-set.wait (memory $mem) (core func $wait))
   (canon subtask.drop (core func $drop))
-  (canon task.return (result (tuple u32 u32 u32 u32 u32 u32 u32 u32 u32 u32 u32)) (core func $return))
+  (canon task.return (result (tuple u32 u32 u32 u32 u32 u32 u32 u32 u32 u32 u32 u32 u32)) (core func $return))
   (core module $d
     (import "" "mem" (memory 1))
     (import "" "run" (func $run (param i32 i32) (result i32)))
@@ -56,12 +63,14 @@
     (import "" "spin" (func $spin (param i32 i32) (result i32)))
     (import "" "keep" (func $keep (param i32 i32) (result i32)))
     (import "" "fresh" (func $fresh (param i32 i32) (result i32)))
+    (import "" "abort" (func $abort (param i32 i32) (result i32)))
+    (import "" "late" (func $late (param i32 i32) (result i32)))
     (import "" "make" (func $make (param i32) (result i32)))
     (import "" "new" (func $new (result i32)))
     (import "" "join" (func $join (param i32 i32)))
     (import "" "wait" (func $wait (param i32 i32) (result i32)))
     (import "" "drop" (func $drop (param i32)))
-    (import "" "return" (func $return (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32)))
+    (import "" "return" (func $return (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32)))
     ;; The calls not returned yet.
     (global $left (mut i32) (i32.const 0))
     (func $start (param $state i32) (param $set i32)
@@ -94,16 +103,22 @@
       (call $start (call $fresh (i32.const 4) (i32.const 36)) (local.get $set))
       (call $start (call $fresh (i32.const 5) (i32.const 40)) (local.get $set))
       (call $drain (local.get $set))
+      (call $start (call $abort (i32.const 11) (i32.const 44)) (local.get $set))
+      (call $drain (local.get $set))
+      (call $start (call $late (i32.const 13) (i32.const 48)) (local.get $set))
+      (call $drain (local.get $set))
       (call $return
         (i32.load (i32.const 0)) (i32.load (i32.const 4)) (i32.load (i32.const 8))
         (i32.load (i32.const 12)) (i32.load (i32.const 16)) (i32.load (i32.const 20))
         (i32.load (i32.const 24)) (i32.load (i32.const 28)) (i32.load (i32.const 32))
-        (i32.load (i32.const 36)) (i32.load (i32.const 40)))))
+        (i32.load (i32.const 36)) (i32.load (i32.const 40)) (i32.load (i32.const 44))
+        (i32.load (i32.const 48)))))
   (core instance $i (instantiate $d (with "" (instance
     (export "mem" (memory $mem)) (export "run" (func $run_a)) (export "tick" (func $tick_a))
     (export "fetch" (func $fetch_a)) (export "block" (func $block_a)) (export "spin" (func $spin_a))
     (export "keep" (func $keep_a)) (export "fresh" (func $fresh_a)) (export "make" (func $make_c))
+    (export "abort" (func $abort_a)) (export "late" (func $late_a))
     (export "new" (func $new)) (export "join" (func $join)) (export "wait" (func $wait))
     (export "drop" (func $drop)) (export "return" (func $return))))))
-  (func (export "run") async (result (tuple u32 u32 u32 u32 u32 u32 u32 u32 u32 u32 u32))
+  (func (export "run") async (result (tuple u32 u32 u32 u32 u32 u32 u32 u32 u32 u32 u32 u32 u32))
     (canon lift (core func $i "run") async)))

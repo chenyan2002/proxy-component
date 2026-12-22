@@ -204,6 +204,50 @@ impl exports::test::p3::api::Guest for Stub {
         );
         __out
     }
+    async fn abort(x: u32) -> u32 {
+        let __call = proxy::recorder::export_record::open_export();
+        __set_scope(Some(&__call));
+        let mut params: Vec<String> = Vec::new();
+        let x = x.to_proxy();
+        params.push(wasm_wave::to_string(&Relate::synth(&x, Sender::Host)).unwrap());
+        __set_scope(None);
+        proxy::recorder::export_record::export(&__call, "test:p3/api.abort", &params);
+        let __start = proxy::util::debug::now();
+        let res = wrapped_test::p3::api::abort(x).await;
+        let __time = proxy::util::debug::now() - __start;
+        let __ret = Some(
+            wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap(),
+        );
+        let __out = res.to_proxy();
+        proxy::recorder::export_record::export_ret(
+            &__call,
+            __ret.as_deref(),
+            Some(__time),
+        );
+        __out
+    }
+    async fn late(x: u32) -> u32 {
+        let __call = proxy::recorder::export_record::open_export();
+        __set_scope(Some(&__call));
+        let mut params: Vec<String> = Vec::new();
+        let x = x.to_proxy();
+        params.push(wasm_wave::to_string(&Relate::synth(&x, Sender::Host)).unwrap());
+        __set_scope(None);
+        proxy::recorder::export_record::export(&__call, "test:p3/api.late", &params);
+        let __start = proxy::util::debug::now();
+        let res = wrapped_test::p3::api::late(x).await;
+        let __time = proxy::util::debug::now() - __start;
+        let __ret = Some(
+            wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap(),
+        );
+        let __out = res.to_proxy();
+        proxy::recorder::export_record::export_ret(
+            &__call,
+            __ret.as_deref(),
+            Some(__time),
+        );
+        __out
+    }
 }
 impl ValueTyped for test::p3::host::Counter {
     fn value_type() -> Type {

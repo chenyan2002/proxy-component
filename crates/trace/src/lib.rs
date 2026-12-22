@@ -52,9 +52,9 @@ pub mod types {
     pub use crate::bindings::proxy::recorder::types::*;
 }
 pub use types::{
-    Call, CallbackCode, CopyResult, CopyReturn, Event, ExportCall, ExportRet, GuestCancel,
-    GuestCopy, HostDone, HostRead, HostWrite, Ready, Ret, Returned, Side, StreamCopy,
-    WaitableEvent,
+    Call, CallbackCode, CancelReturn, CopyResult, CopyReturn, Event, ExportCall, ExportRet,
+    GuestCancel, GuestCopy, HostDone, HostRead, HostWrite, Ready, Ret, Returned, Side, StreamCopy,
+    SubtaskCancel, WaitableEvent,
 };
 
 impl Event {
@@ -168,6 +168,7 @@ fn display_ready(f: &mut std::fmt::Formatter<'_>, ready: &Ready) -> std::fmt::Re
             f.write_str("-> ")?;
             return ret(f, r, time);
         }
+        WaitableEvent::SubtaskCancelled => return f.write_str("cancelled"),
         WaitableEvent::StreamRead(StreamCopy { count, result }) => ("read", Some(count), result),
         WaitableEvent::StreamWrite(StreamCopy { count, result }) => ("write", Some(count), result),
         WaitableEvent::FutureRead(result) => ("read", None, result),
@@ -260,6 +261,17 @@ impl std::fmt::Display for Event {
                 write!(f, "{op} {end}")?;
                 outcome(f, result)
             }
+            Event::SubtaskCancel(SubtaskCancel { subtask, result }) => {
+                write!(f, "subtask.cancel {subtask} -> ")?;
+                match result {
+                    CancelReturn::Blocked => f.write_str("blocked"),
+                    CancelReturn::Returned(Returned { ret: r, time }) => ret(f, r, time),
+                    CancelReturn::CancelledBeforeStarted => f.write_str("cancelled before started"),
+                    CancelReturn::CancelledBeforeReturned => {
+                        f.write_str("cancelled before returned")
+                    }
+                }
+            }
             Event::HostWrite(HostWrite { items }) => write!(f, "write {items}"),
             Event::HostRead(HostRead { capacity }) => write!(f, "read {capacity}"),
             Event::HostDone(HostDone {
@@ -311,9 +323,13 @@ mod tests {
 {"side":{"Guest":"#task-1"},"with":["#stream-1","#stream-3"],"Read":{"end":"@0:3","len":64,"result":"Blocked"}}
 {"side":{"Guest":"#task-1"},"Write":{"end":"@0:4","len":null,"result":{"Copied":{"count":0,"result":"Completed"}}}}
 {"side":{"Guest":"#task-1"},"CancelRead":{"end":"@0:3","result":{"Copied":{"count":2,"result":"Cancelled"}}}}
+{"side":{"Guest":"#task-1"},"SubtaskCancel":{"subtask":"#subtask-3","result":"Blocked"}}
+{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"#subtask-3","event":"SubtaskCancelled"}}
+{"side":{"Guest":"#task-1"},"SubtaskCancel":{"subtask":"#subtask-4","result":{"Returned":{"ret":"5","time":6}}}}
+{"side":{"Guest":"#task-1"},"SubtaskCancel":{"subtask":"#subtask-5","result":"CancelledBeforeReturned"}}
 "##;
         let lines = parse(text);
-        assert_eq!(lines.len(), 20);
+        assert_eq!(lines.len(), 24);
         assert_eq!(lines[9].host_object(), Some("#task-1"));
         assert_eq!(lines[10].thread(), Some("#task-2"));
         assert_eq!(lines[16].event, Event::HostDrop(None));

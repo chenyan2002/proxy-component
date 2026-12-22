@@ -38,6 +38,7 @@ impl abi_proxy::component::Host for Io {
         ("waitable-set.wait", 0u32, &[]),
         ("waitable-set.poll", 0u32, &[]),
         ("subtask.drop", 0u32, &[]),
+        ("subtask.cancel", 0u32, &[]),
         ("thread.yield", 0u32, &[]),
         ("lift", 0u32, &["test:p3/api.run"]),
         ("lift", 0u32, &["test:p3/api.tick"]),
@@ -49,6 +50,8 @@ impl abi_proxy::component::Host for Io {
         ("lift", 0u32, &["test:p3/api.peek"]),
         ("lift", 0u32, &["test:p3/api.keep"]),
         ("lift", 0u32, &["test:p3/api.fresh"]),
+        ("lift", 0u32, &["test:p3/api.abort"]),
+        ("lift", 0u32, &["test:p3/api.late"]),
     ];
     fn fail(message: &str) -> ! {
         proxy::util::debug::eprint(message);
