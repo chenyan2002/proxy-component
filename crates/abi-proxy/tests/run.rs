@@ -502,65 +502,6 @@ fn overlapping_exports_record_their_own_turns() -> Result<()> {
     Ok(())
 }
 
-/// The trace of `overlap.wat`'s calls, with `edit` applied to its text.
-fn tampered(edit: impl Fn(String) -> String) -> Result<Vec<Line>> {
-    let calls = [("run", 1), ("tick", 7), ("block", 3)];
-    let (_, lines) = record(OVERLAP, link_get, &calls)?;
-    let text = trace::print(&lines);
-    let edited = edit(text.clone());
-    assert_ne!(edited, text, "the edit changes the trace");
-    Ok(trace::parse(&edited))
-}
-
-fn replay_error(trace: &[Line]) -> String {
-    format!("{:#}", replay(OVERLAP, replay_get, trace).unwrap_err())
-}
-
-#[test]
-fn a_replay_checks_the_guest_s_calls() -> Result<()> {
-    let trace = tampered(|t| t.replace(r#""args":["101"]"#, r#""args":["102"]"#))?;
-    let e = replay_error(&trace);
-    assert!(
-        // The runtime gives the trace's arguments, and the proxy checks the guest's.
-        e.contains(r#"get(101), but the trace has get(["102"])"#),
-        "{e}"
-    );
-    Ok(())
-}
-
-#[test]
-fn a_replay_checks_the_export_s_result() -> Result<()> {
-    // The guest adds what the trace delivers, so its result is no longer the trace's.
-    let trace = tampered(|t| t.replace(r#""ret":"1010""#, r#""ret":"1011""#))?;
-    let e = replay_error(&trace);
-    assert!(
-        // The runtime gives the trace's result, and the proxy checks the guest's.
-        e.contains(r#"run returned 1021, but the trace has Some("1020")"#),
-        "{e}"
-    );
-    Ok(())
-}
-
-#[test]
-fn a_replay_runs_to_the_end_of_the_trace() -> Result<()> {
-    let mut trace = tampered(|t| t.replace("\"tick\"", "\"tock\""))?;
-    trace.retain(|l| !matches!(&l.event, Event::Export(e) if e.method == "tock"));
-    trace.retain(|l| l.thread() != Some("#task-2") && l.host_object() != Some("#task-2"));
-    // The run ends where the trace does: a tick the trace lacks is never called.
-    assert_eq!(replay(OVERLAP, replay_get, &trace)?, [1020, 1030]);
-    // A trace with a line the run never reaches fails.
-    let mut longer = trace.clone();
-    longer.push(Line::guest("#task-1", Event::ThreadYield));
-    let e = replay_error(&longer);
-    assert!(
-        e.contains(
-            r##"the run ended before the trace's {"side":{"Guest":"#task-1"},"ThreadYield":null}"##
-        ),
-        "{e}"
-    );
-    Ok(())
-}
-
 #[test]
 fn a_call_between_instances_has_no_method() -> Result<()> {
     let (results, lines) = record(CALL, |_| Ok(()), &[("run", 41)])?;

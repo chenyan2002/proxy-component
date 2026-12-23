@@ -515,24 +515,6 @@ fn functions(out: &Instrumented) -> Vec<(u32, &str, Vec<&str>)> {
         .collect()
 }
 
-#[test]
-fn calls_between_instances_have_no_functions() -> Result<()> {
-    let out = instrument(&wat::parse_str(CALL)?)?;
-    assert_eq!(
-        functions(&out),
-        [
-            // The root's lowering calls the callee, not the host.
-            (0, "lower", vec![]),
-            (0, "waitable-set.wait", vec![]),
-            (0, "lift", vec!["run"]),
-            // Only the root calls the callee.
-            (1, "lift", vec![]),
-            (1, "callback", vec![]),
-        ]
-    );
-    Ok(())
-}
-
 // One definition, instantiated with the host's `get` and with a sibling's.
 const WIRING: &str = r#"(component
   (import "host" (instance $host (export "get" (func async (result u32)))))

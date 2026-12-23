@@ -1,9 +1,8 @@
-//! Serve requests with `tests/wasi_http_p3.wasm`, a Rust wasi:http@0.3 service, on Wasmtime's
+//! Serve a request with `tests/wasi_http_p3.wasm`, a Rust wasi:http@0.3 service, on Wasmtime's
 //! own P3 host, with and without instrumentation, and check that the hooks change nothing.
 use abi_instrument::{HookSite, INTERFACE};
 use bytes::Bytes;
 use http_body_util::{BodyExt as _, Full};
-use std::collections::BTreeMap;
 use wasmtime::component::{Component, Linker, ResourceTable};
 use wasmtime::{Config, Engine, Result, Store};
 use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
@@ -163,56 +162,17 @@ async fn serve(hooked: bool, method: &str, path: &str, body: &'static str) -> Re
     })
 }
 
-/// Serve both ways and require the same status and the same body up to `mask`.
-async fn compare(
-    method: &str,
-    path: &str,
-    body: &'static str,
-    mask: fn(&str) -> String,
-) -> Result<Vec<String>> {
-    let plain = serve(false, method, path, body).await?;
-    assert!(plain.lines.is_empty());
-    let hooked = serve(true, method, path, body).await?;
-    assert_eq!(plain.status, hooked.status, "{method} {path}");
-    assert_eq!(mask(&plain.body), mask(&hooked.body), "{method} {path}");
-    assert!(!hooked.lines.is_empty(), "no hook ran for {method} {path}");
-    Ok(hooked.lines)
-}
-
-fn ops(lines: &[String]) -> BTreeMap<String, usize> {
-    let mut ops = BTreeMap::new();
-    for line in lines {
-        let mut words = line.split(' ');
-        let key = format!("{} {}", words.next().unwrap(), words.next().unwrap());
-        *ops.entry(key).or_default() += 1;
-    }
-    ops
-}
-
+/// `/echo` streams the request's body back. `make test-http` leaves it out, since a record can't
+/// relay its trailers; it covers the other routes.
 #[tokio::test(flavor = "multi_thread")]
-async fn routes_behave_the_same() -> Result<()> {
-    let same = |s: &str| s.to_string();
-    for (method, path, body, mask) in [
-        ("GET", "/", "", same as fn(&str) -> String),
-        ("POST", "/echo", "hello, streams", same),
-        ("GET", "/missing", "", same),
-        // Elapsed time and random bytes differ from run to run.
-        ("GET", "/wait?ms=20", "", |s: &str| {
-            s.split(", slept").next().unwrap().to_string()
-        }),
-        ("GET", "/random", "", |s: &str| {
-            s.lines()
-                .map(|l| l.split(':').next().unwrap())
-                .collect::<Vec<_>>()
-                .join("\n")
-        }),
-    ] {
-        let lines = compare(method, path, body, mask).await?;
-        println!("{method} {path}: {:?}", ops(&lines));
-        if std::env::var_os("HOOK_LOG").is_some() {
-            println!("  {}", lines.join("\n  "));
-        }
-    }
+async fn echo_behaves_the_same() -> Result<()> {
+    let body = "hello, streams";
+    let plain = serve(false, "POST", "/echo", body).await?;
+    assert!(plain.lines.is_empty());
+    assert_eq!((plain.status, plain.body.as_str()), (200, body));
+    let hooked = serve(true, "POST", "/echo", body).await?;
+    assert_eq!((hooked.status, hooked.body.as_str()), (200, body));
+    assert!(!hooked.lines.is_empty(), "no hook ran");
     Ok(())
 }
 

@@ -3,19 +3,11 @@
 //! are one test target, so Wasmtime is linked once.
 //!
 //! - `s1`: a sync hook returns a parked call to the guest by yielding.
-//! - `s2`: a view flattens like the original lowering and moves no handle.
-//! - `s3`: an async call's results are in the caller's memory at `RETURNED`.
 //! - `s4`: a wait whose event is pending returns at once.
-//! - `s7`: `thread.index` tells tasks apart across callbacks.
-//! - `s8`: Γ calls never land inside a hook, and a lend ends at `task.return`.
-//! - `streams`: raw endpoint operations from sync exports (S5) and relay threads (S9, S10).
+//! - `s8`: Γ calls never land inside a hook.
 mod s1;
-mod s2;
-mod s3;
 mod s4;
-mod s7;
 mod s8;
-mod streams;
 
 use wasmtime::{Config, Engine, Result};
 

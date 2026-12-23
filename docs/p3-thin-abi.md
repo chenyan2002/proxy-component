@@ -381,8 +381,8 @@ publishes nothing, the sibling runs, and the sibling's exit publishes B.
 
 **Pending async imports** need a subtask the guest can wait on, and resolving it takes a
 `task.return` from the proxy task that owns it. That task parks. The hook that publishes wakes
-it and hands it the thread: `thread.yield-then-promote`. The parked task returns its value and
-exits, and the spec then resumes the hook's thread before the hook's caller. The guest's event
+it and loops on `thread.yield` until it has returned. The parked task returns its value and
+exits, and the hook's thread resumes before the hook's caller. The guest's event
 is pending when the hook returns, which a `poll` requires. Spike S1 confirms this on
 Wasmtime 51 for both callback-lifted and stackful parked tasks.
 
@@ -855,12 +855,18 @@ What this changes elsewhere:
 ## Spikes
 
 Each is a small fixture on Wasmtime 51 and decides a design point before code depends on it.
-The spikes that still guard a decision are one test target,
-[`crates/abi-instrument/tests/spikes`](../crates/abi-instrument/tests/spikes): a module per
-spike (`s1` to `s8`), and `streams` for S5, S9 and S10, whose proxy is the wit-bindgen crate
-`tests/fixtures/spike_streams`. S6's tests went with the spawned-task relays S10 replaced, S1's
-runs without the threads feature and S7's check that stock Wasmtime rejects `thread.index`
-alone went once hosts always enable threading.
+The ones that pin down a scheduling behavior replay relies on, which a failing replay would not
+point at, are one test target,
+[`crates/abi-instrument/tests/spikes`](../crates/abi-instrument/tests/spikes), with a module
+each: S1, S4 and S8's entry half. The others' tests are gone, and their results below are the
+record of the decision:
+- S2 and S3 were for the views, which are not built, and S6 for the spawned-task relays S10
+  replaced.
+- S5, S9 and S10 are now the mock ends and relays themselves, which `make test-p3-stream` and
+  `make test-http` record and replay.
+- S7's answer is what the runtime finds a task by: `overlapping_exports_record_their_own_turns` in
+  `crates/abi-proxy/tests/run.rs` and `make test-p3` overlap tasks with callbacks.
+- S8's borrow half is a rule of the spec, not a choice of Wasmtime's.
 
 | | Question | If it fails |
 | --- | --- | --- |
@@ -881,13 +887,13 @@ The guest async-calls `get`, calls the proxy's sync hook, then polls at once. If
 writes the future, the poll sees nothing. If the hook also switches once, the poll sees `get`
 RETURNED with the value. That holds for `thread.yield-then-promote` to the parked task's thread
 and for a plain `thread.yield` loop, which also works without the threads feature. Either way
-one switch is enough. A ready guest sibling thread does not run during the hook's switch; it
+one switch is enough. (The test now has only what is built: a callback-lifted `get` and the
+`thread.yield` loop.) A ready guest sibling thread does not run during the hook's switch; it
 waits for the guest's own next yield. A sync task that yields only switches to work in its own
 instance, so the hook cannot open a guest turn the trace lacks. **Decision:** the publishing
-hook uses `thread.yield-then-promote` to the parked task's thread and loops on `thread.yield`
-until that task has returned.
+hook loops on `thread.yield` until the parked task has returned.
 
-**S2 result** (`tests/spikes/s2.rs`, Wasmtime 51.0.1). Yes. The guest
+**S2 result** (Wasmtime 51.0.1). Yes. The guest
 imports each original and its view, with every `stream` replaced by `slot { slot: u32 }`,
 and one core module imports both lowerings at the same core type. Instantiation succeeds for
 a bare end and a `u32` (`i32 i32`), `option` (`i32 i32`), `result<_, string>` (`i32 i32 i32`)
@@ -903,7 +909,7 @@ to a `list` of the view. The memory fallback is not built. *Superseded:* the des
 the guest's ends by their pair's identity instead (see [Pair identity](#pair-identity)), so no
 view is built.
 
-**S3 result** (`tests/spikes/s3.rs`, Wasmtime 51.0.1). Yes. A
+**S3 result** (Wasmtime 51.0.1). Yes. A
 callback-lifted callee yields before `task.return`, so the guest's async call is STARTED.
 The guest fills the result area with a sentinel first.
 - **Before the event:** the area still holds the sentinel when the guest waits, and the
@@ -934,8 +940,8 @@ continues the same thread. The fallback (publish from the previous turn end only
 thread is ready) is not built. The Limits entry stays: the spec allows a switch here, and replay
 diagnoses it at the next turn start if a runtime takes one.
 
-**S5 result** (`tests/spikes/streams.rs`, Wasmtime 51.0.1, wit-bindgen 0.63). Yes. The
-proxy is a wit-bindgen crate (`tests/fixtures/spike_streams`), and these are sync exports.
+**S5 result** (Wasmtime 51.0.1, wit-bindgen 0.63). Yes. The proxy was a wit-bindgen crate, and
+these are sync exports.
 - **Starting:** each `begin` export starts a stream read, a stream write or a future read
   through the payload's generated vtable (`<T as wit_stream::StreamPayload>::VTABLE`,
   `wit_future::FuturePayload`), and gets BLOCKED. It joins the end to a private waitable set.
@@ -956,7 +962,7 @@ The vtables live in wit-bindgen's `async` feature, which is on by default and wh
 generated projects enable through `async-spawn`. **Decision:** `Endpoint` is built on the generated vtables.
 Generating the endpoint intrinsics ourselves is not needed.
 
-**S7 result** (`tests/spikes/s7.rs`, Wasmtime 51.0.1). Stock Wasmtime,
+**S7 result** (Wasmtime 51.0.1). Stock Wasmtime,
 as configured by `wasmtime serve -W component-model-async`, rejects `thread.index` at compile
 time: it requires `component-model-threading`, which is off by default. It is the only
 obstacle; the same guest compiles with a constant in its place. With the feature on, each
@@ -995,8 +1001,8 @@ streams, and both log every step through one host function.
 **Decision:** superseded by S10. A relay is a cooperative thread, from sync and async functions
 alike, and the pump is not built.
 
-**S9 result** (first with spawned-task relays, now in `tests/spikes/streams.rs` with S10's
-relay threads). Yes, with one caveat on event order:
+**S9 result** (first with spawned-task relays, then with S10's relay threads). Yes, with one
+caveat on event order:
 - **Where a relay runs:** only while the guest is suspended at a wait or a yield, or inside the
   guest's async call that spawned it, which runs the relay until it first blocks (`produce`'s
   first write starts before the call returns). Never in the middle of a guest turn, and never
@@ -1021,13 +1027,13 @@ read with its capacity, a drop) at the boundary where the record started it. The
 and future hooks are not needed for this. With S10's relay threads, the spawning-call case is
 gone.
 
-**S10 result** (`tests/spikes/streams.rs`, `produce`, `forward` and `produce-async`). Yes.
+**S10 result** (sync and async functions, and both directions). Yes.
 - **Building:** the proxy declares `$root::[thread-new-indirect-v0]` (`(i32 fn, i32 arg) ->
   i32`), `[thread-resume-later]` and the waitable-set built-ins itself, since wit-bindgen 0.63
   has no thread API. wit-component wants the start function in the module's exported funcref
-  table, `__indirect_function_table`, which `--export-table` to the linker gives (the fixture's
-  `build.rs`). The start function is `extern "C" fn(u32)`, passed by its table index. These
-  hand-made declarations are a stopgap until wit-bindgen's thread API is ready.
+  table, `__indirect_function_table`, which `--export-table` to the linker gives. The
+  start function is `extern "C" fn(u32)`, passed by its table index. These hand-made
+  declarations are a stopgap until wit-bindgen's thread API is ready.
 - **Outliving:** a sync export creates the thread, makes it ready, and returns the stream. The
   thread then writes every item, blocking in `waitable-set.wait` between writes, and drops its
   end. The same holds in the other direction (`forward-thread` reads what the guest writes
@@ -1043,9 +1049,10 @@ gone.
 - **Shadow stack:** the threads of an instance share its `__stack_pointer`. A thread that
   waited with frames on the shadow stack would have them overwritten by the next code to run
   in the instance. The relay's start function loops over `step` and the wait, with all its
-  state in a `Box`, and a test checks that it never reads or writes `__stack_pointer` in the
-  compiled module. Other code in the proxy never waits with frames on the stack: wit-bindgen's
-  exports are callback-lifted.
+  state in a `Box`. The spike checked that its start function never read or wrote
+  `__stack_pointer` in the compiled module; no test checks that of
+  `assets/relay.rs`. Other code in the proxy never waits with frames on the stack:
+  wit-bindgen's exports are callback-lifted.
 
 **Decision:** a relay is a cooperative thread created by `ToProxy` wherever an end crosses, in
 sync and async functions alike. It uses the raw vtable operations that `MockEnd` uses, and the

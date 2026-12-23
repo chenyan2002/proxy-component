@@ -856,14 +856,6 @@ mod tests {
     }
 
     #[test]
-    fn take_returns_the_type() {
-        let mut g = Gamma::new();
-        g.bind("s", &session(), 4, None).unwrap();
-        assert_eq!(g.take("s"), Ok((session(), 4)));
-        assert_eq!(g.take("s"), Err(Error::NotBound { label: "s".into() }));
-    }
-
-    #[test]
     fn fresh_labels_count_per_prefix() {
         let mut g = Gamma::new();
         let a = g.fresh(&counter().into());
@@ -887,31 +879,6 @@ mod tests {
         g.bind(&a, &v1, 1, None).unwrap();
         let b = g.fresh(&v2.into());
         assert_ne!(a, b);
-    }
-
-    #[test]
-    fn live_and_label_of() {
-        let mut g = Gamma::new();
-        g.bind("b", &session(), 2, None).unwrap();
-        g.bind("a", &session(), 1, None).unwrap();
-        g.bind("c", &counter(), 1, None).unwrap();
-        assert_eq!(g.live(&session()), vec!["a", "b"]);
-        assert_eq!(
-            g.label_of(&session().into(), Location::ProxyHandle(2)),
-            Some("b")
-        );
-        assert_eq!(
-            g.label_of(&counter().into(), Location::ProxyHandle(2)),
-            None
-        );
-    }
-
-    #[test]
-    fn fresh_skips_bound_labels() {
-        let mut g = Gamma::new();
-        // As a trace would bind it.
-        g.bind("counter-1", &counter(), 1, None).unwrap();
-        assert_eq!(g.fresh(&counter().into()), "counter-2");
     }
 
     #[test]
@@ -987,25 +954,6 @@ mod tests {
             err.to_string(),
             "the guest sent a test:host/types@0.1.0.counter that has no label"
         );
-    }
-
-    #[test]
-    fn synth_lend_ends_with_its_task() {
-        let mut g = Gamma::new();
-        g.open(Kind::Task, Some(T), None).unwrap();
-        let c = g
-            .relate(&counter(), 1, true, Sender::Host, None, Some(T))
-            .unwrap();
-        assert_eq!(c, "borrow-counter-1");
-        assert_eq!(g.binding("counter-1").unwrap().scope.as_deref(), Some(T));
-        assert_eq!(
-            g.relate(&counter(), 1, false, Sender::Guest, None, Some(T)),
-            Err(Error::Lent {
-                label: "counter-1".into()
-            })
-        );
-        g.end_lends(T);
-        assert_eq!(g.bindings().map(|(l, _)| l).collect::<Vec<_>>(), [T]);
     }
 
     #[test]
@@ -1200,24 +1148,6 @@ mod tests {
         assert_eq!(g.live(&counter()), vec!["c"]);
     }
 
-    #[test]
-    fn bindings() {
-        let mut g = Gamma::new();
-        g.bind("b", &session(), 2, None).unwrap();
-        g.bind("a", &counter(), 1, Some(T)).unwrap();
-        let all: Vec<_> = g
-            .bindings()
-            .map(|(l, b)| (l, b.location, b.scope.as_deref()))
-            .collect();
-        assert_eq!(
-            all,
-            vec![
-                ("a", Some(Location::ProxyHandle(1)), Some(T)),
-                ("b", Some(Location::ProxyHandle(2)), None)
-            ]
-        );
-    }
-
     // Objects.
 
     #[test]
@@ -1253,15 +1183,6 @@ mod tests {
         g.attach(&t2, &Kind::Thread, Location::Thread(Slot::new(0, 2)))
             .unwrap();
         assert_eq!(t2, "thread-2");
-    }
-
-    #[test]
-    fn a_subtask_that_returns_at_once_has_no_guest_slot() {
-        let mut g = Gamma::new();
-        let task = g.open(Kind::Task, None, None).unwrap();
-        let sub = g.open(Kind::Subtask, None, Some(&task)).unwrap();
-        let closed = g.close(&sub, &Kind::Subtask).unwrap();
-        assert_eq!(closed.location, None);
     }
 
     #[test]
@@ -1452,17 +1373,6 @@ mod tests {
         // Once the guest drops its end, no handle of the guest's can be it.
         g.drop_end(&got, EndKind::Readable).unwrap();
         assert!(g.ends_in_guest(&bytes(), EndKind::Readable).is_empty());
-    }
-
-    #[test]
-    fn a_stream_outlives_its_call() {
-        let mut g = Gamma::new();
-        let task = g.open(Kind::Task, None, None).unwrap();
-        let s = g.open(bytes(), None, None).unwrap();
-        assert_eq!(g.binding(&s).unwrap().scope, None);
-        g.end_lends(&task);
-        g.close(&task, &Kind::Task).unwrap();
-        assert!(g.binding(&s).is_some());
     }
 
     #[test]

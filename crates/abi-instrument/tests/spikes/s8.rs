@@ -1,12 +1,7 @@
-//! Spike S8 of docs/p3-thin-abi.md: what one Γ in the imports proxy, called by the exports
-//! proxy, can rely on when the guest has resources.
-//!
-//! - **Entry.** A sync hook in the imports proxy yields (S1) while the exports proxy has a
-//!   task ready that makes sync Γ calls into the imports proxy. Does that task run during the
-//!   hook's yield, and does its call enter the imports proxy, wait, or trap?
-//! - **Borrows.** An async export is lent a borrow. Must the guest drop it before
-//!   `task.return`, or only before the task exits? And does the caller's resource stay lent
-//!   until then? That tells which event ends a lend scope.
+//! Spike S8 of docs/p3-thin-abi.md: can the exports proxy's sync Γ calls land in the middle of a
+//! hook? A sync hook in the imports proxy yields (S1) while the exports proxy has a task ready
+//! that makes sync Γ calls into the imports proxy. Does that task run during the hook's yield,
+//! and does its call enter the imports proxy, wait, or trap?
 use super::engine;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -22,8 +17,6 @@ fn within<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     rx.recv_timeout(Duration::from_secs(20))
         .expect("deadlock: the run did not finish")
 }
-
-// Entry.
 
 /// `p` is the imports proxy: a sync `hook` that yields `n` times, and a sync `gamma`. `clock`
 /// counts the exports proxy's turns, so the hook can tell whether that task ran during its
@@ -200,129 +193,4 @@ fn entry_while_a_hook_yields() -> Result<()> {
         );
     }
     Ok(())
-}
-
-// Borrows.
-
-/// `host` defines resource `r`. `guest` exports a callback-lifted `use(mode, borrow<r>)` that
-/// reads the borrow through the host, then by `mode` drops it before or after `task.return`,
-/// or keeps using it after. `driver`, the exports proxy, makes an `r`, calls `use` with a
-/// borrow of it through a sync lowering, which resumes at the guest's `task.return`, then
-/// drops its `r`.
-const BORROWS: &str = r#"(component
-  (component $host
-    (type $r (resource (rep i32)))
-    (core func $rnew (canon resource.new $r))
-    (core module $m
-      (import "" "rnew" (func $rnew (param i32) (result i32)))
-      (func (export "make") (param i32) (result i32) (call $rnew (local.get 0)))
-      (func (export "get") (param i32) (result i32) (local.get 0)))
-    (core instance $i (instantiate $m (with "" (instance (export "rnew" (func $rnew))))))
-    (export $re "r" (type $r))
-    (func (export "make") (param "v" u32) (result (own $re)) (canon lift (core func $i "make")))
-    (func (export "get") (param "x" (borrow $re)) (result u32) (canon lift (core func $i "get"))))
-
-  (component $guest
-    (import "r" (type $r (sub resource)))
-    (import "get" (func $get (param "x" (borrow $r)) (result u32)))
-    (canon lower (func $get) (core func $get))
-    (core func $rdrop (canon resource.drop $r))
-    (canon task.return (result u32) (core func $ret))
-    (core module $m
-      (import "" "get" (func $get (param i32) (result i32)))
-      (import "" "rdrop" (func $rdrop (param i32)))
-      (import "" "ret" (func $ret (param i32)))
-      (global $h (mut i32) (i32.const 0))
-      ;; 0: drop, return. 1: return, never drop. 2: return, drop.
-      ;; 3: return, use, drop. 4: return, yield; next turn: use, drop.
-      (func (export "use") (param $mode i32) (param $h i32) (result i32) (local $v i32)
-        (global.set $h (local.get $h))
-        (local.set $v (call $get (local.get $h)))
-        (if (i32.eqz (local.get $mode)) (then
-          (call $rdrop (local.get $h))
-          (call $ret (local.get $v))
-          (return (i32.const 0))))
-        (call $ret (local.get $v))
-        (if (i32.eq (local.get $mode) (i32.const 2)) (then (call $rdrop (local.get $h))))
-        (if (i32.eq (local.get $mode) (i32.const 3)) (then
-          (drop (call $get (local.get $h)))
-          (call $rdrop (local.get $h))))
-        (if (i32.eq (local.get $mode) (i32.const 4)) (then (return (i32.const 1)))) ;; YIELD
-        (i32.const 0)) ;; EXIT
-      (func (export "use-cb") (param i32 i32 i32) (result i32)
-        (drop (call $get (global.get $h)))
-        (call $rdrop (global.get $h))
-        (i32.const 0)))
-    (core instance $i (instantiate $m (with "" (instance
-      (export "get" (func $get)) (export "rdrop" (func $rdrop)) (export "ret" (func $ret))))))
-    (func (export "use") async (param "mode" u32) (param "x" (borrow $r)) (result u32)
-      (canon lift (core func $i "use") async (callback (core func $i "use-cb")))))
-
-  (component $driver
-    (import "r" (type $r (sub resource)))
-    (import "make" (func $make (param "v" u32) (result (own $r))))
-    (import "use" (func $use async (param "mode" u32) (param "x" (borrow $r)) (result u32)))
-    (canon lower (func $make) (core func $make))
-    (canon lower (func $use) (core func $use))
-    (core func $rdrop (canon resource.drop $r))
-    (core module $m
-      (import "" "make" (func $make (param i32) (result i32)))
-      (import "" "use" (func $use (param i32 i32) (result i32)))
-      (import "" "rdrop" (func $rdrop (param i32)))
-      (func (export "drive") (param $mode i32) (result i32) (local $h i32) (local $v i32)
-        (local.set $h (call $make (i32.const 7)))
-        (local.set $v (call $use (local.get $mode) (local.get $h)))
-        (call $rdrop (local.get $h))
-        (local.get $v)))
-    (core instance $i (instantiate $m (with "" (instance
-      (export "make" (func $make)) (export "use" (func $use)) (export "rdrop" (func $rdrop))))))
-    (func (export "drive") (param "mode" u32) (result u32) (canon lift (core func $i "drive"))))
-
-  (instance $h (instantiate $host))
-  (instance $g (instantiate $guest (with "r" (type $h "r")) (with "get" (func $h "get"))))
-  (instance $d (instantiate $driver
-    (with "r" (type $h "r")) (with "make" (func $h "make")) (with "use" (func $g "use"))))
-  (export "drive" (func $d "drive")))"#;
-
-/// Runs the borrow case `mode`: the value the driver got, or the trap.
-fn borrows(mode: u32) -> std::result::Result<u32, String> {
-    let run = move || -> Result<u32> {
-        let engine = engine()?;
-        let component = Component::new(&engine, wat::parse_str(BORROWS)?)?;
-        let linker = Linker::<()>::new(&engine);
-        let mut store = Store::new(&engine, ());
-        futures::executor::block_on(async {
-            let instance = linker.instantiate_async(&mut store, &component).await?;
-            let drive = instance.get_typed_func::<(u32,), (u32,)>(&mut store, "drive")?;
-            let (v,) = store
-                .run_concurrent(async |a| drive.call_concurrent(a, (mode,)).await)
-                .await??;
-            Ok(v)
-        })
-    };
-    within(move || run().map_err(|e| format!("{e:?}")))
-}
-
-#[test]
-fn when_a_lent_borrow_must_end() {
-    let names = [
-        "drop, return",
-        "return, never drop",
-        "return, drop",
-        "return, use, drop",
-        "return, yield, use, drop",
-    ];
-    for (mode, name) in names.iter().enumerate() {
-        let outcome = borrows(mode as u32);
-        println!("{mode} ({name}): {outcome:?}");
-    }
-    // Only dropping the borrow before `task.return` works: every other order traps there.
-    assert_eq!(borrows(0), Ok(7));
-    for mode in 1..names.len() as u32 {
-        let trap = borrows(mode).unwrap_err();
-        assert!(
-            trap.contains("borrow handles still remain at the end of the call"),
-            "{mode}: {trap}"
-        );
-    }
 }
