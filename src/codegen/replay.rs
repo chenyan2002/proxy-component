@@ -1,4 +1,4 @@
-use super::util::{ResourceFuncKind, extract_arg_info, get_return_type};
+use super::util::{extract_arg_info, get_return_type};
 use super::{ExportFunc, State};
 use crate::traits::resource;
 use proc_macro2::TokenStream;
@@ -6,14 +6,6 @@ use quote::quote;
 use syn::{Item, Signature, parse_quote};
 
 impl State {
-    /// τ of the Rust resource `resource` of `module_path`.
-    pub fn resource_ty(&self, module_path: &[String], resource: &str) -> TokenStream {
-        resource::ty(&resource::wit_type(self, module_path, resource))
-    }
-    /// The WIT name of the Rust resource `resource` of `module_path`, e.g. `counter`.
-    fn resource_wit_name(&self, module_path: &[String], resource: &str) -> String {
-        resource::wit_type(self, module_path, resource).name
-    }
     /// An import of the main component in replay: Check of the arguments the guest sends, then
     /// Elab of the result from the trace.
     pub fn generate_replay_import_func(
@@ -27,14 +19,14 @@ impl State {
         let display_name = &wit_func.display_name;
         let args = extract_arg_info(sig);
         let ret_ty = get_return_type(&sig.output);
-        let is_method = matches!(wit_func.kind, Some(ResourceFuncKind::Method));
+        let is_method = wit_func.is_method();
         let offset = is_method as usize;
         let n = args.len() + offset;
         // A method's `self` is a borrow of the mock.
         let check_self = if is_method {
-            let resource = resource.unwrap();
-            let ty = self.resource_ty(module_path, resource);
-            let wit_name = self.resource_wit_name(module_path, resource);
+            let wit = self.resource_type(module_path, resource.unwrap());
+            let ty = resource::ty(&wit);
+            let wit_name = &wit.name;
             quote! {
                 let __e = __parse(&Type::handle(#wit_name), &__args[0]);
                 proxy::util::gamma::relate(&#ty, self.id, true, Sender::Guest, Some(&__e.unwrap_handle()));
@@ -46,12 +38,11 @@ impl State {
         let arg_tys = args.iter().map(|arg| &arg.ty);
         let idx = (0..args.len()).map(|i| i + offset);
         let ret = if let Some(ret_ty) = ret_ty {
-            let elab = match wit_func.constructor_resource() {
-                Some(_) => {
-                    let wit = resource::wit_type(self, module_path, resource.unwrap());
-                    resource::elab_constructor(&wit, quote! { &__val.unwrap_handle() })
-                }
-                None => quote! { __val.to_rust() },
+            let elab = if wit_func.is_constructor() {
+                let wit = self.resource_type(module_path, resource.unwrap());
+                resource::elab_constructor(&wit, quote! { &__val.unwrap_handle() })
+            } else {
+                quote! { __val.to_rust() }
             };
             quote! {
                 let __wave = proxy::recorder::replay::import_ret().unwrap_or_else(|| {
@@ -89,8 +80,9 @@ impl State {
     /// returns, was consumed by Move; a mock the host lent, which `SCOPED_ALLOC` drops after
     /// the call, lost its binding at `end-scope`.
     pub fn generate_replay_drop(&self, module_path: &[String], resource: &str) -> syn::ImplItemFn {
-        let ty = self.resource_ty(module_path, resource);
-        let wit_name = self.resource_wit_name(module_path, resource);
+        let wit = self.resource_type(module_path, resource);
+        let ty = resource::ty(&wit);
+        let wit_name = &wit.name;
         parse_quote! {
             unsafe fn resource_from_raw_(handle: *mut Option<Self>) -> Option<Self> {
                 // `None` if `into_inner` moved the resource out: not a drop.
@@ -106,7 +98,7 @@ impl State {
     }
     /// The same override in fuzz and dialog, which report the drop.
     pub fn generate_synth_drop(&self, module_path: &[String], resource: &str) -> syn::ImplItemFn {
-        let ty = self.resource_ty(module_path, resource);
+        let ty = resource::ty(&self.resource_type(module_path, resource));
         parse_quote! {
             unsafe fn resource_from_raw_(handle: *mut Option<Self>) -> Option<Self> {
                 if let Some(res) = *unsafe { Box::from_raw(handle) } {

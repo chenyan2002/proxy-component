@@ -5,10 +5,10 @@
 //!   of the value to equal it;
 //! - Synth (record, fuzz, dialog): `synth(sender)` takes them from Γ, and returns the value's
 //!   trace form.
-use crate::codegen::State;
+use crate::codegen::{ItemFlag, State};
 use crate::codegen::util::make_path;
 use crate::codegen::wit::WitType;
-use crate::traits::{Trait, resource};
+use crate::traits::{Trait, borrow_type, fields, payload, resource};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::{File, Item, ItemEnum, ItemStruct, parse_quote};
@@ -18,64 +18,47 @@ pub struct RelateTrait<'a> {
 }
 
 impl Trait for RelateTrait<'_> {
-    fn resource_trait(&self, module_path: &[String], item: &ItemStruct, wit: &WitType) -> Vec<Item> {
-        let path = make_path(module_path, &item.ident.to_string());
+    fn resource_trait(
+        &self,
+        module_path: &[String],
+        item: &ItemStruct,
+        wit: &WitType,
+    ) -> Vec<Item> {
+        let own = make_path(module_path, &item.ident.to_string());
         let ty = resource::ty(wit);
-        let in_import = module_path[0] != "exports";
-        let own_id = resource::identity(self.state, module_path, &item.ident, wit, quote! { self });
-        // Γ applies the rule; the label comes from the trace's value `e` (Check), or from Γ.
-        let relate = |id: &TokenStream, borrow: bool| {
-            quote! {
-                let handle = proxy::util::gamma::relate(
-                    &#ty, #id, #borrow, s, e.map(|e| e.unwrap_handle()).as_deref(),
-                );
-                Value::make_handle(handle.into())
+        // Of an own handle, `self` is `&R`. Of a borrow, it is `&&R`, which coerces to `&R`, or
+        // a reference to the borrow type.
+        let id = resource::identity(self.state, module_path, &item.ident, wit, quote! { self });
+        let relate = |ty_: TokenStream, borrow: bool| -> Item {
+            let generics = borrow.then(|| quote! { <'a> });
+            // Γ applies the rule; the label comes from the trace's value `e` (Check), or from Γ.
+            parse_quote! {
+                impl #generics Relate for #ty_ {
+                    const HAS: bool = true;
+                    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+                        let handle = proxy::util::gamma::relate(
+                            &#ty, #id, #borrow, s, e.map(|e| e.unwrap_handle()).as_deref(),
+                        );
+                        Value::make_handle(handle.into())
+                    }
+                }
             }
         };
-        let (relate_own, relate_borrow) = (relate(&own_id, false), relate(&own_id, true));
-        let mut res: Vec<Item> = vec![parse_quote! {
-            impl Relate for #path {
-                const HAS: bool = true;
-                fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-                    #relate_own
-                }
-            }
-        }];
-        if in_import {
-            // `self` is `&&R`, which coerces to `&R`.
-            let id = resource::identity(self.state, module_path, &item.ident, wit, quote! { self });
-            let relate_borrow = relate(&id, true);
-            res.push(parse_quote! {
-                impl<'a> Relate for &'a #path {
-                    const HAS: bool = true;
-                    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-                        #relate_borrow
-                    }
-                }
-            });
-        } else {
-            let borrow = make_path(module_path, &format!("{}Borrow<'a>", item.ident));
-            res.push(parse_quote! {
-                impl<'a> Relate for #borrow {
-                    const HAS: bool = true;
-                    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-                        #relate_borrow
-                    }
-                }
-            });
-        }
-        res
+        let borrow = borrow_type(module_path, &item.ident);
+        vec![
+            relate(quote! { #own }, false),
+            relate(quote! { #borrow }, true),
+        ]
     }
     fn struct_trait(&self, module_path: &[String], item: &ItemStruct, wit: &WitType) -> Vec<Item> {
         let name = make_path(module_path, &item.ident.to_string());
         let (impl_generics, ty_generics, where_clause) = item.generics.split_for_impl();
-        let syn::Fields::Named(fields) = &item.fields else {
+        let (idents, tys) = fields(item);
+        if idents.is_empty() {
             return vec![parse_quote! {
                 impl #impl_generics Relate for #name #ty_generics #where_clause {}
             }];
-        };
-        let idents: Vec<_> = fields.named.iter().map(|f| f.ident.clone().unwrap()).collect();
-        let tys: Vec<_> = fields.named.iter().map(|f| &f.ty).collect();
+        }
         let wit_names = &wit.members;
         vec![parse_quote! {
             impl #impl_generics Relate for #name #ty_generics #where_clause {
@@ -101,33 +84,25 @@ impl Trait for RelateTrait<'_> {
     fn enum_trait(&self, module_path: &[String], item: &ItemEnum, wit: &WitType) -> Vec<Item> {
         let name = make_path(module_path, &item.ident.to_string());
         let (impl_generics, ty_generics, where_clause) = item.generics.split_for_impl();
-        let mut payloads = Vec::new();
-        let arms: Vec<_> = item
-            .variants
-            .iter()
-            .zip(&wit.members)
-            .map(|(variant, case)| {
-                let tag = &variant.ident;
-                match &variant.fields {
-                    syn::Fields::Unit => quote! {
-                        Self::#tag => {
-                            __case(&ev, #case, false);
-                            Value::make_variant(&ty, #case, None)
-                        }
-                    },
-                    syn::Fields::Unnamed(f) => {
-                        payloads.push(&f.unnamed.first().unwrap().ty);
-                        quote! {
-                            Self::#tag(x) => {
-                                let p = __case(&ev, #case, true);
-                                Value::make_variant(&ty, #case, Some(x.relate(s, p)))
-                            }
-                        }
+        let cases = item.variants.iter().zip(&wit.members);
+        let payloads = item.variants.iter().filter_map(payload);
+        let arms = cases.map(|(variant, case)| {
+            let tag = &variant.ident;
+            match payload(variant) {
+                None => quote! {
+                    Self::#tag => {
+                        __case(&ev, #case, false);
+                        Value::make_variant(&ty, #case, None)
                     }
-                    syn::Fields::Named(_) => unreachable!(),
-                }
-            })
-            .collect();
+                },
+                Some(_) => quote! {
+                    Self::#tag(x) => {
+                        let p = __case(&ev, #case, true);
+                        Value::make_variant(&ty, #case, Some(x.relate(s, p)))
+                    }
+                },
+            }
+        });
         vec![parse_quote! {
             impl #impl_generics Relate for #name #ty_generics #where_clause {
                 const HAS: bool = false #(|| <#payloads as Relate>::HAS)*;
@@ -149,12 +124,7 @@ impl Trait for RelateTrait<'_> {
             }
         }]
     }
-    fn flag_trait(
-        &self,
-        module_path: &[String],
-        item: &crate::codegen::ItemFlag,
-        _wit: &WitType,
-    ) -> Vec<Item> {
+    fn flag_trait(&self, module_path: &[String], item: &ItemFlag, _wit: &WitType) -> Vec<Item> {
         let name = make_path(module_path, &item.name.to_string());
         vec![parse_quote! { impl Relate for #name {} }]
     }

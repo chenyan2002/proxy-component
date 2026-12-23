@@ -1,8 +1,7 @@
 //! What the generated code needs to apply Γ's rules at a resource position: the resource's type
 //! τ, its identity, and how the host side makes one (see `docs/replay-labels.md`).
-use crate::Mode;
 use crate::codegen::State;
-use crate::codegen::util::{is_wrapped_module, make_path};
+use crate::codegen::util::{get_proxy_path, is_imported, is_wrapped, make_path};
 use crate::codegen::wit::WitType;
 use gamma::Rule;
 use proc_macro2::TokenStream;
@@ -65,35 +64,30 @@ pub fn identity(
     wit: &WitType,
     this: TokenStream,
 ) -> TokenStream {
-    let in_import = module_path[0] != "exports";
+    let imported = is_imported(module_path);
     let host = is_host_owned(wit);
-    match (&state.mode, in_import, host) {
+    match (state.mode.mocks_host(), imported, host) {
         // In record, a host resource's identity is the host handle the imports component holds.
-        (Mode::Record, true, true) if is_wrapped_module(&module_path[0]) => {
+        (false, true, true) if is_wrapped(module_path) => {
             let func = id_func(wit.conversion.as_ref().unwrap());
             quote! { proxy::conversion::conversion::#func(#this) }
         }
-        (Mode::Record, true, _) => quote! { #this.handle() },
+        (false, true, _) => quote! { #this.handle() },
         // An exported wrapper, whose representation is the resource it wraps.
-        (Mode::Record, false, _) => {
-            let rep = crate::codegen::get_proxy_path(module_path);
-            let rep = make_path(&rep, &resource.to_string());
+        (false, false, _) => {
+            let rep = make_path(&get_proxy_path(module_path), &resource.to_string());
             quote! { #this.get::<#rep>().handle() }
         }
         // The host side's mocks, numbered by the imports component.
-        (Mode::Replay | Mode::Fuzz | Mode::Dialog, false, true) => {
-            quote! { #this.get::<MockedResource>().id }
-        }
-        (Mode::Replay | Mode::Fuzz | Mode::Dialog, true, true) => {
+        (true, false, true) => quote! { #this.get::<MockedResource>().id },
+        (true, true, true) => {
             let func = id_func(mock_func(wit));
             quote! { proxy::conversion::conversion::#func(#this) }
         }
         // A guest resource, opaque to the host side: the handle the exports component holds.
-        (Mode::Replay | Mode::Fuzz | Mode::Dialog, true, false) => quote! { #this.handle() },
+        (true, true, false) => quote! { #this.handle() },
         // The generated components don't export the guest's resources in these modes.
-        (Mode::Replay | Mode::Fuzz | Mode::Dialog, false, false) => {
-            quote! { unreachable!() }
-        }
+        (true, false, false) => quote! { unreachable!() },
     }
 }
 
@@ -110,13 +104,16 @@ pub fn elab(
 ) -> TokenStream {
     let path = make_path(module_path, &resource.to_string());
     let ty = ty(wit);
-    let in_import = module_path[0] != "exports";
     let rule = host_rule(wit, borrow);
     // Bind and Lend: the label for the resource to make, `__p`.
     let pending = quote! {
         let proxy::util::gamma::Elaborated::New(__p) = proxy::util::gamma::elab(#handle, &#ty, #borrow) else {
             unreachable!()
         };
+    };
+    // Binds the label to the made resource's identity `id`.
+    let bind = |id: TokenStream| {
+        quote! { proxy::util::gamma::bind(&__p.label, &#ty, #id, __p.scoped); }
     };
     // Move and Borrow: the identity of the resource the label is bound to.
     let existing = quote! {
@@ -125,37 +122,35 @@ pub fn elab(
             proxy::util::gamma::Elaborated::New(_) => unreachable!(),
         }
     };
-    match (in_import, rule) {
+    match (is_imported(module_path), rule) {
         // Bind: the imports component's own mock, in an import's result.
-        (false, Rule::Bind) => quote! {{
-            #pending
-            let __m = MockedResource::new();
-            proxy::util::gamma::bind(&__p.label, &#ty, __m.id, __p.scoped);
-            #path::new(__m)
-        }},
-        // An import's result can't be a borrow, or a guest resource.
-        (false, _) => quote! { unreachable!() },
-        // Bind: a mock, in an export's argument.
-        (true, Rule::Bind) => {
-            let mock = mock_func(wit);
-            let id = id_func(mock);
+        (false, Rule::Bind) => {
+            let bind = bind(quote! { __m.id });
             quote! {{
                 #pending
-                let __r = proxy::conversion::conversion::#mock();
-                proxy::util::gamma::bind(&__p.label, &#ty, proxy::conversion::conversion::#id(&__r), __p.scoped);
-                __r
+                let __m = MockedResource::new();
+                #bind
+                #path::new(__m)
             }}
         }
-        // Lend: a mock for one export call. Its binding ends at `end-scope`, so its drop, when
-        // SCOPED_ALLOC clears, isn't a drop.
-        (true, Rule::Lend) => {
+        // An import's result can't be a borrow, or a guest resource.
+        (false, _) => quote! { unreachable!() },
+        // Bind: a mock, in an export's argument. Lend: a mock for one export call. Its binding
+        // ends at the task's `ExportRet`, so its drop, when SCOPED_ALLOC clears the task's,
+        // isn't a drop.
+        (true, Rule::Bind | Rule::Lend) => {
             let mock = mock_func(wit);
             let id = id_func(mock);
+            let bind = bind(quote! { proxy::conversion::conversion::#id(&__r) });
+            let res = match rule {
+                Rule::Lend => quote! { SCOPED_ALLOC.with(|alloc| alloc.borrow_mut().alloc(__r)) },
+                _ => quote! { __r },
+            };
             quote! {{
                 #pending
                 let __r = proxy::conversion::conversion::#mock();
-                proxy::util::gamma::bind(&__p.label, &#ty, proxy::conversion::conversion::#id(&__r), __p.scoped);
-                SCOPED_ALLOC.with(|alloc| alloc.borrow_mut().alloc(__r))
+                #bind
+                #res
             }}
         }
         // Move: a guest resource the host passes back.
@@ -182,12 +177,4 @@ pub fn elab_constructor(wit: &WitType, handle: TokenStream) -> TokenStream {
         proxy::util::gamma::bind(&__p.label, &#ty, __m.id, __p.scoped);
         __m
     }}
-}
-
-/// The WIT type of the Rust resource `resource` in `module_path`.
-pub fn wit_type(state: &State, module_path: &[String], resource: &str) -> WitType {
-    let id = state
-        .wit_type_id(module_path, resource)
-        .unwrap_or_else(|| panic!("no WIT type for {}::{resource}", module_path.join("::")));
-    state.wit_type(module_path, id)
 }

@@ -1,8 +1,10 @@
 use clap::{Parser, ValueEnum};
 
-mod ast;
 mod codegen;
+mod compose;
 mod instrument;
+mod project;
+mod proxy_wit;
 mod traits;
 mod wit_util;
 
@@ -47,6 +49,16 @@ fn main() -> anyhow::Result<()> {
 }
 
 impl Mode {
+    /// Whether the generated components play the host, by mocks of its resources, rather than
+    /// forward to it. The match lists every mode, so that a new mode has to choose.
+    pub fn mocks_host(&self) -> bool {
+        match self {
+            Mode::Replay | Mode::Fuzz | Mode::Dialog => true,
+            Mode::Record => false,
+        }
+    }
+    /// The snapshot directory of the mode's generated sources.
+    #[cfg(test)]
     fn to_str(&self) -> &str {
         match self {
             Mode::Record => "record",

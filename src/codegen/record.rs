@@ -1,5 +1,5 @@
-use super::util::{ResourceFuncKind, extract_arg_info, get_return_type, is_wrapped_module};
-use super::{State, get_proxy_path};
+use super::util::{ResourceFuncKind, extract_arg_info, get_proxy_path, get_return_type};
+use super::{Proxy, State};
 use quote::quote;
 use syn::{Signature, parse_quote};
 
@@ -12,7 +12,6 @@ impl State {
     ) -> syn::ImplItemFn {
         let func_name = &sig.ident;
         let wit_func = self.expect_wit_func(module_path, resource, func_name);
-        let kind = wit_func.kind;
         let args = extract_arg_info(sig);
         let import_path = get_proxy_path(module_path);
         let import_sig = self
@@ -31,7 +30,7 @@ impl State {
                     parse_quote! { #ident }
                 }
             });
-        let (func, res): (syn::Expr, _) = match (resource.is_some(), &kind) {
+        let (func, res): (syn::Expr, _) = match (resource.is_some(), &wit_func.kind) {
             (true, Some(ResourceFuncKind::Method)) => {
                 (parse_quote! { self.#func_name }, quote! { res.to_proxy() })
             }
@@ -44,7 +43,7 @@ impl State {
                 quote! { res.to_proxy() },
             ),
         };
-        let is_export = !is_wrapped_module(&module_path[1]);
+        let is_export = self.proxy == Proxy::Exports;
         // The imports component sees the guest's calls, and the exports component the host's.
         let (args_sender, ret_sender) = if is_export {
             (quote! { Sender::Host }, quote! { Sender::Guest })
@@ -52,7 +51,7 @@ impl State {
             (quote! { Sender::Guest }, quote! { Sender::Host })
         };
         // Synth: Γ's rules give the labels in the values each side sends.
-        let init_vec = if matches!(kind, Some(ResourceFuncKind::Method)) {
+        let init_vec = if wit_func.is_method() {
             quote! { vec![wasm_wave::to_string(&Relate::synth(&self, #args_sender)).unwrap()] }
         } else {
             quote! { Vec::new() }
@@ -96,8 +95,8 @@ impl State {
     /// Overrides wit-bindgen's `resource_from_raw_`, which the `[dtor]` of an exported resource
     /// calls, to record its drop before the actual drop. The drop is a Move to the owner by the
     /// side holding it: the guest in the imports component, the host in the exports component.
-    pub fn generate_record_drop(&self, module_path: &[String], _resource: &str) -> syn::ImplItemFn {
-        let is_export = !is_wrapped_module(&module_path[1]);
+    pub fn generate_record_drop(&self) -> syn::ImplItemFn {
+        let is_export = self.proxy == Proxy::Exports;
         let sender = if is_export {
             quote! { Sender::Host }
         } else {
