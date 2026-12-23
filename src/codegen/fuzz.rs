@@ -1,7 +1,9 @@
 //! Fuzz and dialog play the host with values they choose: in trace form first, then elaborated
-//! with `Relate::elab`, as replay does (see `docs/replay-labels.md`). Both write their session through
-//! `proxy:recorder/record`, so that it is a trace replay can check.
-use super::util::{ResourceFuncKind, extract_arg_info, get_return_type};
+//! with `Relate::elab`, as replay does (see `docs/replay-labels.md`).
+//!
+//! Out of date: the generated code writes its session as a trace by functions that
+//! `proxy:recorder/record` no longer has, so it doesn't build until both modes run on the runtime.
+use super::util::{extract_arg_info, get_return_type};
 use super::{ExportFunc, State};
 use crate::traits::resource;
 use proc_macro2::TokenStream;
@@ -18,8 +20,8 @@ impl State {
     ) -> TokenStream {
         let wit_func = self.expect_wit_func(module_path, resource, &sig.ident);
         let args = extract_arg_info(sig);
-        let synth_self = if matches!(wit_func.kind, Some(ResourceFuncKind::Method)) {
-            let ty = self.resource_ty(module_path, resource.unwrap());
+        let synth_self = if wit_func.is_method() {
+            let ty = resource::ty(&self.resource_type(module_path, resource.unwrap()));
             quote! {
                 let __h = proxy::util::gamma::relate(&#ty, self.id, true, Sender::Guest, None);
                 __params.push(format!("#{__h}"));
@@ -32,7 +34,7 @@ impl State {
             let mut __params: Vec<String> = Vec::new();
             #synth_self
             #(
-                __params.push(wasm_wave::to_string(&Relate::synth(&#arg_names, Sender::Guest)).unwrap());
+                __params.push(wasm_wave::to_string(&Relate::synth(&#arg_names, Sender::Guest, None)).unwrap());
             )*
         }
     }
@@ -52,19 +54,18 @@ impl State {
         let ret = match get_return_type(&sig.output) {
             Some(ret_ty) => {
                 // A constructor's result is a fresh mock, which needs nothing chosen.
-                let (gen_w, elab) = match wit_func.constructor_resource() {
-                    Some(_) => {
-                        let wit = resource::wit_type(self, module_path, resource.unwrap());
-                        let ty = resource::ty(&wit);
-                        (
-                            quote! { Value::make_handle(proxy::util::gamma::choices(&#ty, false, &[]).remove(0).into()) },
-                            resource::elab_constructor(&wit, quote! { &__w.unwrap_handle() }),
-                        )
-                    }
-                    None => (
+                let (gen_w, elab) = if wit_func.is_constructor() {
+                    let wit = self.resource_type(module_path, resource.unwrap());
+                    let ty = resource::ty(&wit);
+                    (
+                        quote! { Value::make_handle(proxy::util::gamma::choices(&#ty, false, &[]).remove(0).into()) },
+                        resource::elab_constructor(&wit, quote! { &__w.unwrap_handle() }),
+                    )
+                } else {
+                    (
                         gen_ret(&ret_ty, display_name),
-                        quote! { <#ret_ty as Relate>::elab(&__w) },
-                    ),
+                        quote! { <#ret_ty as Relate>::elab(&__w, None) },
+                    )
                 };
                 quote! {
                     let __w: Value = #gen_w;
@@ -128,7 +129,7 @@ impl State {
             };
             quote! {
                 let res = #func(#(#call_params),*);
-                let __ret = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap();
+                let __ret = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest, None)).unwrap();
                 proxy::recorder::record::record_ret(Some(#display_name), Some(&__ret), true, None);
                 #keep
             }
@@ -143,7 +144,7 @@ impl State {
             let __args: Vec<String> = __w.iter().map(|w| wasm_wave::to_string(w).unwrap()).collect();
             proxy::recorder::record::record_args(Some(#display_name), &__args, true);
             #(
-                let #arg_names = <#arg_tys as Relate>::elab(&__w[#idx]);
+                let #arg_names = <#arg_tys as Relate>::elab(&__w[#idx], None);
             )*
             #ret
         }

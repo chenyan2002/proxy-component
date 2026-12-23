@@ -1,9 +1,9 @@
-// The relays of a record (docs/p3-thin-abi.md, "Recording"), included as `mod relay` in a
-// generated proxy whose world has streams or futures. Every stream or future end that crosses
-// the proxy gets one: the proxy makes a new pair, passes its readable end on in place of the one
-// it got, and a cooperative thread moves the items from the end it got to the new pair's
-// writable end. The relay writes the lines of the guest's side: each write it starts to the
-// guest's end, each read it starts from it, what completed, and its drop.
+// The relays of a record (docs/p3-thin-abi.md, "Recording"), included in `mod relay` of an imports
+// proxy whose world has streams or futures, after `ends.rs` and `copy.rs`. Every stream or future
+// end that crosses the proxy gets one: the proxy makes a new pair, passes its readable end on in
+// place of the one it got, and a cooperative thread moves the items from the end it got to the
+// new pair's writable end. The relay writes the lines of the guest's side: each write it starts
+// to the guest's end, each read it starts from it, what completed, and its drop.
 //
 // Γ binds the stream or future the guest is a party to, the relay's end and the guest's. Until
 // the guest can name an end's pair ("Pair identity"), Γ doesn't know the guest's handle: the
@@ -14,13 +14,12 @@
 // is generic over each proxy's own generated traits (`ToProxy`, `Relate`) and payload vtables,
 // and the exports proxy links no runtime crate.
 //
-// What wit-bindgen's missing thread API, still missing in 0.64, costs is the rest: the thread and waitable-set
-// built-ins declared from `$root` below, the raw vtable operations instead of wit-bindgen's
-// `read` and `write`, which need a task to await in, and the split of each relay into steps on
-// the heap. All threads of the proxy share one shadow stack, so a relay thread blocks only in
-// `start`, with nothing of its own on the shadow stack: each step returns before the thread
-// waits (spike S10). Once wit-bindgen has a thread API, relays are to use it, and these go.
-use std::alloc::Layout;
+// The rest is what the thread API that wit-bindgen lacks, still in 0.64, costs: the thread and
+// waitable-set built-ins declared from `$root`, the raw vtable operations instead of
+// wit-bindgen's `read` and `write`, which need a task to await in, and the split of each relay
+// into steps on the heap. All threads of the proxy share one shadow stack, so a relay thread
+// blocks only in `start`, with nothing of its own on the shadow stack: each step returns before
+// the thread waits (spike S10). Once wit-bindgen has a thread API, relays are to use it, and these go.
 
 // Declared by hand until wit-bindgen has a thread API, and its waitable sets are public.
 #[link(wasm_import_module = "$root")]
@@ -29,19 +28,10 @@ unsafe extern "C" {
     fn thread_new(start: u32, arg: u32) -> u32;
     #[link_name = "[thread-resume-later]"]
     fn resume_later(thread: u32);
-    #[link_name = "[waitable-set-new]"]
-    fn set_new() -> u32;
-    #[link_name = "[waitable-set-drop]"]
-    fn set_drop(set: u32);
-    #[link_name = "[waitable-join]"]
-    fn join(waitable: u32, set: u32);
     #[link_name = "[waitable-set-wait]"]
     fn set_wait(set: u32, event: *mut [u32; 2]) -> u32;
 }
 
-/// A copy that blocked; otherwise the result is `count << 4 | result`.
-const BLOCKED: u32 = u32::MAX;
-const DROPPED: u32 = 1;
 /// How many items a relay reads at once.
 const CAPACITY: usize = 64;
 
@@ -60,32 +50,6 @@ pub(crate) enum Note {
     },
     /// It drops its end.
     Drop { end: String },
-}
-
-/// Memory for `n` values of `layout`, aligned for any canonical ABI type.
-struct Buffer(Vec<u64>);
-
-impl Buffer {
-    fn new(layout: Layout, n: usize) -> Self {
-        assert!(layout.align() <= 8);
-        Buffer(vec![0; (layout.size() * n).div_ceil(8).max(1)])
-    }
-    fn at(&mut self, layout: Layout, i: usize) -> *mut u8 {
-        unsafe { (self.0.as_mut_ptr() as *mut u8).add(layout.size() * i) }
-    }
-}
-
-/// The WAVE list of `items`.
-/// The WAVE of `items` as a `list<T>`: one of `u8`s that is mostly text is a byte string, e.g.
-/// `b"hi\n"`.
-fn list<T: ValueTyped>(items: &[Value]) -> String {
-    let list = Value::make_list(&<Vec<T>>::value_type(), items.iter().cloned()).unwrap();
-    wasm_wave::to_string(&list).unwrap()
-}
-
-/// The WAVE of each item, relating it as `sender` sends it.
-fn waves<T: Relate>(items: &[T], sender: Sender) -> Vec<Value> {
-    items.iter().map(|x| Relate::synth(x, sender)).collect()
 }
 
 /// What a relay does, one step at a time.
@@ -151,16 +115,19 @@ unsafe fn finish(relay: *mut Relay) {
 /// and whether the guest writes it, so that the relay reads from the guest.
 struct Side {
     label: String,
-    kind: Kind,
     from_guest: bool,
 }
 
 impl Side {
-    fn end(&self) -> String {
-        format!("#{}", self.label)
+    fn new(label: &str, sender: Sender) -> Self {
+        Side {
+            label: label.to_string(),
+            from_guest: matches!(sender, Sender::Guest),
+        }
     }
+    /// Writes the line `note` gives for the end's name, e.g. `#stream-1`.
     fn note(&self, note: impl FnOnce(String) -> Note) {
-        __relay_note(note(self.end()));
+        __relay_note(note(format!("#{}", self.label)));
     }
     /// The sender of the items the relay moves.
     fn sender(&self) -> Sender {
@@ -170,23 +137,13 @@ impl Side {
             Sender::Host
         }
     }
-    /// The guest dropped its end: the writable one if it writes.
+    /// The guest dropped its end.
     fn guest_dropped(&self) {
-        let end = if self.from_guest {
-            EndKind::Writable
-        } else {
-            EndKind::Readable
-        };
-        __expect(__gamma::drop_end(&self.label, end).map(drop));
+        dropped(&self.label, guest_end(self.from_guest));
     }
     /// The relay drops its end of the guest's stream or future.
     fn relay_drops(&self) {
         self.note(|end| Note::Drop { end });
-        let end = if self.from_guest {
-            EndKind::Readable
-        } else {
-            EndKind::Writable
-        };
-        __expect(__gamma::drop_end(&self.label, end).map(drop));
+        dropped(&self.label, host_end(self.from_guest));
     }
 }

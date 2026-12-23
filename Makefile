@@ -11,6 +11,15 @@ endif
 INSTRUMENT = target/release/proxy-component instrument $(INSTRUMENT_FLAGS)
 WASMTIME = wasmtime $(WASMTIME_FLAGS)
 
+# Replays the trace on stdin.
+REPLAY = $(WASMTIME) --invoke 'start()' composed.wasm
+# `$(REPLAY_FAILS) X ARGS` checks that a replay of the trace X.out fails, with an error that
+# `grep ARGS` finds. The timeout is for one that hangs, which prints no such error.
+REPLAY_FAILS = replay_fails() { \
+	trace=$$1; shift; \
+	! timeout 60 $(REPLAY) < $$trace.out 2> $$trace.err && grep "$$@" $$trace.err; \
+}; replay_fails
+
 all: build-components build-cli
 build-cli:
 	cargo build --all-features --release
@@ -20,22 +29,20 @@ build-cli:
 build-components:
 	cargo build -p debug -p recorder -p gamma-component --target wasm32-wasip2 --release
 	cargo build -p debug -p recorder -p gamma-component --target wasm32-wasip2 --release --features debug/one-byte-page,recorder/one-byte-page,gamma-component/one-byte-page --target-dir target/one-byte-page
-	cp target/wasm32-wasip2/release/debug.wasm assets/debug.wasm
-	cp target/wasm32-wasip2/release/recorder.wasm assets/recorder.wasm
-	cp target/wasm32-wasip2/release/gamma_component.wasm assets/gamma.wasm
-	cp target/one-byte-page/wasm32-wasip2/release/debug.wasm assets/debug.one_byte_page.wasm
-	cp target/one-byte-page/wasm32-wasip2/release/recorder.wasm assets/recorder.one_byte_page.wasm
-	cp target/one-byte-page/wasm32-wasip2/release/gamma_component.wasm assets/gamma.one_byte_page.wasm
+	for c in debug recorder gamma_component; do \
+		cp target/wasm32-wasip2/release/$$c.wasm assets/$${c%_component}.wasm && \
+		cp target/one-byte-page/wasm32-wasip2/release/$$c.wasm assets/$${c%_component}.one_byte_page.wasm || exit 1; \
+	done
 	cargo build -p recorder --target wasm32-wasip2 --release --features recorder/fastly,recorder/one-byte-page --target-dir target/fastly
 	cp target/fastly/wasm32-wasip2/release/recorder.wasm assets/recorder.fastly.one_byte_page.wasm
 
 # test-fuzz and test-dialog are not in the list until fuzz and dialog run on the runtime.
 test: test-cargo test-fixture test-p3 test-p3-stream test-http
 
-# Snapshot tests of the generated sources
+# Snapshot tests of the generated sources, then the tests of the crates
 test-cargo:
 	cargo test
-	cargo test -p gamma -p trace -p abi-instrument
+	cargo test -p gamma -p trace -p abi-instrument -p abi-proxy
 
 test-fuzz:
 	$(MAKE) run-fuzz WASM=tests/calculator.wasm
@@ -52,9 +59,7 @@ HTTP_HOST = 127.0.0.1
 HTTP_PORT = 18081
 # /echo is left out: it passes the request's trailers future back as the response's, so the
 # relay would read its own other end (see Limits in docs/p3-thin-abi.md). `--no-logging-prefix`
-# keeps `wasmtime serve` from prefixing each line a request prints with `stdout [N] :: `. The
-# replay may stop at /random, whose two events pending at one wait Wasmtime picks by its own state (see
-# Limits in docs/p3-thin-abi.md).
+# keeps `wasmtime serve` from prefixing each line a request prints with `stdout [N] :: `.
 test-http:
 	mkdir -p $(HTTP_OUT)
 	$(INSTRUMENT) -m record tests/wasi_http_p3.wasm
@@ -68,7 +73,7 @@ test-http:
 	curl -sf http://$(HTTP_HOST):$(HTTP_PORT)/random > /dev/null; \
 	status=$$?; kill $$(cat $(HTTP_OUT)/serve.pid); exit $$status
 	$(INSTRUMENT) -m replay tests/wasi_http_p3.wasm
-	$(WASMTIME) --invoke 'start()' composed.wasm < $(HTTP_OUT)/trace.out
+	$(REPLAY) < $(HTTP_OUT)/trace.out
 
 # Records and replays the main component of tests/fixtures/proxy-run/guest, whose resources are
 # dropped by the guest and by the host, in a composition with a host and a driver (see compose.wac)
@@ -85,7 +90,7 @@ test-fixture:
 	# the host's drops of the guest's resources: two sessions and a tally counter
 	grep -c '"HostDrop"' $(FIXTURE_OUT)/trace.out | grep -qx 3
 	$(INSTRUMENT) -m replay $(FIXTURE_WASM)/proxy_guest.wasm
-	$(WASMTIME) --invoke 'start()' composed.wasm < $(FIXTURE_OUT)/trace.out
+	$(REPLAY) < $(FIXTURE_OUT)/trace.out
 	# The host calls a method of a session, lends one to `peek`, and moves one back to `end`.
 	grep -q '"test:guest/api/session@0.1.0.name","args":\["#borrow-session-' $(FIXTURE_OUT)/trace.out
 	grep -q '"test:guest/api@0.1.0.peek","args":\["#borrow-session-' $(FIXTURE_OUT)/trace.out
@@ -99,26 +104,23 @@ test-fixture:
 	    -e 's/#(borrow-)?session-3"/#\1u"/g; s/#(borrow-)?counter-8"/#\1c"/g' \
 	    $(FIXTURE_OUT)/trace.out > $(FIXTURE_OUT)/renamed.out
 	! grep -q '#counter-\|#session-\|#borrow-counter-\|#borrow-session-' $(FIXTURE_OUT)/renamed.out
-	$(WASMTIME) --invoke 'start()' composed.wasm < $(FIXTURE_OUT)/renamed.out
+	$(REPLAY) < $(FIXTURE_OUT)/renamed.out
 	# The guest's `counter` and the host's have the same short name, and are live at once:
 	# labels and types tell them apart.
 	grep -A1 '"Export":{"method":"new test:guest/tally/counter@0.1.0"' $(FIXTURE_OUT)/trace.out | grep -q '"ExportRet":{"ret":"#counter-'
 	sed -e 's/tally\/counter@0.1.0.get","args":\["#borrow-counter-8"/tally\/counter@0.1.0.get","args":["#borrow-counter-4"/' \
 	    $(FIXTURE_OUT)/trace.out > $(FIXTURE_OUT)/swapped.out
-	! $(WASMTIME) --invoke 'start()' composed.wasm < $(FIXTURE_OUT)/swapped.out 2> $(FIXTURE_OUT)/swapped.err
-	grep -q '#counter-4 is bound at test:host/types@0.1.0.counter (the host.s), used at test:guest/tally@0.1.0.counter (the guest.s)' $(FIXTURE_OUT)/swapped.err
+	$(REPLAY_FAILS) $(FIXTURE_OUT)/swapped -q '#counter-4 is bound at test:host/types@0.1.0.counter (the host.s), used at test:guest/tally@0.1.0.counter (the guest.s)'
 	# A session moved back to the guest is no longer the host's to drop.
 	sed -e 's/"HostDrop":"#session-1"}/"HostDrop":"#session-3"}/' \
 	    $(FIXTURE_OUT)/trace.out > $(FIXTURE_OUT)/moved.out
-	! $(WASMTIME) --invoke 'start()' composed.wasm < $(FIXTURE_OUT)/moved.out 2> $(FIXTURE_OUT)/moved.err
-	grep -q '#session-3 is not bound' $(FIXTURE_OUT)/moved.err
+	$(REPLAY_FAILS) $(FIXTURE_OUT)/moved -q '#session-3 is not bound'
 	# The host lends a counter to `run`, which record can't produce: a trace by hand. `#c` is lent
 	# in two calls, and `#t` reused.
-	$(WASMTIME) --invoke 'start()' composed.wasm < $(FIXTURE)/lend.trace
+	$(REPLAY) < $(FIXTURE)/lend.trace
 	# A label bound twice while live is rejected: the host returns `#c` while it lends `#c`.
 	sed -e '14s/ok(#t)/ok(#c)/' $(FIXTURE)/lend.trace > $(FIXTURE_OUT)/bound-twice.out
-	! $(WASMTIME) --invoke 'start()' composed.wasm < $(FIXTURE_OUT)/bound-twice.out 2> $(FIXTURE_OUT)/bound-twice.err
-	grep -q '#c is already bound' $(FIXTURE_OUT)/bound-twice.err
+	$(REPLAY_FAILS) $(FIXTURE_OUT)/bound-twice -q '#c is already bound'
 	$(INSTRUMENT) -m replay --use-host-recorder $(FIXTURE_WASM)/proxy_guest.wasm
 	target/release/proxy-component run composed.wasm --invoke 'start()' --trace $(FIXTURE_OUT)/trace.out
 
@@ -167,34 +169,28 @@ test-p3-stream:
 	# A cancel of a read that the host's bytes reached first returns them, and the host's drop
 	grep -q '"CancelRead":{"end":"@0:2","result":{"Copied":{"count":3,"result":"Dropped"}}}' $(P3S_OUT)/trace.out
 	$(INSTRUMENT) -m replay $(P3S_OUT)/guest.wasm
-	$(WASMTIME) --invoke 'start()' composed.wasm < $(P3S_OUT)/trace.out
+	$(REPLAY) < $(P3S_OUT)/trace.out
 	# The host's writes are the guest's input ...
 	sed -e 's/{"side":{"Host":"#stream-1"},"HostWrite":{"items":"\[1, 2, 3\]"}}/{"side":{"Host":"#stream-1"},"HostWrite":{"items":"[1, 2, 4]"}}/' $(P3S_OUT)/trace.out > $(P3S_OUT)/write.out
-	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3S_OUT)/write.out 2> $(P3S_OUT)/write.err
-	grep -qx 'expected 12, the guest sent 13' $(P3S_OUT)/write.err
+	$(REPLAY_FAILS) $(P3S_OUT)/write -qx 'expected 12, the guest sent 13'
 	# ... and what the host reads, and how many items the guest takes, are checked
 	sed -e 's/"items":"\[1, 2, 3, 4\]"/"items":"[1, 2, 3, 5]"/' $(P3S_OUT)/trace.out > $(P3S_OUT)/read.out
-	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3S_OUT)/read.out 2> $(P3S_OUT)/read.err
-	grep -q 'the run has {"side":{"Host":"#stream-3"},"HostDone":{"count":4,"items":"\[1, 2, 3, 4\]"' $(P3S_OUT)/read.err
+	$(REPLAY_FAILS) $(P3S_OUT)/read -q 'the run has {"side":{"Host":"#stream-3"},"HostDone":{"count":4,"items":"\[1, 2, 3, 4\]"'
 	sed -e 's/{"side":{"Host":"#stream-1"},"HostDone":{"count":3,/{"side":{"Host":"#stream-1"},"HostDone":{"count":2,/' $(P3S_OUT)/trace.out > $(P3S_OUT)/count.out
-	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3S_OUT)/count.out 2> $(P3S_OUT)/count.err
-	grep -q 'the run has {"side":{"Host":"#stream-1"},"HostDone":{"count":3,' $(P3S_OUT)/count.err
+	$(REPLAY_FAILS) $(P3S_OUT)/count -q 'the run has {"side":{"Host":"#stream-1"},"HostDone":{"count":3,'
 	# ... and so is what the guest's own copies return
 	sed -e 's/"Write":{"end":"@0:2","len":4,"result":"Blocked"}/"Write":{"end":"@0:2","len":4,"result":{"Copied":{"count":4,"result":"Completed"}}}/' $(P3S_OUT)/trace.out > $(P3S_OUT)/copy.out
-	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3S_OUT)/copy.out 2> $(P3S_OUT)/copy.err
-	grep -q 'the run has {"side":{"Guest":"#task-2"},"Write":{"end":"@0:2","len":4,"result":"Blocked"}}' $(P3S_OUT)/copy.err
+	$(REPLAY_FAILS) $(P3S_OUT)/copy -q 'the run has {"side":{"Guest":"#task-2"},"Write":{"end":"@0:2","len":4,"result":"Blocked"}}'
 	# A replay orders lines by the ends they meet, from the trace, and doesn't check them
 	sed -e 's/"with":\["#stream-3"\],"Write"/"with":["#stream-2"],"Write"/' $(P3S_OUT)/trace.out > $(P3S_OUT)/with.out
-	$(WASMTIME) --invoke 'start()' composed.wasm < $(P3S_OUT)/with.out
+	$(REPLAY) < $(P3S_OUT)/with.out
 	# Without that `with`, the host's lines on the stream would come before the return, when the
 	# replay has no mock of its end yet
 	sed -e 's/"with":\["#stream-5"\],"ExportRet"/"ExportRet"/' $(P3S_OUT)/trace.out > $(P3S_OUT)/handed.out
-	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3S_OUT)/handed.out 2> $(P3S_OUT)/handed.err
-	grep -q 'the trace has the host use #stream-5, which is no end the guest shares' $(P3S_OUT)/handed.err
+	$(REPLAY_FAILS) $(P3S_OUT)/handed -q 'the trace has the host use #stream-5, which is no end the guest shares'
 	# A replay does the host's lines a cancel meets before it, so its count is checked
 	sed -e 's/"CancelRead":{"end":"@0:2","result":{"Copied":{"count":3,/"CancelRead":{"end":"@0:2","result":{"Copied":{"count":2,/' $(P3S_OUT)/trace.out > $(P3S_OUT)/cancel.out
-	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3S_OUT)/cancel.out 2> $(P3S_OUT)/cancel.err
-	grep -q 'the run has {"side":{"Guest":"#task-6"},"CancelRead":{"end":"@0:2","result":{"Copied":{"count":3,"result":"Dropped"}}}}' $(P3S_OUT)/cancel.err
+	$(REPLAY_FAILS) $(P3S_OUT)/cancel -q 'the run has {"side":{"Guest":"#task-6"},"CancelRead":{"end":"@0:2","result":{"Copied":{"count":3,"result":"Dropped"}}}}'
 
 # Records and replays tests/fixtures/p3/guest.wat, a P3 guest with overlapping async exports
 # over an async import, between the host of host.wat and the driver of driver.wat (see
@@ -228,38 +224,32 @@ test-p3:
 	grep -q '"SubtaskCancel":{"subtask":"#subtask-15","result":"CancelledBeforeReturned"}' $(P3_OUT)/trace.out
 	grep -q '"SubtaskCancel":{"subtask":"#subtask-16","result":{"Returned":{"ret":"1130",' $(P3_OUT)/trace.out
 	$(INSTRUMENT) -m replay $(P3_OUT)/guest.wasm
-	$(WASMTIME) --invoke 'start()' composed.wasm < $(P3_OUT)/trace.out
+	$(REPLAY) < $(P3_OUT)/trace.out
 	# A replay checks the guest's calls against the trace ...
 	sed -e 's/"args":\["101"\]/"args":["102"]/' $(P3_OUT)/trace.out > $(P3_OUT)/args.out
-	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3_OUT)/args.out 2> $(P3_OUT)/args.err
-	grep -qx 'expected 102, the guest sent 101' $(P3_OUT)/args.err
+	$(REPLAY_FAILS) $(P3_OUT)/args -qx 'expected 102, the guest sent 101'
 	# ... and the guest's results, which depend on what the trace delivers
 	sed -e 's/"ret":"1010"/"ret":"1011"/' $(P3_OUT)/trace.out > $(P3_OUT)/ret.out
-	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3_OUT)/ret.out 2> $(P3_OUT)/ret.err
-	grep -qx 'expected 1020, the guest sent 1021' $(P3_OUT)/ret.err
+	$(REPLAY_FAILS) $(P3_OUT)/ret -qx 'expected 1020, the guest sent 1021'
 	# ... including whether a cancel came too late: then the replay delivers the call's result
 	# first, so the guest's cancel returns RETURNED, and abort returns 2
 	sed -e 's/"subtask":"#subtask-15","result":"CancelledBeforeReturned"/"subtask":"#subtask-15","result":{"Returned":{"ret":"1110","time":null}}/' $(P3_OUT)/trace.out > $(P3_OUT)/late.out
-	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3_OUT)/late.out 2> $(P3_OUT)/late.err
-	grep -qx 'expected 4, the guest sent 2' $(P3_OUT)/late.err
+	$(REPLAY_FAILS) $(P3_OUT)/late -qx 'expected 4, the guest sent 2'
 	# A trace with a line the run never reaches fails
 	cp $(P3_OUT)/trace.out $(P3_OUT)/longer.out
 	echo '{"side":{"Guest":"#task-1"},"ThreadYield":null}' >> $(P3_OUT)/longer.out
-	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3_OUT)/longer.out 2> $(P3_OUT)/longer.err
-	grep -q 'the run ended before the trace.s {"side":{"Guest":"#task-1"},"ThreadYield":null}' $(P3_OUT)/longer.err
+	$(REPLAY_FAILS) $(P3_OUT)/longer -q 'the run ended before the trace.s {"side":{"Guest":"#task-1"},"ThreadYield":null}'
 	# A guest that waits where its trace has it do something else fails there: the wait's line
 	# is written when it returns, which this trace would never let it do
 	grep -v '"WaitableSetWait":{"source":"#subtask-2"' $(P3_OUT)/trace.out > $(P3_OUT)/nowait.out
-	! timeout 60 $(WASMTIME) --invoke 'start()' composed.wasm < $(P3_OUT)/nowait.out 2> $(P3_OUT)/nowait.err
-	grep -q 'the guest called waitable-set.wait, but the trace has' $(P3_OUT)/nowait.err
+	$(REPLAY_FAILS) $(P3_OUT)/nowait -q 'the guest called waitable-set.wait, but the trace has'
 	# Overlapping exports lent a borrow: #c is lent to task 1 and, once task 1 has returned, to
 	# task 3, while #d is lent to task 2
-	$(WASMTIME) --invoke 'start()' composed.wasm < $(P3)/lend.trace
+	$(REPLAY) < $(P3)/lend.trace
 	# Lending #c to task 3 before task 1 has returned fails
-	sed -e '5,7d' $(P3)/lend.trace > $(P3_OUT)/twice.trace
-	sed -n '5,7p' $(P3)/lend.trace >> $(P3_OUT)/twice.trace
-	! $(WASMTIME) --invoke 'start()' composed.wasm < $(P3_OUT)/twice.trace 2> $(P3_OUT)/twice.err
-	grep -q '#c is already bound' $(P3_OUT)/twice.err
+	sed -e '5,7d' $(P3)/lend.trace > $(P3_OUT)/twice.out
+	sed -n '5,7p' $(P3)/lend.trace >> $(P3_OUT)/twice.out
+	$(REPLAY_FAILS) $(P3_OUT)/twice -q '#c is already bound'
 
 test-dialog:
 	rm tests/composed.wasm || true
@@ -269,10 +259,10 @@ test-dialog:
 
 run-fuzz:
 	$(INSTRUMENT) -m fuzz $(WASM)
-	$(WASMTIME) --invoke 'start()' composed.wasm > target/fuzz.out
+	$(REPLAY) > target/fuzz.out
 	# A fuzz session is a trace: replay it.
 	$(INSTRUMENT) -m replay $(WASM)
-	$(WASMTIME) --invoke 'start()' composed.wasm < target/fuzz.out
+	$(REPLAY) < target/fuzz.out
 
 run-dialog:
 	$(INSTRUMENT) -m dialog $(WASM)

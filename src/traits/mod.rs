@@ -1,7 +1,8 @@
 use crate::Mode;
+use crate::codegen::util::{is_imported, make_path};
 use crate::codegen::wit::WitType;
 use crate::codegen::{ItemFlag, State, TypeInfo};
-use syn::{Item, ItemEnum, ItemStruct};
+use syn::{Fields, Ident, Item, ItemEnum, ItemStruct, Type, Variant, parse_quote};
 
 mod check;
 mod dialog;
@@ -23,6 +24,40 @@ pub trait Trait {
     fn struct_trait(&self, module_path: &[String], item: &ItemStruct, wit: &WitType) -> Vec<Item>;
     fn enum_trait(&self, module_path: &[String], item: &ItemEnum, wit: &WitType) -> Vec<Item>;
     fn flag_trait(&self, module_path: &[String], item: &ItemFlag, wit: &WitType) -> Vec<Item>;
+}
+
+/// The names and types of a record's fields, in order.
+fn fields(item: &ItemStruct) -> (Vec<&Ident>, Vec<&Type>) {
+    match &item.fields {
+        Fields::Unit => (Vec::new(), Vec::new()),
+        Fields::Named(fields) => fields
+            .named
+            .iter()
+            .map(|f| (f.ident.as_ref().unwrap(), &f.ty))
+            .unzip(),
+        Fields::Unnamed(_) => unreachable!("a record's fields have names"),
+    }
+}
+/// The type of the payload of a case of a variant, if it has one.
+fn payload(case: &Variant) -> Option<&Type> {
+    match &case.fields {
+        Fields::Unit => None,
+        Fields::Unnamed(fields) => {
+            assert!(fields.unnamed.len() == 1);
+            Some(&fields.unnamed[0].ty)
+        }
+        Fields::Named(_) => unreachable!("a case's payload has no name"),
+    }
+}
+/// The Rust type of a borrow, of lifetime `'a`, of the resource `resource` of `module_path`.
+fn borrow_type(module_path: &[String], resource: &Ident) -> Type {
+    if is_imported(module_path) {
+        let path = make_path(module_path, &resource.to_string());
+        parse_quote! { &'a #path }
+    } else {
+        let path = make_path(module_path, &format!("{resource}Borrow<'a>"));
+        parse_quote! { #path }
+    }
 }
 
 impl<'a> TraitGenerator<'a> {

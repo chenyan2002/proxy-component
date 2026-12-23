@@ -1,17 +1,21 @@
 use crate::Mode;
+use abi_instrument::HookSite;
 use anyhow::Result;
-use quote::quote;
+use conversion::Conversion;
+use gamma::Sender;
+use quote::{format_ident, quote};
 use std::collections::{BTreeMap, BTreeSet};
 use syn::{
     File, Ident, Item, ItemEnum, ItemStruct, ItemTrait, Signature, TraitItem, Type, parse_quote,
     visit_mut::VisitMut,
 };
 use util::{
-    FullTypePath, ResourceFuncKind, extract_arg_info, get_owned_type, get_resource_from_trait_name,
-    get_return_type, make_path, toggle_wrapped_module,
+    FullTypePath, ResourceFuncKind, extract_arg_info, get_owned_type, get_proxy_path,
+    get_resource_from_trait_name, get_return_type, is_imported, is_tool_module, make_path, pass_as,
 };
 use wit_parser::{InterfaceId, Resolve, TypeId, WorldId};
 
+pub mod conversion;
 mod dialog;
 mod fuzz;
 mod mock;
@@ -23,15 +27,37 @@ mod runtime;
 pub mod util;
 pub mod wit;
 
-/// A hook site of the rewritten guest (see docs/p3-thin-abi.md): its op, instance and the root
-/// functions it reaches.
-pub type Site = (String, u32, Vec<String>);
+/// The two generated components, on either side of the main component.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Proxy {
+    /// Implements the main component's imports. In a record or replay, it holds the runtime.
+    Imports,
+    /// Implements the main component's exports, or in the modes that mock the host, calls them.
+    Exports,
+}
+impl Proxy {
+    /// Its world in the generated WIT.
+    pub fn world(self) -> &'static str {
+        match self {
+            Proxy::Imports => "imports",
+            Proxy::Exports => "exports",
+        }
+    }
+    /// The name of its crate, and of the crate's directory.
+    pub fn crate_name(self) -> &'static str {
+        match self {
+            Proxy::Imports => "record_imports",
+            Proxy::Exports => "record_exports",
+        }
+    }
+}
 
 pub struct State {
     pub mode: Mode,
+    pub proxy: Proxy,
     /// The rewritten guest's hook sites, in id order, for the runtime that the imports component
     /// of a record or replay holds. Empty for a guest the rewriter found nothing to hook in.
-    pub sites: Vec<Site>,
+    pub sites: Vec<HookSite>,
     /// The payload types of the streams, and of the futures, that cross the proxy: those
     /// wit-bindgen made a vtable for.
     pub stream_payloads: Vec<Type>,
@@ -52,11 +78,21 @@ pub struct State {
     pub module_paths: BTreeSet<Vec<String>>,
     pub output: Vec<Item>,
 }
+/// A Rust type of the bindings.
 pub enum TypeInfo {
     Struct(ItemStruct),
     Enum(ItemEnum),
     Resource(ItemStruct),
     Flag(ItemFlag),
+}
+impl TypeInfo {
+    fn name(&self) -> &Ident {
+        match self {
+            TypeInfo::Struct(item) | TypeInfo::Resource(item) => &item.ident,
+            TypeInfo::Enum(item) => &item.ident,
+            TypeInfo::Flag(item) => &item.name,
+        }
+    }
 }
 pub struct ItemFlag {
     pub name: Ident,
@@ -97,14 +133,15 @@ const EXPORT_REPLAY_MODULE: &str = "exports::proxy::recorder::export_replay";
 /// from `world` of `resolve`.
 pub fn generate(
     mode: &Mode,
+    proxy: Proxy,
     resolve: Resolve,
     world: WorldId,
     bindings: &str,
     use_custom_allocator: bool,
-    sites: &[Site],
+    sites: &[HookSite],
 ) -> Result<String> {
     let ast = syn::parse_file(bindings)?;
-    let mut state = State::new(mode.clone(), resolve, world);
+    let mut state = State::new(mode.clone(), proxy, resolve, world);
     state.sites = sites.to_vec();
     state.generate_preamble();
     state.find_all_items(&ast.items, vec![]);
@@ -113,14 +150,15 @@ pub fn generate(
     state.output.extend(traits);
     let relays = state.relay_items();
     state.output.extend(relays);
-    match mode {
-        Mode::Replay | Mode::Fuzz | Mode::Dialog => {
-            let defs = state.replay_defs();
-            state.output.extend(defs);
-        }
-        Mode::Record => (),
+    if mode.mocks_host() {
+        let defs = state.replay_defs();
+        state.output.extend(defs);
     }
-    let mut file = state.into_output_file();
+    let mut file = File {
+        items: state.output,
+        shebang: None,
+        attrs: Vec::new(),
+    };
     if use_custom_allocator {
         // dlmalloc with a memory source that grows by bytes, for `--page-size=1`.
         let alloc = syn::parse_file(include_str!("../../assets/one_byte_page_alloc.rs"))?;
@@ -133,9 +171,10 @@ pub fn generate(
     Ok(prettyplease::unparse(&file))
 }
 impl State {
-    fn new(mode: Mode, resolve: Resolve, world: WorldId) -> Self {
+    fn new(mode: Mode, proxy: Proxy, resolve: Resolve, world: WorldId) -> Self {
         State {
             mode,
+            proxy,
             sites: Vec::new(),
             stream_payloads: Vec::new(),
             future_payloads: Vec::new(),
@@ -179,19 +218,6 @@ impl State {
           use bindings::*;
           struct Stub;
           bindings::export!(Stub with_types_in bindings);
-          thread_local! {
-              /// The task whose export call the exports component takes the arguments of: Γ's
-              /// scope for the host's lends in them. `None` everywhere else.
-              static __SCOPE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
-          }
-          #[allow(dead_code)]
-          fn __scope() -> Option<String> {
-              __SCOPE.with_borrow(Clone::clone)
-          }
-          #[allow(dead_code)]
-          fn __set_scope(task: Option<&str>) {
-              __SCOPE.set(task.map(str::to_string));
-          }
           /// A Γ result, or the trap of its error.
           #[allow(dead_code)]
           fn __expect<T>(result: Result<T, String>) -> T {
@@ -207,32 +233,25 @@ impl State {
         let trait_name = &trait_item.ident.to_string();
         let trait_path = make_path(module_path, trait_name);
         let resource = get_resource_from_trait_name(trait_name);
-        // Record mode forwards to the imports; the other modes are virtualized.
-        let is_record = matches!(self.mode, Mode::Record);
-        let stub: syn::Path = match (is_record, &resource) {
-            (true, Some(resource)) => {
-                let import_path = get_proxy_path(module_path);
-                make_path(&import_path, resource)
+        // What implements a resource: the import that record mode forwards to, or a mock.
+        let resource_impl = |name: &str| -> syn::Path {
+            if self.mode.mocks_host() {
+                parse_quote! { MockedResource }
+            } else {
+                make_path(&get_proxy_path(module_path), name)
             }
-            (false, Some(_)) => parse_quote! { MockedResource },
-            (_, None) => parse_quote! { Stub },
         };
-        // Collect all method signatures from the trait
-        let mut methods = Vec::new();
+        let stub = match &resource {
+            Some(resource) => resource_impl(resource),
+            None => parse_quote! { Stub },
+        };
+        let mut methods: Vec<syn::ImplItem> = Vec::new();
         for item in &trait_item.items {
             match item {
                 TraitItem::Type(assoc_type) => {
                     let type_name = &assoc_type.ident;
-                    let stub: syn::Path = if is_record {
-                        let import_path = get_proxy_path(module_path);
-                        make_path(&import_path, &type_name.to_string())
-                    } else {
-                        parse_quote! { MockedResource }
-                    };
-                    let impl_item = parse_quote! {
-                        type #type_name = #stub;
-                    };
-                    methods.push(syn::ImplItem::Type(impl_item));
+                    let stub = resource_impl(&type_name.to_string());
+                    methods.push(parse_quote! { type #type_name = #stub; });
                 }
                 TraitItem::Fn(method) => {
                     let method_name = method.sig.ident.to_string();
@@ -242,43 +261,20 @@ impl State {
                         continue;
                     }
                     let mut sig = method.sig.clone();
-                    let mut transformer = FullTypePath { module_path };
-                    transformer.visit_signature_mut(&mut sig);
-                    let module_full_name = module_path.join("::");
-                    if module_full_name == CONVERSION_MODULE {
-                        let stub_impl = self.generate_conversion_func(&sig);
-                        methods.push(syn::ImplItem::Fn(stub_impl));
-                        continue;
-                    }
-                    let is_start = module_full_name == START_MODULE;
-                    if is_start {
-                        assert!(sig.ident == "start");
-                    }
-                    let stub_impl = match (&self.mode, is_start) {
-                        (Mode::Record, _) => {
-                            self.generate_record_func(module_path, &sig, resource.as_deref())
-                        }
-                        (Mode::Replay, false) => {
-                            self.generate_replay_import_func(module_path, &sig, resource.as_deref())
-                        }
-                        (Mode::Replay, true) => self.generate_replay_start_func(&sig),
-                        (Mode::Fuzz, false) => {
-                            self.generate_fuzz_import_func(module_path, &sig, resource.as_deref())
-                        }
-                        (Mode::Fuzz, true) => self.generate_fuzz_start_func(&sig),
-                        (Mode::Dialog, false) => {
-                            self.generate_dialog_import_func(module_path, &sig, resource.as_deref())
-                        }
-                        (Mode::Dialog, true) => self.generate_dialog_start_func(&sig),
+                    FullTypePath { module_path }.visit_signature_mut(&mut sig);
+                    let func = match module_path.join("::").as_str() {
+                        CONVERSION_MODULE => self.generate_conversion_func(&sig),
+                        START_MODULE => self.generate_start_func(&sig),
+                        _ => self.generate_func(module_path, &sig, resource.as_deref()),
                     };
-                    methods.push(syn::ImplItem::Fn(stub_impl));
+                    methods.push(syn::ImplItem::Fn(func));
                 }
                 _ => (),
             }
         }
         if let Some(resource) = &resource {
             let drop = match &self.mode {
-                Mode::Record => self.generate_record_drop(module_path, resource),
+                Mode::Record => self.generate_record_drop(),
                 Mode::Replay => self.generate_replay_drop(module_path, resource),
                 Mode::Fuzz | Mode::Dialog => self.generate_synth_drop(module_path, resource),
             };
@@ -290,56 +286,64 @@ impl State {
             }
         }
     }
+    /// A function of the main component's interfaces that the generated component implements.
+    fn generate_func(
+        &self,
+        module_path: &[String],
+        sig: &Signature,
+        resource: Option<&str>,
+    ) -> syn::ImplItemFn {
+        match &self.mode {
+            Mode::Record => self.generate_record_func(module_path, sig, resource),
+            Mode::Replay => self.generate_replay_import_func(module_path, sig, resource),
+            Mode::Fuzz => self.generate_fuzz_import_func(module_path, sig, resource),
+            Mode::Dialog => self.generate_dialog_import_func(module_path, sig, resource),
+        }
+    }
+    /// `start`, which calls the main component's exports in the host's place.
+    fn generate_start_func(&self, sig: &Signature) -> syn::ImplItemFn {
+        assert!(sig.ident == "start");
+        match &self.mode {
+            Mode::Record => unreachable!("the host calls the exports in a record"),
+            Mode::Replay => self.generate_replay_start_func(sig),
+            Mode::Fuzz => self.generate_fuzz_start_func(sig),
+            Mode::Dialog => self.generate_dialog_start_func(sig),
+        }
+    }
 
     fn generate_conversion_func(&self, sig: &Signature) -> syn::ImplItemFn {
-        let func_name = &sig.ident.to_string();
-        let body = match &self.mode {
-            Mode::Record if func_name.starts_with("get_id_") => {
-                // The host handle the imports component holds, which a wrapper wraps.
-                quote! { x.to_proxy().handle() }
+        let body = match Conversion::of(&sig.ident.to_string()) {
+            Conversion::Id if self.mode.mocks_host() => {
+                quote! { x.get::<MockedResource>().id }
             }
-            // The ends of the exports proxy, which the imports proxy relays.
-            Mode::Record if func_name.starts_with("relay_stream_in_") => {
-                quote! { relay::stream_for(end, label, Sender::Host) }
-            }
-            Mode::Record if func_name.starts_with("relay_stream_out_") => {
-                quote! {
-                    let (end, label) = relay::stream_for(end, label, Sender::Guest);
-                    abi_proxy::component::handed::<Io>(&label);
-                    (end, label)
-                }
-            }
-            Mode::Record if func_name.starts_with("relay_future_in_") => {
-                quote! { relay::future_for(end, label, Sender::Host) }
-            }
-            Mode::Record if func_name.starts_with("relay_future_out_") => {
-                quote! {
-                    let (end, label) = relay::future_for(end, label, Sender::Guest);
-                    abi_proxy::component::handed::<Io>(&label);
-                    (end, label)
-                }
-            }
-            Mode::Record => quote! { x.to_proxy() },
-            // The ends of the exports proxy, which the imports proxy's mocks hold.
-            Mode::Replay if func_name.starts_with("get_mock_stream_") => {
-                quote! { mock::stream(&label) }
-            }
-            Mode::Replay if func_name.starts_with("get_mock_future_") => {
-                quote! { mock::future(&label) }
-            }
-            Mode::Replay if func_name.starts_with("send_mock_stream_") => {
-                quote! { mock::take_stream(&end, &label) }
-            }
-            Mode::Replay if func_name.starts_with("send_mock_future_") => {
-                quote! { mock::take_future(&end, &label) }
-            }
-            Mode::Replay | Mode::Fuzz | Mode::Dialog if func_name.starts_with("get_mock_") => {
+            // The host handle the imports component holds, which a wrapper wraps: what the
+            // wrapper is to the host when the guest sends it.
+            Conversion::Id => quote! { x.to_proxy(Sender::Guest).handle() },
+            Conversion::Mock => {
                 let resource = get_return_type(&sig.output).unwrap();
                 quote! { #resource::new(MockedResource::new()) }
             }
-            Mode::Replay | Mode::Fuzz | Mode::Dialog => {
-                assert!(func_name.starts_with("get_id_"));
-                quote! { x.get::<MockedResource>().id }
+            Conversion::Wrap(Sender::Host) => quote! { x.to_proxy(Sender::Host) },
+            Conversion::Wrap(Sender::Guest) => quote! { x.to_proxy(Sender::Guest) },
+            // The ends of the exports component, which the relays or the mocks here hold.
+            Conversion::Relay(end, sender) => {
+                let relay = format_ident!("{}_for", end.name());
+                match sender {
+                    Sender::Host => quote! { relay::#relay(end, label, Sender::Host) },
+                    Sender::Guest => quote! {
+                        let (end, label) = relay::#relay(end, label, Sender::Guest);
+                        abi_proxy::component::handed::<Io>(&label);
+                        (end, label)
+                    },
+                }
+            }
+            Conversion::GetMockEnd(end) => {
+                let mock = format_ident!("{}", end.name());
+                quote! { mock::#mock(&label) }
+            }
+            Conversion::SendMockEnd(end) => {
+                let take = format_ident!("take_{}", end.name());
+                quote! { mock::#take(&end, &label) }
             }
         };
         parse_quote! {
@@ -357,7 +361,7 @@ impl State {
         for (path, resources) in self
             .funcs
             .iter()
-            .filter(|(path, _)| path[0] != "exports" && path[0] != "proxy")
+            .filter(|(path, _)| is_imported(path) && !is_tool_module(path))
         {
             let Some(iface) = self.interfaces.get(path) else {
                 continue;
@@ -409,7 +413,7 @@ impl State {
                 if *borrows {
                     parse_quote! { #ident }
                 } else {
-                    arg.call_param()
+                    pass_as(ident, &arg.ty)
                 }
             })
             .collect();
@@ -447,7 +451,7 @@ impl State {
     fn guest_resources(&self) -> Vec<(proc_macro2::TokenStream, String, syn::Path)> {
         self.types
             .iter()
-            .filter(|(module_path, _)| module_path[0] != "exports")
+            .filter(|(module_path, _)| is_imported(module_path))
             .flat_map(|(module_path, types)| types.iter().map(move |ty| (module_path, ty)))
             .filter_map(|(module_path, (id, info))| match info {
                 TypeInfo::Resource(item) if !self.conversions.contains_key(id) => {
@@ -459,25 +463,4 @@ impl State {
             })
             .collect()
     }
-    fn into_output_file(self) -> File {
-        File {
-            items: self.output,
-            shebang: None,
-            attrs: Vec::new(),
-        }
-    }
-}
-
-pub fn get_proxy_path(src_path: &[String]) -> Vec<String> {
-    assert!(src_path.len() >= 3);
-    let mut res = src_path.to_vec();
-    let mut wrapped_idx = 0;
-    if res[0] == "exports" {
-        res.remove(0);
-    } else {
-        res.insert(0, "exports".to_string());
-        wrapped_idx = 1;
-    }
-    res[wrapped_idx] = toggle_wrapped_module(&res[wrapped_idx]);
-    res
 }

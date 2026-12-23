@@ -2,9 +2,10 @@
 //! `docs/replay-labels.md`). Labels are chosen among Γ's `choices`, without changing Γ: a host
 //! resource gets a fresh label, and a guest resource one of the live labels the call hasn't
 //! used. The call then elaborates the values with `Relate::elab`, as replay does.
-use crate::codegen::util::make_path;
+use crate::codegen::ItemFlag;
+use crate::codegen::util::{is_imported, make_path};
 use crate::codegen::wit::WitType;
-use crate::traits::{Trait, resource};
+use crate::traits::{Trait, borrow_type, fields, payload, resource};
 use quote::{format_ident, quote};
 use syn::{Item, ItemEnum, ItemStruct, parse_quote};
 
@@ -19,7 +20,6 @@ impl Trait for FuzzTrait {
     ) -> Vec<Item> {
         let resource_path = make_path(module_path, &resource.ident.to_string());
         let ty = resource::ty(wit);
-        let in_import = module_path[0] != "exports";
         let gen_label = |borrow: bool| {
             quote! {{
                 let __c = proxy::util::gamma::choices(&#ty, #borrow, &g.used);
@@ -34,10 +34,11 @@ impl Trait for FuzzTrait {
                 }
             }
         }];
-        if in_import {
+        let borrow_path = borrow_type(module_path, &resource.ident);
+        if is_imported(module_path) {
             let borrow = gen_label(true);
             res.push(parse_quote! {
-                impl<'a> Generate for &'a #resource_path {
+                impl<'a> Generate for #borrow_path {
                     fn generate(g: &mut Generator<'_, '_>) -> Result<Value> {
                         #borrow
                     }
@@ -45,7 +46,6 @@ impl Trait for FuzzTrait {
             });
         } else {
             // The host doesn't return borrows.
-            let borrow_path = make_path(module_path, &format!("{}Borrow<'a>", resource.ident));
             res.push(parse_quote! {
                 impl<'a> Generate for #borrow_path {
                     fn generate(_g: &mut Generator<'_, '_>) -> Result<Value> {
@@ -64,11 +64,7 @@ impl Trait for FuzzTrait {
     ) -> Vec<Item> {
         let struct_name = make_path(module_path, &struct_item.ident.to_string());
         let (impl_generics, ty_generics, where_clause) = struct_item.generics.split_for_impl();
-        let tys: Vec<_> = match &struct_item.fields {
-            syn::Fields::Named(fields) => fields.named.iter().map(|f| &f.ty).collect(),
-            syn::Fields::Unit => Vec::new(),
-            syn::Fields::Unnamed(_) => unreachable!(),
-        };
+        let (_, tys) = fields(struct_item);
         let wit_names = &wit.members;
         vec![parse_quote! {
             impl #impl_generics Generate for #struct_name #ty_generics #where_clause {
@@ -82,19 +78,14 @@ impl Trait for FuzzTrait {
     fn enum_trait(&self, module_path: &[String], enum_item: &ItemEnum, wit: &WitType) -> Vec<Item> {
         let enum_name = make_path(module_path, &enum_item.ident.to_string());
         let (impl_generics, ty_generics, where_clause) = enum_item.generics.split_for_impl();
-        let arms =
-            enum_item
-                .variants
-                .iter()
-                .enumerate()
-                .map(|(idx, variant)| match &variant.fields {
-                    syn::Fields::Unit => quote! { #idx => None },
-                    syn::Fields::Unnamed(f) => {
-                        let ty = &f.unnamed.first().unwrap().ty;
-                        quote! { #idx => Some(<#ty as Generate>::generate(g)?) }
-                    }
-                    syn::Fields::Named(_) => unreachable!(),
-                });
+        let arms = enum_item
+            .variants
+            .iter()
+            .enumerate()
+            .map(|(idx, case)| match payload(case) {
+                None => quote! { #idx => None },
+                Some(ty) => quote! { #idx => Some(<#ty as Generate>::generate(g)?) },
+            });
         let cases = &wit.members;
         let n = enum_item.variants.len();
         vec![parse_quote! {
@@ -111,12 +102,7 @@ impl Trait for FuzzTrait {
             }
         }]
     }
-    fn flag_trait(
-        &self,
-        module_path: &[String],
-        item: &crate::codegen::ItemFlag,
-        wit: &WitType,
-    ) -> Vec<Item> {
+    fn flag_trait(&self, module_path: &[String], item: &ItemFlag, wit: &WitType) -> Vec<Item> {
         let flag_path = make_path(module_path, &item.name.to_string());
         let names = &wit.members;
         vec![parse_quote! {

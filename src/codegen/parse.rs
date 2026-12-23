@@ -1,4 +1,4 @@
-use super::util::{FullTypePath, get_resource_from_trait_name};
+use super::util::{FullTypePath, get_resource_from_trait_name, is_tool_module};
 use super::{ItemFlag, State, TypeInfo};
 use heck::ToShoutySnakeCase;
 use proc_macro2::TokenTree;
@@ -85,10 +85,10 @@ impl State {
                         TypeInfo::Resource(struct_item.clone())
                     } else {
                         let mut struct_item = struct_item.clone();
-                        let mut transformer = FullTypePath {
+                        FullTypePath {
                             module_path: &current_path,
-                        };
-                        transformer.visit_item_struct_mut(&mut struct_item);
+                        }
+                        .visit_item_struct_mut(&mut struct_item);
                         TypeInfo::Struct(struct_item)
                     };
                     self.push_type(&current_path, id, type_info);
@@ -100,10 +100,10 @@ impl State {
                         continue;
                     };
                     let mut enum_item = enum_item.clone();
-                    let mut transformer = FullTypePath {
+                    FullTypePath {
                         module_path: &current_path,
-                    };
-                    transformer.visit_item_enum_mut(&mut enum_item);
+                    }
+                    .visit_item_enum_mut(&mut enum_item);
                     self.push_type(&current_path, id, TypeInfo::Enum(enum_item));
                 }
                 // flags
@@ -154,14 +154,8 @@ impl State {
             .or_default()
     }
     fn push_type(&mut self, module_path: &[String], id: TypeId, type_info: TypeInfo) {
-        // The tool's own interfaces, e.g. `proxy:util/gamma` or an exported `proxy:recorder/export-record`,
-        // aren't the main component's: their types don't cross between the guest and the host.
-        let own = match module_path {
-            [first, ..] if first == "proxy" => true,
-            [first, second, ..] => first == "exports" && second == "proxy",
-            _ => false,
-        };
-        if own {
+        // The types of the tool's own interfaces don't cross between the guest and the host.
+        if is_tool_module(module_path) {
             return;
         }
         self.types
@@ -180,30 +174,8 @@ impl State {
         funcs.iter().find(|sig| sig.ident == *func)
     }
     pub fn has_type_def(&self, module_path: &[String], name: &str) -> bool {
-        let types = match self.types.get(module_path) {
-            Some(types) => types,
-            None => return false,
-        };
-        for (_, type_info) in types {
-            match type_info {
-                TypeInfo::Resource(struct_item) | TypeInfo::Struct(struct_item) => {
-                    if struct_item.ident == name {
-                        return true;
-                    }
-                }
-                TypeInfo::Enum(enum_item) => {
-                    if enum_item.ident == name {
-                        return true;
-                    }
-                }
-                TypeInfo::Flag(item_flag) => {
-                    if item_flag.name == name {
-                        return true;
-                    }
-                }
-            }
-        }
-        false
+        let mut types = self.types.get(module_path).into_iter().flatten();
+        types.any(|(_, info)| info.name() == name)
     }
 }
 

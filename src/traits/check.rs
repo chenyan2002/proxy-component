@@ -3,17 +3,16 @@
 //! differ only in where labels come from:
 //! - Check (replay): `check(&expected)` takes them from the trace's value, and requires the rest
 //!   of the value to equal it;
-//! - Synth (record, fuzz, dialog): `synth(sender)` takes them from Γ, and returns the value's
+//! - Synth (record, fuzz, dialog): `synth(sender, task)` takes them from Γ, and returns the value's
 //!   trace form.
 //!
 //! The third makes the value the host sends from its trace form:
-//! - Elab (replay, fuzz, dialog): `elab(&e)`, with the labels of `e`. A resource is the host
+//! - Elab (replay, fuzz, dialog): `elab(&e, task)`, with the labels of `e`. A resource is the host
 //!   side's mock or the guest's, by Γ's rule, and a stream or future end is a mock end's.
-use crate::Mode;
-use crate::codegen::State;
 use crate::codegen::util::make_path;
 use crate::codegen::wit::WitType;
-use crate::traits::{Trait, resource};
+use crate::codegen::{ItemFlag, State};
+use crate::traits::{Trait, borrow_type, fields, payload, resource};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::{File, Item, ItemEnum, ItemStruct, parse_quote};
@@ -23,24 +22,18 @@ pub struct RelateTrait<'a> {
 }
 
 impl RelateTrait<'_> {
-    /// Whether the host side makes values from their trace form: replay reads the trace, and
-    /// fuzz and dialog make their values in trace form first.
-    fn elaborates(&self) -> bool {
-        match self.state.mode {
-            Mode::Replay | Mode::Fuzz | Mode::Dialog => true,
-            Mode::Record => false,
-        }
-    }
-    /// `elab` with the body `body`, of `e`, in the modes that elaborate.
+    /// `elab` with the body `body`, of `e`, in the modes where the host side makes values from
+    /// their trace form: replay reads the trace, and fuzz and dialog make their values in trace
+    /// form first.
     fn elab(&self, body: TokenStream) -> TokenStream {
-        match self.elaborates() {
-            true => quote! {
-                #[allow(unused_variables)]
-                fn elab(e: &Value) -> Self {
-                    #body
-                }
-            },
-            false => quote! {},
+        if !self.state.mode.mocks_host() {
+            return quote! {};
+        }
+        quote! {
+            #[allow(unused_variables)]
+            fn elab(e: &Value, task: Option<&str>) -> Self {
+                #body
+            }
         }
     }
 }
@@ -52,106 +45,69 @@ impl Trait for RelateTrait<'_> {
         item: &ItemStruct,
         wit: &WitType,
     ) -> Vec<Item> {
-        let path = make_path(module_path, &item.ident.to_string());
+        let own = make_path(module_path, &item.ident.to_string());
         let ty = resource::ty(wit);
-        let in_import = module_path[0] != "exports";
-        let own_id = resource::identity(self.state, module_path, &item.ident, wit, quote! { self });
-        // Γ applies the rule; the label comes from the trace's value `e` (Check), or from Γ.
-        let relate = |id: &TokenStream, borrow: bool| {
-            quote! {
-                let handle = __gamma::relate(
-                    &#ty, #id, #borrow, s, e.map(|e| e.unwrap_handle()).as_deref(),
-                    __scope().as_deref(),
-                );
-                Value::make_handle(handle.into())
-            }
-        };
-        let (relate_own, relate_borrow) = (relate(&own_id, false), relate(&own_id, true));
-        // Elab, with the label from the trace's value, where the host side makes values.
-        let elab = |borrow: bool| match self.elaborates() {
-            true => {
-                let elab = resource::elab(
-                    module_path,
-                    &item.ident,
-                    wit,
-                    borrow,
-                    quote! { &e.unwrap_handle() },
-                );
+        // Of an own handle, `self` is `&R`. Of a borrow, it is `&&R`, which coerces to `&R`, or
+        // a reference to the borrow type.
+        let id = resource::identity(self.state, module_path, &item.ident, wit, quote! { self });
+        let relate = |ty_: TokenStream, borrow: bool| -> Item {
+            // Elab, with the label from the trace's value, where the host side makes values.
+            let elab = self.state.mode.mocks_host().then(|| {
+                let handle = quote! { &e.unwrap_handle() };
+                let elab = resource::elab(module_path, &item.ident, wit, borrow, handle);
                 quote! {
                     #[allow(unreachable_code, unused_variables)]
-                    fn elab(e: &Value) -> Self {
+                    fn elab(e: &Value, task: Option<&str>) -> Self {
                         #elab
                     }
                 }
+            });
+            let generics = borrow.then(|| quote! { <'a> });
+            // Γ applies the rule; the label comes from the trace's value `e` (Check), or from Γ.
+            parse_quote! {
+                impl #generics Relate for #ty_ {
+                    const HAS: bool = true;
+                    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
+                        let handle = __gamma::relate(
+                            &#ty, #id, #borrow, s, e.map(|e| e.unwrap_handle()).as_deref(),
+                            task,
+                        );
+                        Value::make_handle(handle.into())
+                    }
+                    #elab
+                }
             }
-            false => quote! {},
         };
-        let (elab_own, elab_borrow) = (elab(false), elab(true));
-        let mut res: Vec<Item> = vec![parse_quote! {
-            impl Relate for #path {
-                const HAS: bool = true;
-                fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-                    #relate_own
-                }
-                #elab_own
-            }
-        }];
-        if in_import {
-            // `self` is `&&R`, which coerces to `&R`.
-            let id = resource::identity(self.state, module_path, &item.ident, wit, quote! { self });
-            let relate_borrow = relate(&id, true);
-            res.push(parse_quote! {
-                impl<'a> Relate for &'a #path {
-                    const HAS: bool = true;
-                    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-                        #relate_borrow
-                    }
-                    #elab_borrow
-                }
-            });
-        } else {
-            let borrow = make_path(module_path, &format!("{}Borrow<'a>", item.ident));
-            res.push(parse_quote! {
-                impl<'a> Relate for #borrow {
-                    const HAS: bool = true;
-                    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-                        #relate_borrow
-                    }
-                    #elab_borrow
-                }
-            });
-        }
-        res
+        let borrow = borrow_type(module_path, &item.ident);
+        vec![
+            relate(quote! { #own }, false),
+            relate(quote! { #borrow }, true),
+        ]
     }
     fn struct_trait(&self, module_path: &[String], item: &ItemStruct, wit: &WitType) -> Vec<Item> {
         let name = make_path(module_path, &item.ident.to_string());
         let (impl_generics, ty_generics, where_clause) = item.generics.split_for_impl();
-        let syn::Fields::Named(fields) = &item.fields else {
+        let (idents, tys) = fields(item);
+        if idents.is_empty() {
             let elab = self.elab(quote! { Self {} });
             return vec![parse_quote! {
                 impl #impl_generics Relate for #name #ty_generics #where_clause {
                     #elab
                 }
             }];
-        };
-        let idents: Vec<_> = fields
-            .named
-            .iter()
-            .map(|f| f.ident.clone().unwrap())
-            .collect();
-        let tys: Vec<_> = fields.named.iter().map(|f| &f.ty).collect();
+        }
         let wit_names = &wit.members;
         let elab = self.elab(quote! {
             let fields: std::collections::BTreeMap<_, _> = e.unwrap_record().collect();
             Self {
-                #(#idents: <#tys as Relate>::elab(&fields[#wit_names])),*
+                #(#idents: <#tys as Relate>::elab(&fields[#wit_names], task)),*
             }
         });
         vec![parse_quote! {
             impl #impl_generics Relate for #name #ty_generics #where_clause {
                 #elab
                 const HAS: bool = false #(|| <#tys as Relate>::HAS)*;
-                fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+                fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
                     if !Self::HAS {
                         return __leaf(self.to_value(), e);
                     }
@@ -162,7 +118,7 @@ impl Trait for RelateTrait<'_> {
                     });
                     let ty = Self::value_type();
                     let fields = vec![
-                        #((#wit_names, self.#idents.relate(s, __field(&fields, #wit_names)))),*
+                        #((#wit_names, self.#idents.relate(s, task, __field(&fields, #wit_names)))),*
                     ];
                     Value::make_record(&ty, fields).unwrap()
                 }
@@ -172,16 +128,15 @@ impl Trait for RelateTrait<'_> {
     fn enum_trait(&self, module_path: &[String], item: &ItemEnum, wit: &WitType) -> Vec<Item> {
         let name = make_path(module_path, &item.ident.to_string());
         let (impl_generics, ty_generics, where_clause) = item.generics.split_for_impl();
-        let mut payloads = Vec::new();
-        let elab_arms = item.variants.iter().zip(&wit.members).map(|(variant, case)| {
+        let cases = item.variants.iter().zip(&wit.members);
+        let payloads = item.variants.iter().filter_map(payload);
+        let elab_arms = cases.clone().map(|(variant, case)| {
             let tag = &variant.ident;
-            match &variant.fields {
-                syn::Fields::Unit => quote! { (c, None) if c == #case => Self::#tag },
-                syn::Fields::Unnamed(f) => {
-                    let ty = &f.unnamed.first().unwrap().ty;
-                    quote! { (c, Some(p)) if c == #case => Self::#tag(<#ty as Relate>::elab(&p)) }
+            match payload(variant) {
+                None => quote! { (c, None) if c == #case => Self::#tag },
+                Some(ty) => {
+                    quote! { (c, Some(p)) if c == #case => Self::#tag(<#ty as Relate>::elab(&p, task)) }
                 }
-                syn::Fields::Named(_) => unreachable!(),
             }
         });
         let elab = self.elab(quote! {
@@ -190,38 +145,29 @@ impl Trait for RelateTrait<'_> {
                 (c, _) => __fail(format!("the trace has case {c}, which the type has not")),
             }
         });
-        let arms: Vec<_> = item
-            .variants
-            .iter()
-            .zip(&wit.members)
-            .map(|(variant, case)| {
-                let tag = &variant.ident;
-                match &variant.fields {
-                    syn::Fields::Unit => quote! {
-                        Self::#tag => {
-                            __case(&ev, #case, false);
-                            Value::make_variant(&ty, #case, None)
-                        }
-                    },
-                    syn::Fields::Unnamed(f) => {
-                        payloads.push(&f.unnamed.first().unwrap().ty);
-                        quote! {
-                            Self::#tag(x) => {
-                                let p = __case(&ev, #case, true);
-                                Value::make_variant(&ty, #case, Some(x.relate(s, p)))
-                            }
-                        }
+        let arms = cases.map(|(variant, case)| {
+            let tag = &variant.ident;
+            match payload(variant) {
+                None => quote! {
+                    Self::#tag => {
+                        __case(&ev, #case, false);
+                        Value::make_variant(&ty, #case, None)
                     }
-                    syn::Fields::Named(_) => unreachable!(),
-                }
-            })
-            .collect();
+                },
+                Some(_) => quote! {
+                    Self::#tag(x) => {
+                        let p = __case(&ev, #case, true);
+                        Value::make_variant(&ty, #case, Some(x.relate(s, task, p)))
+                    }
+                },
+            }
+        });
         vec![parse_quote! {
             impl #impl_generics Relate for #name #ty_generics #where_clause {
                 #elab
                 const HAS: bool = false #(|| <#payloads as Relate>::HAS)*;
                 #[allow(unused_variables)]
-                fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+                fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
                     if !Self::HAS {
                         return __leaf(self.to_value(), e);
                     }
@@ -238,24 +184,17 @@ impl Trait for RelateTrait<'_> {
             }
         }]
     }
-    fn flag_trait(
-        &self,
-        module_path: &[String],
-        item: &crate::codegen::ItemFlag,
-        wit: &WitType,
-    ) -> Vec<Item> {
+    fn flag_trait(&self, module_path: &[String], item: &ItemFlag, wit: &WitType) -> Vec<Item> {
         let name = make_path(module_path, &item.name.to_string());
-        let set_flags = item.flags.iter().zip(&wit.members).map(|(f, wit_name)| {
-            quote! {
-                if flags.iter().any(|flag| flag == #wit_name) {
-                    res |= #name::#f;
-                }
-            }
-        });
+        let (flags, wit_names) = (&item.flags, &wit.members);
         let elab = self.elab(quote! {
             let flags: Vec<_> = e.unwrap_flags().map(|f| f.into_owned()).collect();
             let mut res = #name::empty();
-            #(#set_flags)*
+            #(
+                if flags.iter().any(|flag| flag == #wit_names) {
+                    res |= #name::#flags;
+                }
+            )*
             res
         });
         vec![parse_quote! { impl Relate for #name { #elab } }]
@@ -341,22 +280,24 @@ impl Trait for RelateTrait<'_> {
                 /// Whether a value of the type can contain a resource. Without one, the value is a
                 /// leaf.
                 const HAS: bool = false;
-                fn relate(&self, _s: Sender, e: Option<&Value>) -> Value {
+                /// `task` is the scope of the host's lends in the value: the task whose export
+                /// call it is an argument of, and `None` for any other value.
+                fn relate(&self, _s: Sender, _task: Option<&str>, e: Option<&Value>) -> Value {
                     __leaf(self.to_value(), e)
                 }
                 /// Check: the guest sent `self`, and the trace has `expected`.
                 #[allow(dead_code)]
                 fn check(&self, expected: &Value) {
-                    self.relate(Sender::Guest, Some(expected));
+                    self.relate(Sender::Guest, None, Some(expected));
                 }
-                /// Synth: `s` sent `self`; returns its trace form.
+                /// Synth: `s` sent `self`, in the scope `task`; returns its trace form.
                 #[allow(dead_code)]
-                fn synth(&self, s: Sender) -> Value {
-                    self.relate(s, None)
+                fn synth(&self, s: Sender, task: Option<&str>) -> Value {
+                    self.relate(s, task, None)
                 }
-                /// Elab: the host sends the trace's value `e`; makes it.
+                /// Elab: the host sends the trace's value `e`, in the scope `task`; makes it.
                 #[allow(dead_code, unused_variables)]
-                fn elab(e: &Value) -> Self
+                fn elab(e: &Value, task: Option<&str>) -> Self
                 where
                     Self: Sized,
                 {
@@ -365,7 +306,7 @@ impl Trait for RelateTrait<'_> {
             }
             macro_rules! impl_relate_leaf {
                 ($($t:ty: $unwrap:ident),*) => { $(impl Relate for $t {
-                    fn elab(e: &Value) -> Self {
+                    fn elab(e: &Value, _task: Option<&str>) -> Self {
                         e.$unwrap().into()
                     }
                 })* };
@@ -377,11 +318,11 @@ impl Trait for RelateTrait<'_> {
             );
             impl<'a> Relate for &'a str {}
             impl<T: Relate + ValueTyped> Relate for Vec<T> {
-                fn elab(e: &Value) -> Self {
-                    e.unwrap_list().map(|v| T::elab(&v)).collect()
+                fn elab(e: &Value, task: Option<&str>) -> Self {
+                    e.unwrap_list().map(|v| T::elab(&v, task)).collect()
                 }
                 const HAS: bool = T::HAS;
-                fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+                fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
                     if !Self::HAS {
                         return __leaf(self.to_value(), e);
                     }
@@ -389,24 +330,24 @@ impl Trait for RelateTrait<'_> {
                     let vals: Vec<Value> = self
                         .iter()
                         .enumerate()
-                        .map(|(i, x)| x.relate(s, __item(&items, i)))
+                        .map(|(i, x)| x.relate(s, task, __item(&items, i)))
                         .collect();
                     Value::make_list(&Self::value_type(), vals).unwrap()
                 }
             }
             impl<T: Relate + ValueTyped> Relate for Option<T> {
-                fn elab(e: &Value) -> Self {
-                    e.unwrap_option().map(|v| T::elab(&v))
+                fn elab(e: &Value, task: Option<&str>) -> Self {
+                    e.unwrap_option().map(|v| T::elab(&v, task))
                 }
                 const HAS: bool = T::HAS;
-                fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+                fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
                     if !Self::HAS {
                         return __leaf(self.to_value(), e);
                     }
                     let inner = e.map(|e| e.unwrap_option().map(|v| v.into_owned()));
                     let val = match (self, &inner) {
-                        (Some(x), None) => Some(x.relate(s, None)),
-                        (Some(x), Some(Some(v))) => Some(x.relate(s, Some(v))),
+                        (Some(x), None) => Some(x.relate(s, task, None)),
+                        (Some(x), Some(Some(v))) => Some(x.relate(s, task, Some(v))),
                         (None, None | Some(None)) => None,
                         (Some(_), Some(None)) => __fail("expected none, the guest sent some".to_string()),
                         (None, Some(Some(_))) => __fail("expected some, the guest sent none".to_string()),
@@ -430,33 +371,33 @@ impl Trait for RelateTrait<'_> {
                 v.unwrap_or_else(|| __fail("the trace's result has no payload".to_string())).into_owned()
             }
             impl<T: Relate + ValueTyped, U: Relate + ValueTyped> Relate for Result<T, U> {
-                fn elab(e: &Value) -> Self {
+                fn elab(e: &Value, task: Option<&str>) -> Self {
                     match e.unwrap_result() {
-                        Ok(v) => Ok(T::elab(&__payload(v))),
-                        Err(v) => Err(U::elab(&__payload(v))),
+                        Ok(v) => Ok(T::elab(&__payload(v), task)),
+                        Err(v) => Err(U::elab(&__payload(v), task)),
                     }
                 }
                 const HAS: bool = T::HAS || U::HAS;
-                fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+                fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
                     if !Self::HAS {
                         return __leaf(self.to_value(), e);
                     }
                     let val = match self {
-                        Ok(x) => Ok(Some(x.relate(s, __result(e, true).as_ref()))),
-                        Err(x) => Err(Some(x.relate(s, __result(e, false).as_ref()))),
+                        Ok(x) => Ok(Some(x.relate(s, task, __result(e, true).as_ref()))),
+                        Err(x) => Err(Some(x.relate(s, task, __result(e, false).as_ref()))),
                     };
                     Value::make_result(&Self::value_type(), val).unwrap()
                 }
             }
             impl<U: Relate + ValueTyped> Relate for Result<(), U> {
-                fn elab(e: &Value) -> Self {
+                fn elab(e: &Value, task: Option<&str>) -> Self {
                     match e.unwrap_result() {
                         Ok(_) => Ok(()),
-                        Err(v) => Err(U::elab(&__payload(v))),
+                        Err(v) => Err(U::elab(&__payload(v), task)),
                     }
                 }
                 const HAS: bool = U::HAS;
-                fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+                fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
                     if !Self::HAS {
                         return __leaf(self.to_value(), e);
                     }
@@ -465,25 +406,25 @@ impl Trait for RelateTrait<'_> {
                             __result(e, true);
                             Ok(None)
                         }
-                        Err(x) => Err(Some(x.relate(s, __result(e, false).as_ref()))),
+                        Err(x) => Err(Some(x.relate(s, task, __result(e, false).as_ref()))),
                     };
                     Value::make_result(&Self::value_type(), val).unwrap()
                 }
             }
             impl<T: Relate + ValueTyped> Relate for Result<T, ()> {
-                fn elab(e: &Value) -> Self {
+                fn elab(e: &Value, task: Option<&str>) -> Self {
                     match e.unwrap_result() {
-                        Ok(v) => Ok(T::elab(&__payload(v))),
+                        Ok(v) => Ok(T::elab(&__payload(v), task)),
                         Err(_) => Err(()),
                     }
                 }
                 const HAS: bool = T::HAS;
-                fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+                fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
                     if !Self::HAS {
                         return __leaf(self.to_value(), e);
                     }
                     let val = match self {
-                        Ok(x) => Ok(Some(x.relate(s, __result(e, true).as_ref()))),
+                        Ok(x) => Ok(Some(x.relate(s, task, __result(e, true).as_ref()))),
                         Err(()) => {
                             __result(e, false);
                             Err(None)
@@ -493,7 +434,7 @@ impl Trait for RelateTrait<'_> {
                 }
             }
             impl Relate for Result<(), ()> {
-                fn elab(e: &Value) -> Self {
+                fn elab(e: &Value, _task: Option<&str>) -> Self {
                     e.unwrap_result().map(drop).map_err(drop)
                 }
             }
@@ -512,20 +453,20 @@ fn tuple_relate(n: usize) -> Item {
     let pos: Vec<TokenStream> = (0..n).map(|i| quote! { #i }).collect();
     parse_quote! {
         impl<#(#tys: Relate + ValueTyped),*> Relate for (#(#tys,)*) {
-            fn elab(e: &Value) -> Self {
+            fn elab(e: &Value, task: Option<&str>) -> Self {
                 let items: Vec<_> = e.unwrap_tuple().collect();
                 if items.len() != #n {
                     __fail(format!("expected {} items, the trace has {}", #n, items.len()));
                 }
-                (#(#tys::elab(&items[#pos]),)*)
+                (#(#tys::elab(&items[#pos], task),)*)
             }
             const HAS: bool = false #(|| #tys::HAS)*;
-            fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+            fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
                 if !Self::HAS {
                     return __leaf(self.to_value(), e);
                 }
                 let items = __items(e, #n, |e| e.unwrap_tuple().map(|v| v.into_owned()).collect());
-                let vals = vec![#(self.#idx.relate(s, __item(&items, #pos))),*];
+                let vals = vec![#(self.#idx.relate(s, task, __item(&items, #pos))),*];
                 Value::make_tuple(&Self::value_type(), vals).unwrap()
             }
         }

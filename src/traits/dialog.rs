@@ -2,9 +2,10 @@
 //! `docs/replay-labels.md`). Labels are chosen among Γ's `choices`, without changing Γ: a host
 //! resource gets a fresh label, and the user picks a guest resource among the live labels the
 //! call hasn't used. The call then elaborates the values with `Relate::elab`, as replay does.
-use crate::codegen::util::make_path;
+use crate::codegen::ItemFlag;
+use crate::codegen::util::{is_imported, make_path};
 use crate::codegen::wit::WitType;
-use crate::traits::{Trait, resource};
+use crate::traits::{Trait, borrow_type, fields, payload, resource};
 use gamma::Rule;
 use quote::{format_ident, quote};
 use syn::{Item, ItemEnum, ItemStruct, parse_quote};
@@ -21,7 +22,6 @@ impl Trait for DialogTrait {
         let resource_path = make_path(module_path, &resource.ident.to_string());
         let ty = resource::ty(wit);
         let wit_name = &wit.name;
-        let in_import = module_path[0] != "exports";
         let read_label = |borrow: bool| {
             let choices = quote! { proxy::util::gamma::choices(&#ty, #borrow, used) };
             match resource::host_rule(wit, borrow) {
@@ -41,10 +41,11 @@ impl Trait for DialogTrait {
                 }
             }
         }];
-        if in_import {
+        let borrow_path = borrow_type(module_path, &resource.ident);
+        if is_imported(module_path) {
             let borrow = read_label(true);
             res.push(parse_quote! {
-                impl<'a> Dialog for &'a #resource_path {
+                impl<'a> Dialog for #borrow_path {
                     #[allow(unused_variables)]
                     fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
                         #borrow
@@ -53,7 +54,6 @@ impl Trait for DialogTrait {
             });
         } else {
             // The host doesn't return borrows.
-            let borrow_path = make_path(module_path, &format!("{}Borrow<'a>", resource.ident));
             res.push(parse_quote! {
                 impl<'a> Dialog for #borrow_path {
                     fn read_value(_dep: u32, _used: &mut Vec<String>) -> Option<Value> {
@@ -75,11 +75,7 @@ impl Trait for DialogTrait {
         let field_wit_names = &wit.members;
         let field_wit_tys = &wit.field_types;
         let (impl_generics, ty_generics, where_clause) = struct_item.generics.split_for_impl();
-        let tys: Vec<_> = match &struct_item.fields {
-            syn::Fields::Named(fields) => fields.named.iter().map(|f| &f.ty).collect(),
-            syn::Fields::Unit => Vec::new(),
-            syn::Fields::Unnamed(_) => unreachable!(),
-        };
+        let (_, tys) = fields(struct_item);
         vec![parse_quote! {
             impl #impl_generics Dialog for #struct_name #ty_generics #where_clause {
                 fn read_value(dep: u32, used: &mut Vec<String>) -> Option<Value> {
@@ -98,19 +94,14 @@ impl Trait for DialogTrait {
         let enum_name = make_path(module_path, &enum_item.ident.to_string());
         let (impl_generics, ty_generics, where_clause) = enum_item.generics.split_for_impl();
         let cases = &wit.members;
-        let arms =
-            enum_item
-                .variants
-                .iter()
-                .enumerate()
-                .map(|(idx, variant)| match &variant.fields {
-                    syn::Fields::Unit => quote! { #idx => None },
-                    syn::Fields::Unnamed(f) => {
-                        let ty = &f.unnamed.first().unwrap().ty;
-                        quote! { #idx => Some(<#ty as Dialog>::read_value(dep + 1, used)?) }
-                    }
-                    syn::Fields::Named(_) => unreachable!(),
-                });
+        let arms = enum_item
+            .variants
+            .iter()
+            .enumerate()
+            .map(|(idx, case)| match payload(case) {
+                None => quote! { #idx => None },
+                Some(ty) => quote! { #idx => Some(<#ty as Dialog>::read_value(dep + 1, used)?) },
+            });
         let enum_wit_name = &wit.qualified_name;
         vec![parse_quote! {
             impl #impl_generics Dialog for #enum_name #ty_generics #where_clause {
@@ -127,12 +118,7 @@ impl Trait for DialogTrait {
             }
         }]
     }
-    fn flag_trait(
-        &self,
-        module_path: &[String],
-        item: &crate::codegen::ItemFlag,
-        wit: &WitType,
-    ) -> Vec<Item> {
+    fn flag_trait(&self, module_path: &[String], item: &ItemFlag, wit: &WitType) -> Vec<Item> {
         let flag_path = make_path(module_path, &item.name.to_string());
         let flag_wit_name = &wit.qualified_name;
         let names = &wit.members;

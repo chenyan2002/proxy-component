@@ -282,8 +282,8 @@ becomes the label, and nothing else in the trace changes.
 `MockEnd` is the runtime's trait (`abi_proxy::MockEnd`), implemented once per kind, in
 [`assets/mock_stream.rs`](../assets/mock_stream.rs) and
 [`assets/mock_future.rs`](../assets/mock_future.rs), over wit-bindgen's `StreamVtable<T>` /
-`FutureVtable<T>` raw intrinsics plus `Relate`. It must not use wit-bindgen's
-`async` read and write, which need a task to await in. A `HostWrite` or `HostRead` line starts
+`FutureVtable<T>` raw intrinsics plus `Relate`. What it shares with a record's relays is in
+[`assets/copy.rs`](../assets/copy.rs). It must not use wit-bindgen's `async` read and write, which need a task to await in. A `HostWrite` or `HostRead` line starts
 an operation; if it blocks, its `HostDone` line polls the completion from a private waitable
 set (spike S5).
 
@@ -1093,7 +1093,8 @@ guest is one the rewriter finds no sites in, and calls no hook. It composes the 
 with two generated proxies and the recorder:
 - The **imports proxy** links the runtime
   ([`abi_proxy::component`](../crates/abi-proxy/src/component.rs)), whose sources the CLI
-  embeds. It exports `proxy:abi/hooks`, and for the exports proxy
+  embeds: a `Runtime` in one of two modes, `Record` or `Replay`. The proxy exports
+  `proxy:abi/hooks`, and for the exports proxy
   `proxy:recorder/export-record` in a record or `proxy:recorder/export-replay` in a replay
   ([`recorder.wit`](../assets/recorder.wit)). It embeds the site list as a constant table, and
   forwards the guest's imports, `async` or not. A hook that completed a parked call yields
@@ -1135,9 +1136,9 @@ The imports proxy reports a divergence through `proxy:util/debug`, and aborts.
 
 A lend is to the export call's task, as S8 requires. In a record the exports proxy opens the
 task (`open-export`) before it relates the call's arguments; in a replay the trace names it.
-Either way the exports proxy sets the task as the scope while it takes the arguments, and
-the runtime ends the task's lends at its `ExportRet` (`end-scope`). The lent mocks of a replay
-are dropped per task too.
+Either way the exports proxy gives Γ the task as the scope of the arguments, and the runtime
+ends the task's lends at its `ExportRet` (`end-scope`). The lent mocks of a replay are dropped
+per task too.
 
 A P3 guest may have resources. In `make test-p3`, overlapping async exports of the fixture take
 the host's resource as an own handle or make one, and lend it on to an async import. The

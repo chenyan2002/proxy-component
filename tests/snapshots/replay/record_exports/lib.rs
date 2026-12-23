@@ -2,21 +2,6 @@ mod bindings;
 use bindings::*;
 struct Stub;
 bindings::export!(Stub with_types_in bindings);
-thread_local! {
-    #[doc =
-    r" The task whose export call the exports component takes the arguments of: Γ's"]
-    #[doc = r" scope for the host's lends in them. `None` everywhere else."] static
-    __SCOPE : std::cell::RefCell < Option < String >> = const {
-    std::cell::RefCell::new(None) };
-}
-#[allow(dead_code)]
-fn __scope() -> Option<String> {
-    __SCOPE.with_borrow(Clone::clone)
-}
-#[allow(dead_code)]
-fn __set_scope(task: Option<&str>) {
-    __SCOPE.set(task.map(str::to_string));
-}
 /// A Γ result, or the trap of its error.
 #[allow(dead_code)]
 fn __expect<T>(result: Result<T, String>) -> T {
@@ -42,20 +27,20 @@ impl exports::proxy::recorder::start::Guest for Stub {
                             ),
                         );
                     }
-                    __set_scope(Some(&task));
                     let p = <test::guest::api::Point as Relate>::elab(
                         &__parse(
                             &<test::guest::api::Point as ValueTyped>::value_type(),
                             &args[0usize],
                         ),
+                        Some(&task),
                     );
                     let c = <&test::guest::api::Counter as Relate>::elab(
                         &__parse(
                             &<&test::guest::api::Counter as ValueTyped>::value_type(),
                             &args[1usize],
                         ),
+                        Some(&task),
                     );
-                    __set_scope(None);
                     let res = test::guest::api::run(&p, c);
                     let __wave = expected_ret
                         .unwrap_or_else(|| {
@@ -78,14 +63,13 @@ impl exports::proxy::recorder::start::Guest for Stub {
                             ),
                         );
                     }
-                    __set_scope(Some(&task));
                     let s = <test::guest::api::Shape as Relate>::elab(
                         &__parse(
                             &<test::guest::api::Shape as ValueTyped>::value_type(),
                             &args[0usize],
                         ),
+                        Some(&task),
                     );
-                    __set_scope(None);
                     let res = test::guest::api::classify(&s);
                     let __wave = expected_ret
                         .unwrap_or_else(|| {
@@ -108,14 +92,13 @@ impl exports::proxy::recorder::start::Guest for Stub {
                             ),
                         );
                     }
-                    __set_scope(Some(&task));
                     let c = <test::guest::api::Counter as Relate>::elab(
                         &__parse(
                             &<test::guest::api::Counter as ValueTyped>::value_type(),
                             &args[0usize],
                         ),
+                        Some(&task),
                     );
-                    __set_scope(None);
                     let res = test::guest::api::begin(c);
                     let __wave = expected_ret
                         .unwrap_or_else(|| {
@@ -139,14 +122,13 @@ impl exports::proxy::recorder::start::Guest for Stub {
                             ),
                         );
                     }
-                    __set_scope(Some(&task));
                     let s = <test::guest::api::Session as Relate>::elab(
                         &__parse(
                             &<test::guest::api::Session as ValueTyped>::value_type(),
                             &args[0usize],
                         ),
+                        Some(&task),
                     );
-                    __set_scope(None);
                     let res = test::guest::api::end(s);
                     let __wave = expected_ret
                         .unwrap_or_else(|| {
@@ -169,14 +151,13 @@ impl exports::proxy::recorder::start::Guest for Stub {
                             ),
                         );
                     }
-                    __set_scope(Some(&task));
                     let s = <&test::guest::api::Session as Relate>::elab(
                         &__parse(
                             &<&test::guest::api::Session as ValueTyped>::value_type(),
                             &args[0usize],
                         ),
+                        Some(&task),
                     );
-                    __set_scope(None);
                     let res = test::guest::api::peek(s);
                     let __wave = expected_ret
                         .unwrap_or_else(|| {
@@ -199,11 +180,10 @@ impl exports::proxy::recorder::start::Guest for Stub {
                             ),
                         );
                     }
-                    __set_scope(Some(&task));
                     let name = <String as Relate>::elab(
                         &__parse(&<String as ValueTyped>::value_type(), &args[0usize]),
+                        Some(&task),
                     );
-                    __set_scope(None);
                     let res = test::guest::api::Session::new(&name);
                     let __wave = expected_ret
                         .unwrap_or_else(|| {
@@ -227,14 +207,13 @@ impl exports::proxy::recorder::start::Guest for Stub {
                             ),
                         );
                     }
-                    __set_scope(Some(&task));
                     let self_ = <&test::guest::api::Session as Relate>::elab(
                         &__parse(
                             &<&test::guest::api::Session as ValueTyped>::value_type(),
                             &args[0usize],
                         ),
+                        Some(&task),
                     );
-                    __set_scope(None);
                     let res = test::guest::api::Session::name(self_);
                     let __wave = expected_ret
                         .unwrap_or_else(|| {
@@ -257,11 +236,10 @@ impl exports::proxy::recorder::start::Guest for Stub {
                             ),
                         );
                     }
-                    __set_scope(Some(&task));
                     let start = <u32 as Relate>::elab(
                         &__parse(&<u32 as ValueTyped>::value_type(), &args[0usize]),
+                        Some(&task),
                     );
-                    __set_scope(None);
                     let res = test::guest::tally::Counter::new(start);
                     let __wave = expected_ret
                         .unwrap_or_else(|| {
@@ -285,14 +263,13 @@ impl exports::proxy::recorder::start::Guest for Stub {
                             ),
                         );
                     }
-                    __set_scope(Some(&task));
                     let self_ = <&test::guest::tally::Counter as Relate>::elab(
                         &__parse(
                             &<&test::guest::tally::Counter as ValueTyped>::value_type(),
                             &args[0usize],
                         ),
+                        Some(&task),
                     );
-                    __set_scope(None);
                     let res = test::guest::tally::Counter::get(self_);
                     let __wave = expected_ret
                         .unwrap_or_else(|| {
@@ -499,10 +476,12 @@ impl<'a> ToValue for &'a test::host::types::Counter {
 }
 #[allow(unused_imports)]
 use wasm_wave::{wasm::WasmValue, value::{Value, Type, convert::{ToValue, ValueTyped}}};
-use std::{alloc::Layout, cell::RefCell};
+use std::cell::RefCell;
+/// The resources the host side lends in the arguments Elab makes, each with
+/// the task whose arguments it is in, until the call returned.
 #[allow(dead_code)]
 struct ScopedAlloc {
-    ptrs: Vec<(Option<String>, *mut u8, Layout, fn(*mut u8))>,
+    ptrs: Vec<(Option<String>, *mut u8, fn(*mut u8))>,
 }
 thread_local! {
     static SCOPED_ALLOC : RefCell < ScopedAlloc > = RefCell::new(ScopedAlloc::new());
@@ -512,28 +491,26 @@ impl ScopedAlloc {
     fn new() -> Self {
         Self { ptrs: Vec::new() }
     }
-    fn alloc<T>(&mut self, value: T) -> &'static T {
-        let boxed = Box::new(value);
-        let ptr = Box::into_raw(boxed);
+    fn alloc<T>(&mut self, task: Option<&str>, value: T) -> &'static T {
+        let ptr = Box::into_raw(Box::new(value));
         fn drop_ptr<T>(ptr: *mut u8) {
             drop(unsafe { Box::from_raw(ptr as *mut T) });
         }
-        self.ptrs.push((__scope(), ptr as *mut u8, Layout::new::<T>(), drop_ptr::<T>));
+        self.ptrs.push((task.map(str::to_string), ptr as *mut u8, drop_ptr::<T>));
         unsafe { &*ptr }
     }
     fn clear(&mut self) {
-        for (_, ptr, _layout, drop_fn) in self.ptrs.drain(..) {
+        for (_, ptr, drop_fn) in self.ptrs.drain(..) {
             drop_fn(ptr);
         }
     }
     /// Drops what was stored for `task`.
     fn clear_scope(&mut self, task: &str) {
-        let (ended, live) = std::mem::take(&mut self.ptrs)
+        let (ended, live): (Vec<_>, Vec<_>) = std::mem::take(&mut self.ptrs)
             .into_iter()
             .partition(|(scope, ..)| scope.as_deref() == Some(task));
         self.ptrs = live;
-        let ended: Vec<_> = ended;
-        for (_, ptr, _layout, drop_fn) in ended {
+        for (_, ptr, drop_fn) in ended {
             drop_fn(ptr);
         }
     }
@@ -572,26 +549,26 @@ impl ValueTyped for MockedResource {
 }
 impl Relate for test::guest::api::Session {
     const HAS: bool = true;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         let handle = __gamma::relate(
             &__ty(__gamma::Owner::Guest, "test:guest/api@0.1.0.session"),
             self.handle(),
             false,
             s,
             e.map(|e| e.unwrap_handle()).as_deref(),
-            __scope().as_deref(),
+            task,
         );
         Value::make_handle(handle.into())
     }
     #[allow(unreachable_code, unused_variables)]
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         unsafe {
             test::guest::api::Session::from_handle(
                 match __gamma::elab(
                     &e.unwrap_handle(),
                     &__ty(__gamma::Owner::Guest, "test:guest/api@0.1.0.session"),
                     false,
-                    __scope().as_deref(),
+                    task,
                 ) {
                     __gamma::Elaborated::Existing(id) => id,
                     __gamma::Elaborated::New(_) => unreachable!(),
@@ -602,19 +579,19 @@ impl Relate for test::guest::api::Session {
 }
 impl<'a> Relate for &'a test::guest::api::Session {
     const HAS: bool = true;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         let handle = __gamma::relate(
             &__ty(__gamma::Owner::Guest, "test:guest/api@0.1.0.session"),
             self.handle(),
             true,
             s,
             e.map(|e| e.unwrap_handle()).as_deref(),
-            __scope().as_deref(),
+            task,
         );
         Value::make_handle(handle.into())
     }
     #[allow(unreachable_code, unused_variables)]
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         {
             let __r = unsafe {
                 test::guest::api::Session::from_handle(
@@ -622,7 +599,7 @@ impl<'a> Relate for &'a test::guest::api::Session {
                         &e.unwrap_handle(),
                         &__ty(__gamma::Owner::Guest, "test:guest/api@0.1.0.session"),
                         true,
-                        __scope().as_deref(),
+                        task,
                     ) {
                         __gamma::Elaborated::Existing(id) => id,
                         __gamma::Elaborated::New(_) => unreachable!(),
@@ -630,32 +607,34 @@ impl<'a> Relate for &'a test::guest::api::Session {
                 )
             };
             &**SCOPED_ALLOC
-                .with(|alloc| alloc.borrow_mut().alloc(std::mem::ManuallyDrop::new(__r)))
+                .with(|alloc| {
+                    alloc.borrow_mut().alloc(task, std::mem::ManuallyDrop::new(__r))
+                })
         }
     }
 }
 impl Relate for test::guest::tally::Counter {
     const HAS: bool = true;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         let handle = __gamma::relate(
             &__ty(__gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
             self.handle(),
             false,
             s,
             e.map(|e| e.unwrap_handle()).as_deref(),
-            __scope().as_deref(),
+            task,
         );
         Value::make_handle(handle.into())
     }
     #[allow(unreachable_code, unused_variables)]
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         unsafe {
             test::guest::tally::Counter::from_handle(
                 match __gamma::elab(
                     &e.unwrap_handle(),
                     &__ty(__gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
                     false,
-                    __scope().as_deref(),
+                    task,
                 ) {
                     __gamma::Elaborated::Existing(id) => id,
                     __gamma::Elaborated::New(_) => unreachable!(),
@@ -666,19 +645,19 @@ impl Relate for test::guest::tally::Counter {
 }
 impl<'a> Relate for &'a test::guest::tally::Counter {
     const HAS: bool = true;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         let handle = __gamma::relate(
             &__ty(__gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
             self.handle(),
             true,
             s,
             e.map(|e| e.unwrap_handle()).as_deref(),
-            __scope().as_deref(),
+            task,
         );
         Value::make_handle(handle.into())
     }
     #[allow(unreachable_code, unused_variables)]
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         {
             let __r = unsafe {
                 test::guest::tally::Counter::from_handle(
@@ -686,7 +665,7 @@ impl<'a> Relate for &'a test::guest::tally::Counter {
                         &e.unwrap_handle(),
                         &__ty(__gamma::Owner::Guest, "test:guest/tally@0.1.0.counter"),
                         true,
-                        __scope().as_deref(),
+                        task,
                     ) {
                         __gamma::Elaborated::Existing(id) => id,
                         __gamma::Elaborated::New(_) => unreachable!(),
@@ -694,23 +673,27 @@ impl<'a> Relate for &'a test::guest::tally::Counter {
                 )
             };
             &**SCOPED_ALLOC
-                .with(|alloc| alloc.borrow_mut().alloc(std::mem::ManuallyDrop::new(__r)))
+                .with(|alloc| {
+                    alloc.borrow_mut().alloc(task, std::mem::ManuallyDrop::new(__r))
+                })
         }
     }
 }
 impl Relate for test::host::types::Point {
     #[allow(unused_variables)]
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         let fields: std::collections::BTreeMap<_, _> = e.unwrap_record().collect();
         Self {
-            x: <i32 as Relate>::elab(&fields["x"]),
-            y: <i32 as Relate>::elab(&fields["y"]),
-            label: <::core::option::Option<String> as Relate>::elab(&fields["label"]),
+            x: <i32 as Relate>::elab(&fields["x"], task),
+            y: <i32 as Relate>::elab(&fields["y"], task),
+            label: <::core::option::Option<
+                String,
+            > as Relate>::elab(&fields["label"], task),
         }
     }
     const HAS: bool = false || <i32 as Relate>::HAS || <i32 as Relate>::HAS
         || <::core::option::Option<String> as Relate>::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -722,23 +705,25 @@ impl Relate for test::host::types::Point {
             });
         let ty = Self::value_type();
         let fields = vec![
-            ("x", self.x.relate(s, __field(& fields, "x"))), ("y", self.y.relate(s,
-            __field(& fields, "y"))), ("label", self.label.relate(s, __field(& fields,
-            "label")))
+            ("x", self.x.relate(s, task, __field(& fields, "x"))), ("y", self.y.relate(s,
+            task, __field(& fields, "y"))), ("label", self.label.relate(s, task,
+            __field(& fields, "label")))
         ];
         Value::make_record(&ty, fields).unwrap()
     }
 }
 impl Relate for test::host::types::Shape {
     #[allow(unused_variables)]
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         match e.unwrap_variant() {
-            (c, Some(p)) if c == "circle" => Self::Circle(<u32 as Relate>::elab(&p)),
+            (c, Some(p)) if c == "circle" => {
+                Self::Circle(<u32 as Relate>::elab(&p, task))
+            }
             (c, Some(p)) if c == "rect" => {
-                Self::Rect(<test::host::types::Point as Relate>::elab(&p))
+                Self::Rect(<test::host::types::Point as Relate>::elab(&p, task))
             }
             (c, Some(p)) if c == "HTTP-error" => {
-                Self::HttpError(<String as Relate>::elab(&p))
+                Self::HttpError(<String as Relate>::elab(&p, task))
             }
             (c, None) if c == "empty" => Self::Empty,
             (c, _) => __fail(format!("the trace has case {c}, which the type has not")),
@@ -747,7 +732,7 @@ impl Relate for test::host::types::Shape {
     const HAS: bool = false || <u32 as Relate>::HAS
         || <test::host::types::Point as Relate>::HAS || <String as Relate>::HAS;
     #[allow(unused_variables)]
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -760,15 +745,15 @@ impl Relate for test::host::types::Shape {
         match self {
             Self::Circle(x) => {
                 let p = __case(&ev, "circle", true);
-                Value::make_variant(&ty, "circle", Some(x.relate(s, p)))
+                Value::make_variant(&ty, "circle", Some(x.relate(s, task, p)))
             }
             Self::Rect(x) => {
                 let p = __case(&ev, "rect", true);
-                Value::make_variant(&ty, "rect", Some(x.relate(s, p)))
+                Value::make_variant(&ty, "rect", Some(x.relate(s, task, p)))
             }
             Self::HttpError(x) => {
                 let p = __case(&ev, "HTTP-error", true);
-                Value::make_variant(&ty, "HTTP-error", Some(x.relate(s, p)))
+                Value::make_variant(&ty, "HTTP-error", Some(x.relate(s, task, p)))
             }
             Self::Empty => {
                 __case(&ev, "empty", false);
@@ -780,7 +765,7 @@ impl Relate for test::host::types::Shape {
 }
 impl Relate for test::host::types::Color {
     #[allow(unused_variables)]
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         match e.unwrap_variant() {
             (c, None) if c == "red" => Self::Red,
             (c, None) if c == "green" => Self::Green,
@@ -790,7 +775,7 @@ impl Relate for test::host::types::Color {
     }
     const HAS: bool = false;
     #[allow(unused_variables)]
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -819,7 +804,7 @@ impl Relate for test::host::types::Color {
 }
 impl Relate for test::host::types::Perms {
     #[allow(unused_variables)]
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         let flags: Vec<_> = e.unwrap_flags().map(|f| f.into_owned()).collect();
         let mut res = test::host::types::Perms::empty();
         if flags.iter().any(|flag| flag == "read") {
@@ -836,25 +821,25 @@ impl Relate for test::host::types::Perms {
 }
 impl Relate for test::host::types::Counter {
     const HAS: bool = true;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         let handle = __gamma::relate(
             &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             proxy::conversion::conversion::get_id_test_host_types_counter(self),
             false,
             s,
             e.map(|e| e.unwrap_handle()).as_deref(),
-            __scope().as_deref(),
+            task,
         );
         Value::make_handle(handle.into())
     }
     #[allow(unreachable_code, unused_variables)]
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         {
             let __gamma::Elaborated::New(__p) = __gamma::elab(
                 &e.unwrap_handle(),
                 &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
                 false,
-                __scope().as_deref(),
+                task,
             ) else { unreachable!() };
             let __r = proxy::conversion::conversion::get_mock_test_host_types_counter();
             __expect(
@@ -876,25 +861,25 @@ impl Relate for test::host::types::Counter {
 }
 impl<'a> Relate for &'a test::host::types::Counter {
     const HAS: bool = true;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         let handle = __gamma::relate(
             &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             proxy::conversion::conversion::get_id_test_host_types_counter(self),
             true,
             s,
             e.map(|e| e.unwrap_handle()).as_deref(),
-            __scope().as_deref(),
+            task,
         );
         Value::make_handle(handle.into())
     }
     #[allow(unreachable_code, unused_variables)]
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         {
             let __gamma::Elaborated::New(__p) = __gamma::elab(
                 &e.unwrap_handle(),
                 &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
                 true,
-                __scope().as_deref(),
+                task,
             ) else { unreachable!() };
             let __r = proxy::conversion::conversion::get_mock_test_host_types_counter();
             __expect(
@@ -910,7 +895,7 @@ impl<'a> Relate for &'a test::host::types::Counter {
                     ),
                 ),
             );
-            SCOPED_ALLOC.with(|alloc| alloc.borrow_mut().alloc(__r))
+            SCOPED_ALLOC.with(|alloc| alloc.borrow_mut().alloc(task, __r))
         }
     }
 }
@@ -1001,22 +986,24 @@ trait Relate: ToValue {
     /// Whether a value of the type can contain a resource. Without one, the value is a
     /// leaf.
     const HAS: bool = false;
-    fn relate(&self, _s: Sender, e: Option<&Value>) -> Value {
+    /// `task` is the scope of the host's lends in the value: the task whose export
+    /// call it is an argument of, and `None` for any other value.
+    fn relate(&self, _s: Sender, _task: Option<&str>, e: Option<&Value>) -> Value {
         __leaf(self.to_value(), e)
     }
     /// Check: the guest sent `self`, and the trace has `expected`.
     #[allow(dead_code)]
     fn check(&self, expected: &Value) {
-        self.relate(Sender::Guest, Some(expected));
+        self.relate(Sender::Guest, None, Some(expected));
     }
-    /// Synth: `s` sent `self`; returns its trace form.
+    /// Synth: `s` sent `self`, in the scope `task`; returns its trace form.
     #[allow(dead_code)]
-    fn synth(&self, s: Sender) -> Value {
-        self.relate(s, None)
+    fn synth(&self, s: Sender, task: Option<&str>) -> Value {
+        self.relate(s, task, None)
     }
-    /// Elab: the host sends the trace's value `e`; makes it.
+    /// Elab: the host sends the trace's value `e`, in the scope `task`; makes it.
     #[allow(dead_code, unused_variables)]
-    fn elab(e: &Value) -> Self
+    fn elab(e: &Value, task: Option<&str>) -> Self
     where
         Self: Sized,
     {
@@ -1029,7 +1016,8 @@ trait Relate: ToValue {
 }
 macro_rules! impl_relate_leaf {
     ($($t:ty : $unwrap:ident),*) => {
-        $(impl Relate for $t { fn elab(e : & Value) -> Self { e. $unwrap ().into() } })*
+        $(impl Relate for $t { fn elab(e : & Value, _task : Option < & str >) -> Self { e
+        . $unwrap ().into() } })*
     };
 }
 impl_relate_leaf!(
@@ -1039,11 +1027,11 @@ impl_relate_leaf!(
 );
 impl<'a> Relate for &'a str {}
 impl<T: Relate + ValueTyped> Relate for Vec<T> {
-    fn elab(e: &Value) -> Self {
-        e.unwrap_list().map(|v| T::elab(&v)).collect()
+    fn elab(e: &Value, task: Option<&str>) -> Self {
+        e.unwrap_list().map(|v| T::elab(&v, task)).collect()
     }
     const HAS: bool = T::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -1055,24 +1043,24 @@ impl<T: Relate + ValueTyped> Relate for Vec<T> {
         let vals: Vec<Value> = self
             .iter()
             .enumerate()
-            .map(|(i, x)| x.relate(s, __item(&items, i)))
+            .map(|(i, x)| x.relate(s, task, __item(&items, i)))
             .collect();
         Value::make_list(&Self::value_type(), vals).unwrap()
     }
 }
 impl<T: Relate + ValueTyped> Relate for Option<T> {
-    fn elab(e: &Value) -> Self {
-        e.unwrap_option().map(|v| T::elab(&v))
+    fn elab(e: &Value, task: Option<&str>) -> Self {
+        e.unwrap_option().map(|v| T::elab(&v, task))
     }
     const HAS: bool = T::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
         let inner = e.map(|e| e.unwrap_option().map(|v| v.into_owned()));
         let val = match (self, &inner) {
-            (Some(x), None) => Some(x.relate(s, None)),
-            (Some(x), Some(Some(v))) => Some(x.relate(s, Some(v))),
+            (Some(x), None) => Some(x.relate(s, task, None)),
+            (Some(x), Some(Some(v))) => Some(x.relate(s, task, Some(v))),
             (None, None | Some(None)) => None,
             (Some(_), Some(None)) => {
                 __fail("expected none, the guest sent some".to_string())
@@ -1101,33 +1089,33 @@ fn __payload(v: Option<std::borrow::Cow<'_, Value>>) -> Value {
         .into_owned()
 }
 impl<T: Relate + ValueTyped, U: Relate + ValueTyped> Relate for Result<T, U> {
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         match e.unwrap_result() {
-            Ok(v) => Ok(T::elab(&__payload(v))),
-            Err(v) => Err(U::elab(&__payload(v))),
+            Ok(v) => Ok(T::elab(&__payload(v), task)),
+            Err(v) => Err(U::elab(&__payload(v), task)),
         }
     }
     const HAS: bool = T::HAS || U::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
         let val = match self {
-            Ok(x) => Ok(Some(x.relate(s, __result(e, true).as_ref()))),
-            Err(x) => Err(Some(x.relate(s, __result(e, false).as_ref()))),
+            Ok(x) => Ok(Some(x.relate(s, task, __result(e, true).as_ref()))),
+            Err(x) => Err(Some(x.relate(s, task, __result(e, false).as_ref()))),
         };
         Value::make_result(&Self::value_type(), val).unwrap()
     }
 }
 impl<U: Relate + ValueTyped> Relate for Result<(), U> {
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         match e.unwrap_result() {
             Ok(_) => Ok(()),
-            Err(v) => Err(U::elab(&__payload(v))),
+            Err(v) => Err(U::elab(&__payload(v), task)),
         }
     }
     const HAS: bool = U::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -1136,25 +1124,25 @@ impl<U: Relate + ValueTyped> Relate for Result<(), U> {
                 __result(e, true);
                 Ok(None)
             }
-            Err(x) => Err(Some(x.relate(s, __result(e, false).as_ref()))),
+            Err(x) => Err(Some(x.relate(s, task, __result(e, false).as_ref()))),
         };
         Value::make_result(&Self::value_type(), val).unwrap()
     }
 }
 impl<T: Relate + ValueTyped> Relate for Result<T, ()> {
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         match e.unwrap_result() {
-            Ok(v) => Ok(T::elab(&__payload(v))),
+            Ok(v) => Ok(T::elab(&__payload(v), task)),
             Err(_) => Err(()),
         }
     }
     const HAS: bool = T::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
         let val = match self {
-            Ok(x) => Ok(Some(x.relate(s, __result(e, true).as_ref()))),
+            Ok(x) => Ok(Some(x.relate(s, task, __result(e, true).as_ref()))),
             Err(()) => {
                 __result(e, false);
                 Err(None)
@@ -1164,20 +1152,20 @@ impl<T: Relate + ValueTyped> Relate for Result<T, ()> {
     }
 }
 impl Relate for Result<(), ()> {
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, _task: Option<&str>) -> Self {
         e.unwrap_result().map(drop).map_err(drop)
     }
 }
 impl<T0: Relate + ValueTyped> Relate for (T0,) {
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         let items: Vec<_> = e.unwrap_tuple().collect();
         if items.len() != 1usize {
             __fail(format!("expected {} items, the trace has {}", 1usize, items.len()));
         }
-        (T0::elab(&items[0usize]),)
+        (T0::elab(&items[0usize], task),)
     }
     const HAS: bool = false || T0::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -1186,20 +1174,20 @@ impl<T0: Relate + ValueTyped> Relate for (T0,) {
             1usize,
             |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
         );
-        let vals = vec![self.0.relate(s, __item(& items, 0usize))];
+        let vals = vec![self.0.relate(s, task, __item(& items, 0usize))];
         Value::make_tuple(&Self::value_type(), vals).unwrap()
     }
 }
 impl<T0: Relate + ValueTyped, T1: Relate + ValueTyped> Relate for (T0, T1) {
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         let items: Vec<_> = e.unwrap_tuple().collect();
         if items.len() != 2usize {
             __fail(format!("expected {} items, the trace has {}", 2usize, items.len()));
         }
-        (T0::elab(&items[0usize]), T1::elab(&items[1usize]))
+        (T0::elab(&items[0usize], task), T1::elab(&items[1usize], task))
     }
     const HAS: bool = false || T0::HAS || T1::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -1209,23 +1197,27 @@ impl<T0: Relate + ValueTyped, T1: Relate + ValueTyped> Relate for (T0, T1) {
             |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
         );
         let vals = vec![
-            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
-            1usize))
+            self.0.relate(s, task, __item(& items, 0usize)), self.1.relate(s, task,
+            __item(& items, 1usize))
         ];
         Value::make_tuple(&Self::value_type(), vals).unwrap()
     }
 }
 impl<T0: Relate + ValueTyped, T1: Relate + ValueTyped, T2: Relate + ValueTyped> Relate
 for (T0, T1, T2) {
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         let items: Vec<_> = e.unwrap_tuple().collect();
         if items.len() != 3usize {
             __fail(format!("expected {} items, the trace has {}", 3usize, items.len()));
         }
-        (T0::elab(&items[0usize]), T1::elab(&items[1usize]), T2::elab(&items[2usize]))
+        (
+            T0::elab(&items[0usize], task),
+            T1::elab(&items[1usize], task),
+            T2::elab(&items[2usize], task),
+        )
     }
     const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -1235,8 +1227,8 @@ for (T0, T1, T2) {
             |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
         );
         let vals = vec![
-            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
-            1usize)), self.2.relate(s, __item(& items, 2usize))
+            self.0.relate(s, task, __item(& items, 0usize)), self.1.relate(s, task,
+            __item(& items, 1usize)), self.2.relate(s, task, __item(& items, 2usize))
         ];
         Value::make_tuple(&Self::value_type(), vals).unwrap()
     }
@@ -1247,20 +1239,20 @@ impl<
     T2: Relate + ValueTyped,
     T3: Relate + ValueTyped,
 > Relate for (T0, T1, T2, T3) {
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         let items: Vec<_> = e.unwrap_tuple().collect();
         if items.len() != 4usize {
             __fail(format!("expected {} items, the trace has {}", 4usize, items.len()));
         }
         (
-            T0::elab(&items[0usize]),
-            T1::elab(&items[1usize]),
-            T2::elab(&items[2usize]),
-            T3::elab(&items[3usize]),
+            T0::elab(&items[0usize], task),
+            T1::elab(&items[1usize], task),
+            T2::elab(&items[2usize], task),
+            T3::elab(&items[3usize], task),
         )
     }
     const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS || T3::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -1270,9 +1262,9 @@ impl<
             |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
         );
         let vals = vec![
-            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
-            1usize)), self.2.relate(s, __item(& items, 2usize)), self.3.relate(s,
-            __item(& items, 3usize))
+            self.0.relate(s, task, __item(& items, 0usize)), self.1.relate(s, task,
+            __item(& items, 1usize)), self.2.relate(s, task, __item(& items, 2usize)),
+            self.3.relate(s, task, __item(& items, 3usize))
         ];
         Value::make_tuple(&Self::value_type(), vals).unwrap()
     }
@@ -1284,21 +1276,21 @@ impl<
     T3: Relate + ValueTyped,
     T4: Relate + ValueTyped,
 > Relate for (T0, T1, T2, T3, T4) {
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         let items: Vec<_> = e.unwrap_tuple().collect();
         if items.len() != 5usize {
             __fail(format!("expected {} items, the trace has {}", 5usize, items.len()));
         }
         (
-            T0::elab(&items[0usize]),
-            T1::elab(&items[1usize]),
-            T2::elab(&items[2usize]),
-            T3::elab(&items[3usize]),
-            T4::elab(&items[4usize]),
+            T0::elab(&items[0usize], task),
+            T1::elab(&items[1usize], task),
+            T2::elab(&items[2usize], task),
+            T3::elab(&items[3usize], task),
+            T4::elab(&items[4usize], task),
         )
     }
     const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS || T3::HAS || T4::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -1308,9 +1300,10 @@ impl<
             |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
         );
         let vals = vec![
-            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
-            1usize)), self.2.relate(s, __item(& items, 2usize)), self.3.relate(s,
-            __item(& items, 3usize)), self.4.relate(s, __item(& items, 4usize))
+            self.0.relate(s, task, __item(& items, 0usize)), self.1.relate(s, task,
+            __item(& items, 1usize)), self.2.relate(s, task, __item(& items, 2usize)),
+            self.3.relate(s, task, __item(& items, 3usize)), self.4.relate(s, task,
+            __item(& items, 4usize))
         ];
         Value::make_tuple(&Self::value_type(), vals).unwrap()
     }
@@ -1323,23 +1316,23 @@ impl<
     T4: Relate + ValueTyped,
     T5: Relate + ValueTyped,
 > Relate for (T0, T1, T2, T3, T4, T5) {
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         let items: Vec<_> = e.unwrap_tuple().collect();
         if items.len() != 6usize {
             __fail(format!("expected {} items, the trace has {}", 6usize, items.len()));
         }
         (
-            T0::elab(&items[0usize]),
-            T1::elab(&items[1usize]),
-            T2::elab(&items[2usize]),
-            T3::elab(&items[3usize]),
-            T4::elab(&items[4usize]),
-            T5::elab(&items[5usize]),
+            T0::elab(&items[0usize], task),
+            T1::elab(&items[1usize], task),
+            T2::elab(&items[2usize], task),
+            T3::elab(&items[3usize], task),
+            T4::elab(&items[4usize], task),
+            T5::elab(&items[5usize], task),
         )
     }
     const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS || T3::HAS || T4::HAS
         || T5::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -1349,10 +1342,10 @@ impl<
             |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
         );
         let vals = vec![
-            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
-            1usize)), self.2.relate(s, __item(& items, 2usize)), self.3.relate(s,
-            __item(& items, 3usize)), self.4.relate(s, __item(& items, 4usize)), self.5
-            .relate(s, __item(& items, 5usize))
+            self.0.relate(s, task, __item(& items, 0usize)), self.1.relate(s, task,
+            __item(& items, 1usize)), self.2.relate(s, task, __item(& items, 2usize)),
+            self.3.relate(s, task, __item(& items, 3usize)), self.4.relate(s, task,
+            __item(& items, 4usize)), self.5.relate(s, task, __item(& items, 5usize))
         ];
         Value::make_tuple(&Self::value_type(), vals).unwrap()
     }
@@ -1366,24 +1359,24 @@ impl<
     T5: Relate + ValueTyped,
     T6: Relate + ValueTyped,
 > Relate for (T0, T1, T2, T3, T4, T5, T6) {
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         let items: Vec<_> = e.unwrap_tuple().collect();
         if items.len() != 7usize {
             __fail(format!("expected {} items, the trace has {}", 7usize, items.len()));
         }
         (
-            T0::elab(&items[0usize]),
-            T1::elab(&items[1usize]),
-            T2::elab(&items[2usize]),
-            T3::elab(&items[3usize]),
-            T4::elab(&items[4usize]),
-            T5::elab(&items[5usize]),
-            T6::elab(&items[6usize]),
+            T0::elab(&items[0usize], task),
+            T1::elab(&items[1usize], task),
+            T2::elab(&items[2usize], task),
+            T3::elab(&items[3usize], task),
+            T4::elab(&items[4usize], task),
+            T5::elab(&items[5usize], task),
+            T6::elab(&items[6usize], task),
         )
     }
     const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS || T3::HAS || T4::HAS
         || T5::HAS || T6::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -1393,11 +1386,11 @@ impl<
             |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
         );
         let vals = vec![
-            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
-            1usize)), self.2.relate(s, __item(& items, 2usize)), self.3.relate(s,
-            __item(& items, 3usize)), self.4.relate(s, __item(& items, 4usize)), self.5
-            .relate(s, __item(& items, 5usize)), self.6.relate(s, __item(& items,
-            6usize))
+            self.0.relate(s, task, __item(& items, 0usize)), self.1.relate(s, task,
+            __item(& items, 1usize)), self.2.relate(s, task, __item(& items, 2usize)),
+            self.3.relate(s, task, __item(& items, 3usize)), self.4.relate(s, task,
+            __item(& items, 4usize)), self.5.relate(s, task, __item(& items, 5usize)),
+            self.6.relate(s, task, __item(& items, 6usize))
         ];
         Value::make_tuple(&Self::value_type(), vals).unwrap()
     }
@@ -1412,25 +1405,25 @@ impl<
     T6: Relate + ValueTyped,
     T7: Relate + ValueTyped,
 > Relate for (T0, T1, T2, T3, T4, T5, T6, T7) {
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         let items: Vec<_> = e.unwrap_tuple().collect();
         if items.len() != 8usize {
             __fail(format!("expected {} items, the trace has {}", 8usize, items.len()));
         }
         (
-            T0::elab(&items[0usize]),
-            T1::elab(&items[1usize]),
-            T2::elab(&items[2usize]),
-            T3::elab(&items[3usize]),
-            T4::elab(&items[4usize]),
-            T5::elab(&items[5usize]),
-            T6::elab(&items[6usize]),
-            T7::elab(&items[7usize]),
+            T0::elab(&items[0usize], task),
+            T1::elab(&items[1usize], task),
+            T2::elab(&items[2usize], task),
+            T3::elab(&items[3usize], task),
+            T4::elab(&items[4usize], task),
+            T5::elab(&items[5usize], task),
+            T6::elab(&items[6usize], task),
+            T7::elab(&items[7usize], task),
         )
     }
     const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS || T3::HAS || T4::HAS
         || T5::HAS || T6::HAS || T7::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -1440,11 +1433,12 @@ impl<
             |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
         );
         let vals = vec![
-            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
-            1usize)), self.2.relate(s, __item(& items, 2usize)), self.3.relate(s,
-            __item(& items, 3usize)), self.4.relate(s, __item(& items, 4usize)), self.5
-            .relate(s, __item(& items, 5usize)), self.6.relate(s, __item(& items,
-            6usize)), self.7.relate(s, __item(& items, 7usize))
+            self.0.relate(s, task, __item(& items, 0usize)), self.1.relate(s, task,
+            __item(& items, 1usize)), self.2.relate(s, task, __item(& items, 2usize)),
+            self.3.relate(s, task, __item(& items, 3usize)), self.4.relate(s, task,
+            __item(& items, 4usize)), self.5.relate(s, task, __item(& items, 5usize)),
+            self.6.relate(s, task, __item(& items, 6usize)), self.7.relate(s, task,
+            __item(& items, 7usize))
         ];
         Value::make_tuple(&Self::value_type(), vals).unwrap()
     }

@@ -2,77 +2,50 @@
 //! `assets/mock*.rs`, which the imports proxy holds for both proxies, and the `Relate` of an
 //! end, whose Elab and Check make one. The exports proxy gets the ends it gives the guest, and
 //! sends the ones it gets, through `proxy:conversion`.
-use super::util::{FullTypePath, extract_arg_info, get_return_type};
-use super::{EXPORT_RECORD_MODULE, EXPORT_REPLAY_MODULE, State};
-use syn::{Item, parse_quote, visit_mut::VisitMut};
+use super::conversion::{Conversion, End, asset_module};
+use super::util::{extract_arg_info, get_return_type};
+use super::{Proxy, State};
+use quote::{format_ident, quote};
+use syn::{Item, parse_quote};
 
 impl State {
-    /// Whether the proxy is the imports proxy, which holds the runtime.
-    pub fn in_imports(&self) -> bool {
-        self.traits.keys().any(|path| {
-            let path = path.join("::");
-            path == EXPORT_RECORD_MODULE || path == EXPORT_REPLAY_MODULE
-        })
-    }
-
     /// The mocks and the traits of the ends, in a replay whose world has streams or futures.
     pub fn mock_items(&self) -> Vec<Item> {
-        match self.in_imports() {
-            true => self.imports_mocks(),
-            false => self.exports_ends(),
+        match self.proxy {
+            Proxy::Imports => self.imports_mocks(),
+            Proxy::Exports => self.exports_ends(),
         }
     }
 
     /// The imports proxy's mocks: an end the guest gets is a new pair's readable end, and an
     /// end it sends is the mock's.
     fn imports_mocks(&self) -> Vec<Item> {
-        let mut source = include_str!("../../assets/mock.rs").to_string();
-        if self.has_streams() {
-            source.push_str(include_str!("../../assets/mock_stream.rs"));
-        }
-        if self.has_futures() {
-            source.push_str(include_str!("../../assets/mock_future.rs"));
-        }
-        let items = syn::parse_file(&source)
-            .expect("assets/mock*.rs parse")
-            .items;
-        let mut res: Vec<Item> = vec![parse_quote! {
-            #[allow(dead_code)]
-            mod mock { #(#items)* }
-        }];
-        if self.has_streams() {
+        let mut sources = vec![
+            include_str!("../../assets/copy.rs"),
+            include_str!("../../assets/mock.rs"),
+        ];
+        sources.extend(self.ends().into_iter().map(|end| match end {
+            End::Stream => include_str!("../../assets/mock_stream.rs"),
+            End::Future => include_str!("../../assets/mock_future.rs"),
+        }));
+        let mut res = vec![asset_module("mock", &sources)];
+        for end in self.ends() {
+            let (reader, payload) = (end.reader(), end.payload());
+            let mock = format_ident!("{}", end.name());
+            let take = format_ident!("take_{}", end.name());
             res.push(parse_quote! {
-                impl<T> Relate for wit_bindgen::rt::async_support::StreamReader<T>
+                impl<T> Relate for wit_bindgen::rt::async_support::#reader<T>
                 where
-                    T: bindings::wit_stream::StreamPayload + mock::Item,
+                    T: bindings::#payload + mock::Item,
                 {
                     const HAS: bool = true;
                     /// An end the guest gets: the readable end of a mock's pair.
-                    fn elab(e: &Value) -> Self {
-                        mock::stream::<T>(&mock::label(Some(e)))
+                    fn elab(e: &Value, _task: Option<&str>) -> Self {
+                        mock::#mock::<T>(&mock::label(Some(e)))
                     }
-                    fn relate(&self, _s: Sender, e: Option<&Value>) -> Value {
+                    fn relate(&self, _s: Sender, _task: Option<&str>, e: Option<&Value>) -> Value {
                         let label = mock::label(e);
-                        mock::take_stream(self, &label);
-                        Value::make_handle(label.into())
-                    }
-                }
-            });
-        }
-        if self.has_futures() {
-            res.push(parse_quote! {
-                impl<T> Relate for wit_bindgen::rt::async_support::FutureReader<T>
-                where
-                    T: bindings::wit_future::FuturePayload + mock::Item,
-                {
-                    const HAS: bool = true;
-                    /// An end the guest gets: the readable end of a mock's pair.
-                    fn elab(e: &Value) -> Self {
-                        mock::future::<T>(&mock::label(Some(e)))
-                    }
-                    fn relate(&self, _s: Sender, e: Option<&Value>) -> Value {
-                        let label = mock::label(e);
-                        mock::take_future(self, &label);
+                        mock::#take(self, &label);
                         Value::make_handle(label.into())
                     }
                 }
@@ -84,21 +57,18 @@ impl State {
     /// The exports proxy's ends, the imports proxy's mocks': `get-mock-*` gives the end of an
     /// export's argument, and `send-mock-*` takes the end of a result.
     fn exports_ends(&self) -> Vec<Item> {
-        let path: Vec<String> = ["proxy", "conversion", "conversion"]
-            .map(String::from)
-            .into();
-        let sigs = self.funcs.get(&path).and_then(|f| f.get(&None));
         let (mut gets, mut get_tys, mut sends, mut send_tys) = (vec![], vec![], vec![], vec![]);
-        for sig in sigs.into_iter().flatten() {
-            let mut sig = sig.clone();
-            FullTypePath { module_path: &path }.visit_signature_mut(&mut sig);
-            let name = sig.ident.to_string();
-            if name.starts_with("get_mock_stream_") || name.starts_with("get_mock_future_") {
-                get_tys.push(get_return_type(&sig.output).unwrap());
-                gets.push(sig.ident);
-            } else if name.starts_with("send_mock_") {
-                send_tys.push(extract_arg_info(&sig).remove(1).ty);
-                sends.push(sig.ident);
+        for (conversion, sig) in self.conversion_sigs() {
+            match conversion {
+                Conversion::GetMockEnd(_) => {
+                    get_tys.push(get_return_type(&sig.output).unwrap());
+                    gets.push(sig.ident);
+                }
+                Conversion::SendMockEnd(_) => {
+                    send_tys.push(extract_arg_info(&sig).remove(1).ty);
+                    sends.push(sig.ident);
+                }
+                _ => {}
             }
         }
         let mut res: Vec<Item> = vec![
@@ -130,41 +100,31 @@ impl State {
                 }
             },
         ];
-        for (cond, kind, ty, payload, new) in [
-            (
-                self.has_streams(),
-                "stream",
-                quote::quote! { StreamReader },
-                quote::quote! { wit_stream::StreamPayload },
-                quote::quote! { StreamReader::<T>::new(self.take_handle(), T::VTABLE) },
-            ),
-            (
-                self.has_futures(),
-                "future",
-                quote::quote! { FutureReader },
-                quote::quote! { wit_future::FuturePayload },
-                quote::quote! { unsafe { FutureReader::<T>::new(self.take_handle(), T::VTABLE) } },
-            ),
-        ] {
-            if cond {
-                res.push(parse_quote! {
-                    impl<T: bindings::#payload + 'static> Relate for wit_bindgen::rt::async_support::#ty<T> {
-                        const HAS: bool = true;
-                        fn elab(e: &Value) -> Self {
-                            let end = __get_end(#kind, &e.unwrap_handle(), std::any::TypeId::of::<Self>());
-                            *end.downcast::<Self>().unwrap()
-                        }
-                        fn relate(&self, _s: Sender, e: Option<&Value>) -> Value {
-                            use wit_bindgen::rt::async_support::#ty;
-                            let Some(label) = e.map(|e| e.unwrap_handle().into_owned()) else {
-                                __fail("a replay relates only the ends the trace has".to_string())
-                            };
-                            __send_end(#kind, &label, Box::new(#new));
-                            Value::make_handle(label.into())
-                        }
+        for end in self.ends() {
+            let (kind, reader, payload) = (end.name(), end.reader(), end.payload());
+            let new = match end {
+                End::Stream => quote! { StreamReader::<T>::new(self.take_handle(), T::VTABLE) },
+                End::Future => {
+                    quote! { unsafe { FutureReader::<T>::new(self.take_handle(), T::VTABLE) } }
+                }
+            };
+            res.push(parse_quote! {
+                impl<T: bindings::#payload + 'static> Relate for wit_bindgen::rt::async_support::#reader<T> {
+                    const HAS: bool = true;
+                    fn elab(e: &Value, _task: Option<&str>) -> Self {
+                        let end = __get_end(#kind, &e.unwrap_handle(), std::any::TypeId::of::<Self>());
+                        *end.downcast::<Self>().unwrap()
                     }
-                });
-            }
+                    fn relate(&self, _s: Sender, _task: Option<&str>, e: Option<&Value>) -> Value {
+                        use wit_bindgen::rt::async_support::#reader;
+                        let Some(label) = e.map(|e| e.unwrap_handle().into_owned()) else {
+                            __fail("a replay relates only the ends the trace has".to_string())
+                        };
+                        __send_end(#kind, &label, Box::new(#new));
+                        Value::make_handle(label.into())
+                    }
+                }
+            });
         }
         res
     }

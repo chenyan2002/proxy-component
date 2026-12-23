@@ -1,0 +1,318 @@
+//! What the rewritten guest's hooks report, by site: `before` and `after` a built-in, a lift or a
+//! callback, and the `event` a wait or a poll returned.
+use crate::abi::*;
+use crate::label::{self, Subtask};
+use crate::{Context, Error, Mode, Runtime, State, fail};
+use gamma::{Location, Slot};
+use trace::{
+    CallbackCode, CancelReturn, Event, GuestCancel, GuestCopy, Ready, Returned, SubtaskCancel,
+    WaitableEvent,
+};
+
+impl<C: Context, M: Mode<C>> Runtime<C, M> {
+    fn site(&self, site: u32, thread: u32) -> Result<(Site, Slot), Error> {
+        let Some(s) = self.sites.get(site as usize) else {
+            fail!("no hook site {site}");
+        };
+        let slot = Slot::new(s.instance, thread);
+        Ok((s.clone(), slot))
+    }
+
+    /// The guest's thread `slot` called `op`, which may block, or waits for its callback.
+    fn expect(&self, slot: Slot, op: &Op) -> Result<(), Error> {
+        let Some(side) = self.at(slot)?.side() else {
+            fail!("the guest called {} in no task", op.line().0);
+        };
+        self.mode.expect(&side, op)
+    }
+
+    fn end_turn(&mut self) -> Result<(), Error> {
+        self.current = None;
+        M::turn_ended(self)
+    }
+
+    pub fn before(&mut self, site: u32, thread: u32, a: u32, b: u32, c: u32) -> Result<(), Error> {
+        let (site, slot) = self.site(site, thread)?;
+        match site.op {
+            Op::Lift => {
+                let task = if site.functions.is_empty() {
+                    // Called by another instance of the guest, in the caller's turn.
+                    self.open_call(None, vec![], false)?;
+                    label::open(&mut self.ctx, None, None)?
+                } else {
+                    let Some((task, method)) = self.entering.pop_front() else {
+                        fail!(
+                            "the guest entered {:?}, which no proxy called",
+                            site.functions
+                        );
+                    };
+                    if !site.functions.contains(&method) {
+                        fail!(
+                            "the guest entered {:?}, but the proxy called {method}",
+                            site.functions
+                        );
+                    }
+                    task
+                };
+                label::attach(&mut self.ctx, &task, Location::Thread(slot))?;
+                self.current = Some(slot);
+            }
+            // The runtime calls the callback, with the event it waited for, or none after a
+            // yield.
+            Op::Callback => {
+                self.current = Some(slot);
+                let at = self.at(slot)?;
+                let (ready, with) = self.delivered(slot, a, b, c)?;
+                self.push_with(&at, with, Event::Callback(ready))?;
+            }
+            Op::LowerSync => {
+                self.current = Some(slot);
+                self.sync_caller = Some(slot);
+            }
+            // They may block: the turn ends, and their lines are written when they return. An
+            // async copy or cancel doesn't block, and Rule 2 then has nothing to do. A
+            // synchronous `subtask.cancel` blocks until the callee has ended: the trace's result
+            // tells Rule 2 whether the call returned before the cancel.
+            op @ (Op::Wait
+            | Op::Yield
+            | Op::Copy { .. }
+            | Op::Cancel { .. }
+            | Op::SubtaskCancel) => {
+                self.expect(slot, &op)?;
+                self.end_turn()?;
+            }
+            Op::Poll => M::turn_ended(self)?,
+            Op::Lower => fail!("an async lowering has no before hook"),
+            Op::Other(name) => fail!("{name} is not supported yet"),
+        }
+        Ok(())
+    }
+
+    pub fn after(
+        &mut self,
+        site: u32,
+        thread: u32,
+        a: u32,
+        _b: u32,
+        c: u32,
+        result: u64,
+    ) -> Result<(), Error> {
+        let (site, slot) = self.site(site, thread)?;
+        // What returned to the guest starts or continues its turn, but for a lift or a callback,
+        // which returned to the runtime.
+        self.current = Some(slot);
+        match site.op {
+            Op::Lift | Op::Callback => {
+                let at = self.at(slot)?;
+                let code = match result & 0xf {
+                    EXIT => CallbackCode::Exit,
+                    YIELD => CallbackCode::Yield,
+                    WAIT => CallbackCode::Wait,
+                    code => fail!("callback code {code} is not supported yet"),
+                };
+                self.push(&at, Event::CallbackCode(code))?;
+                match code {
+                    CallbackCode::Exit => label::close(&mut self.ctx, at.task.as_ref().unwrap())?,
+                    // The runtime calls the callback back, which is the thread's next line.
+                    CallbackCode::Wait | CallbackCode::Yield => self.expect(slot, &Op::Callback)?,
+                }
+                self.end_turn()?;
+            }
+            Op::Lower => {
+                self.lowered(&site, slot, result)?;
+            }
+            Op::LowerSync => {
+                self.sync_caller = None;
+                let Some(subtask) = self.call_of(slot, State::Blocked) else {
+                    fail!("the guest called {:?}, which no proxy saw", site.functions);
+                };
+                self.returned(&subtask)?;
+            }
+            Op::Yield => {
+                let at = self.at(slot)?;
+                self.push(&at, Event::ThreadYield)?;
+            }
+            Op::Copy { write, stream } => {
+                let copy = GuestCopy {
+                    end: end_name(slot, a),
+                    len: stream.then_some(c),
+                    result: copy_outcome(result)?,
+                };
+                let event = if write {
+                    Event::Write(copy)
+                } else {
+                    Event::Read(copy)
+                };
+                let at = self.at(slot)?;
+                let with = self.mode.ends(&self.ctx, stream, write);
+                self.push_with(&at, with, event)?;
+            }
+            Op::Cancel { write, stream } => {
+                let cancel = GuestCancel {
+                    end: end_name(slot, a),
+                    result: copy_outcome(result)?,
+                };
+                let event = match write {
+                    true => Event::CancelWrite(cancel),
+                    false => Event::CancelRead(cancel),
+                };
+                let at = self.at(slot)?;
+                let with = self.mode.ends(&self.ctx, stream, write);
+                self.push_with(&at, with, event)?;
+            }
+            Op::SubtaskCancel => {
+                let at = self.at(slot)?;
+                let subtask = self.source(slot, EVENT_SUBTASK, a)?;
+                let result = match result {
+                    BLOCKED => CancelReturn::Blocked,
+                    r => match self.ended(&subtask, r as u32)? {
+                        Some(returned) => CancelReturn::Returned(returned),
+                        None if r as u32 == CANCELLED_BEFORE_STARTED => {
+                            CancelReturn::CancelledBeforeStarted
+                        }
+                        None => CancelReturn::CancelledBeforeReturned,
+                    },
+                };
+                let cancel = SubtaskCancel {
+                    subtask: subtask.to_string(),
+                    result,
+                };
+                self.push(&at, Event::SubtaskCancel(cancel))?;
+            }
+            Op::Wait | Op::Poll => {
+                fail!("{:?} has no after hook", site.op)
+            }
+            Op::Other(name) => fail!("{name} is not supported yet"),
+        }
+        Ok(())
+    }
+
+    /// An async lowering by `caller` returned `result` to the guest: its state and subtask
+    /// handle.
+    fn lowered(&mut self, site: &Site, caller: Slot, result: u64) -> Result<(), Error> {
+        let (state, handle) = ((result & 0xf) as u32, (result >> 4) as u32);
+        let external = !site.functions.is_empty();
+        let subtask = match self.call_of(caller, State::InCall) {
+            Some(subtask) => subtask,
+            // The host returned at once, and `ret` gave the guest its result.
+            None if external && state == RETURNED => return Ok(()),
+            None if external => fail!("the guest called {:?}, which no proxy saw", site.functions),
+            // A callee whose lift has no hooks.
+            None => self.open_call(None, vec![], false)?,
+        };
+        match state {
+            RETURNED => self.returned(&subtask),
+            STARTED => {
+                self.calls.get_mut(&subtask).unwrap().state = State::Started;
+                let handle = Location::GuestHandle(Slot::new(caller.instance, handle));
+                label::attach(&mut self.ctx, &subtask, handle)?;
+                Ok(())
+            }
+            _ => fail!("subtask state {state} is not supported yet"),
+        }
+    }
+
+    /// After a wait or a poll: the event the guest got.
+    pub fn event(
+        &mut self,
+        site: u32,
+        thread: u32,
+        _set: u32,
+        code: u32,
+        payload: (u32, u32),
+    ) -> Result<(), Error> {
+        let (site, slot) = self.site(site, thread)?;
+        self.current = Some(slot);
+        let at = self.at(slot)?;
+        let (ready, with) = self.delivered(slot, code, payload.0, payload.1)?;
+        let event = match (site.op, ready) {
+            (Op::Wait, Some(ready)) => Event::WaitableSetWait(ready),
+            (Op::Wait, None) => fail!("a wait returned no event"),
+            (Op::Poll, ready) => Event::WaitableSetPoll(ready),
+            (op, _) => fail!("{op:?} has no event hook"),
+        };
+        self.push_with(&at, with, event)
+    }
+
+    /// The label of the object an event is about.
+    fn source(&self, slot: Slot, code: u32, index: u32) -> Result<Subtask, Error> {
+        if code != EVENT_SUBTASK {
+            fail!("event code {code} is not supported yet");
+        }
+        match label::label_of(
+            &self.ctx,
+            Location::GuestHandle(Slot::new(slot.instance, index)),
+        ) {
+            Some(label) => Ok(label),
+            None => fail!(
+                "the guest got an event of handle {index} in instance {}, which is no subtask the trace knows",
+                slot.instance
+            ),
+        }
+    }
+
+    /// The event `code` with payload `p1`, `p2` that the guest's thread `slot` got by a wait, a
+    /// poll or a callback, none for `EVENT_NONE`, and the ends it meets, the line's `with`. A
+    /// subtask's event retires its label.
+    fn delivered(
+        &mut self,
+        slot: Slot,
+        code: u32,
+        p1: u32,
+        p2: u32,
+    ) -> Result<(Option<Ready>, Vec<String>), Error> {
+        if code == EVENT_NONE {
+            return Ok((None, vec![]));
+        }
+        if let EVENT_STREAM_READ..=EVENT_FUTURE_WRITE = code {
+            let ready = Ready {
+                source: end_name(slot, p1),
+                event: copy_event(code, p2)?,
+            };
+            let stream = matches!(code, EVENT_STREAM_READ | EVENT_STREAM_WRITE);
+            let write = matches!(code, EVENT_STREAM_WRITE | EVENT_FUTURE_WRITE);
+            return Ok((Some(ready), self.mode.ends(&self.ctx, stream, write)));
+        }
+        let subtask = self.source(slot, code, p1)?;
+        let event = match self.ended(&subtask, p2)? {
+            Some(returned) => WaitableEvent::Subtask(returned),
+            None if p2 == CANCELLED_BEFORE_RETURNED => WaitableEvent::SubtaskCancelled,
+            None => fail!("a subtask event has state {p2}"),
+        };
+        let ready = Ready {
+            source: subtask.to_string(),
+            event,
+        };
+        Ok((Some(ready), vec![]))
+    }
+
+    /// The guest learned that `subtask` ended in `state`, by an event or by its cancel: retires
+    /// it, and returns its result if it returned, or none if it was cancelled.
+    fn ended(&mut self, subtask: &Subtask, state: u32) -> Result<Option<Returned>, Error> {
+        let returned = match state {
+            RETURNED => {
+                let call = self.calls.remove(subtask).unwrap();
+                let ret = match (call.external, call.result) {
+                    (true, Some(ret)) => ret,
+                    (true, None) => {
+                        fail!("{subtask} was delivered before the host gave its result")
+                    }
+                    // No proxy sees a call between two instances of the guest.
+                    (false, _) => None,
+                };
+                Some(Returned {
+                    ret,
+                    time: call.time,
+                })
+            }
+            CANCELLED_BEFORE_STARTED | CANCELLED_BEFORE_RETURNED => {
+                self.calls.remove(subtask);
+                self.mode.cancelled(subtask);
+                None
+            }
+            state => fail!("subtask state {state} is not supported yet"),
+        };
+        label::close(&mut self.ctx, subtask)?;
+        Ok(returned)
+    }
+}

@@ -1,7 +1,5 @@
-use super::util::{
-    ResourceFuncKind, extract_arg_info, get_return_type, is_wrapped_module, pass_as,
-};
-use super::{State, get_proxy_path};
+use super::util::{ResourceFuncKind, extract_arg_info, get_proxy_path, get_return_type, pass_as};
+use super::{Proxy, State};
 use quote::quote;
 use syn::{Signature, parse_quote};
 
@@ -14,7 +12,6 @@ impl State {
     ) -> syn::ImplItemFn {
         let func_name = &sig.ident;
         let wit_func = self.expect_wit_func(module_path, resource, func_name);
-        let kind = wit_func.kind;
         let args = extract_arg_info(sig);
         let import_path = get_proxy_path(module_path);
         let import_sig = self
@@ -26,61 +23,48 @@ impl State {
             .iter()
             .zip(import_args.iter())
             .map(|(arg, import_arg)| pass_as(&arg.ident, &import_arg.ty));
-        let (func, res): (syn::Expr, _) = match (resource.is_some(), &kind) {
-            (true, Some(ResourceFuncKind::Method)) => {
-                (parse_quote! { self.#func_name }, quote! { res.to_proxy() })
-            }
-            (true, Some(ResourceFuncKind::Constructor)) => {
-                (parse_quote! { Self::#func_name }, quote! { res })
-            }
-            (true, None) => (parse_quote! { Self::#func_name }, quote! { res.to_proxy() }),
-            (false, _) => (
-                syn::parse_str(&format!("{}::{}", import_path.join("::"), func_name)).unwrap(),
-                quote! { res.to_proxy() },
-            ),
-        };
         let await_ = sig.asyncness.map(|_| quote! { .await });
-        let is_export = !is_wrapped_module(&module_path[1]);
+        let is_export = self.proxy == Proxy::Exports;
         let display_name = &wit_func.display_name;
         // The imports component sees the guest's calls, and the exports component the host's:
         // it reports them to the runtime, which the imports component holds.
         // An export call's task is open while the exports component relates its arguments, so
         // that the host's lends in them are to it.
-        let (args_sender, ret_sender, before_args, open, close) = if is_export {
+        let (args_sender, ret_sender, args_task, before_args, open, close) = if is_export {
             (
                 quote! { Sender::Host },
                 quote! { Sender::Guest },
-                quote! {
-                    let __call = proxy::recorder::export_record::open_export();
-                    __set_scope(Some(&__call));
-                },
-                quote! {
-                    __set_scope(None);
-                    proxy::recorder::export_record::export(&__call, #display_name, &params);
-                },
+                quote! { Some(&__call) },
+                quote! { let __call = proxy::recorder::export_record::open_export(); },
+                quote! { proxy::recorder::export_record::export(&__call, #display_name, &params); },
                 quote! { proxy::recorder::export_record::export_ret(&__call, __ret.as_deref(), Some(__time)) },
             )
         } else {
             (
                 quote! { Sender::Guest },
                 quote! { Sender::Host },
+                quote! { None },
                 quote! {},
                 quote! { let __call = abi_proxy::component::call::<Io>(#display_name, params); },
                 quote! { abi_proxy::component::ret::<Io>(&__call, __ret, __time) },
             )
         };
-        // An end in a value gets a relay that faces the guest on the other side of its sender.
-        let (set_args_sender, set_ret_sender) = if self.has_ends() {
-            (
-                quote! { __set_sender(#args_sender); },
-                quote! { __set_sender(#ret_sender); },
-            )
+        let func: syn::Expr = match (resource.is_some(), &wit_func.kind) {
+            (true, Some(ResourceFuncKind::Method)) => parse_quote! { self.#func_name },
+            (true, _) => parse_quote! { Self::#func_name },
+            (false, _) => {
+                syn::parse_str(&format!("{}::{}", import_path.join("::"), func_name)).unwrap()
+            }
+        };
+        // A constructor's result is the import's, which implements the guest's resource.
+        let ret = if resource.is_some() && wit_func.is_constructor() {
+            quote! { res }
         } else {
-            (quote! {}, quote! {})
+            quote! { res.to_proxy(#ret_sender) }
         };
         // Synth: Γ's rules give the labels in the values each side sends.
-        let init_vec = if matches!(kind, Some(ResourceFuncKind::Method)) {
-            quote! { vec![wasm_wave::to_string(&Relate::synth(&self, #args_sender)).unwrap()] }
+        let init_vec = if wit_func.is_method() {
+            quote! { vec![wasm_wave::to_string(&Relate::synth(&self, #args_sender, #args_task)).unwrap()] }
         } else {
             quote! { Vec::new() }
         };
@@ -93,14 +77,14 @@ impl State {
         // the result's ends to their relays, and the `ExportRet` meets them.
         let convert_ret = if is_export {
             quote! {
-                let __out = #res;
+                let __out = #ret;
                 #close;
                 __out
             }
         } else {
             quote! {
                 #close;
-                #res
+                #ret
             }
         };
         // Times the call alone, without the value conversions around it.
@@ -117,19 +101,17 @@ impl State {
                let __start = proxy::util::debug::now();
                let res = #func(#(#call_args),*)#await_;
                let __time = proxy::util::debug::now() - __start;
-               #set_ret_sender
-               let __ret = Some(wasm_wave::to_string(&Relate::synth(&res, #ret_sender)).unwrap());
+               let __ret = Some(wasm_wave::to_string(&Relate::synth(&res, #ret_sender, None)).unwrap());
                #convert_ret
             }
         };
         parse_quote! {
             #sig {
                 #before_args
-                #set_args_sender
                 let #is_mut params: Vec<String> = #init_vec;
                 #(
-                    let #arg_names = #arg_names.to_proxy();
-                    params.push(wasm_wave::to_string(&Relate::synth(&#arg_names, #args_sender)).unwrap());
+                    let #arg_names = #arg_names.to_proxy(#args_sender);
+                    params.push(wasm_wave::to_string(&Relate::synth(&#arg_names, #args_sender, #args_task)).unwrap());
                 )*
                 #open
                 #record_ret
@@ -140,9 +122,8 @@ impl State {
     /// calls, to record its drop before the actual drop. The drop is a Move to the owner by the
     /// side holding it: the guest in the imports component, the host in the exports component.
     /// The host's runs the guest's destructor in a task of its own, which ends once it returns.
-    pub fn generate_record_drop(&self, module_path: &[String], _resource: &str) -> syn::ImplItemFn {
-        let is_export = !is_wrapped_module(&module_path[1]);
-        let (sender, report, dropped) = if is_export {
+    pub fn generate_record_drop(&self) -> syn::ImplItemFn {
+        let (sender, report, dropped) = if self.proxy == Proxy::Exports {
             (
                 quote! { Sender::Host },
                 quote! { proxy::recorder::export_record::host_drop(&wave) },
@@ -159,7 +140,7 @@ impl State {
             unsafe fn resource_from_raw_(handle: *mut Option<Self>) -> Option<Self> {
                 // `None` if `into_inner` moved the resource out, e.g. to pass it on: not a drop.
                 if let Some(res) = *unsafe { Box::from_raw(handle) } {
-                    let wave = wasm_wave::to_string(&Relate::synth(&res, #sender)).unwrap();
+                    let wave = wasm_wave::to_string(&Relate::synth(&res, #sender, None)).unwrap();
                     #report;
                     drop(res);
                     #dropped;

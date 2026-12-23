@@ -11,6 +11,7 @@
 //! such constraint, and are the recorder component's.
 use super::State;
 use crate::Mode;
+use abi_instrument::HookSite;
 use quote::quote;
 use syn::{Item, parse_quote};
 
@@ -18,7 +19,13 @@ impl State {
     /// The hook exports, and the runtime's host: the site table, the clock and the traps.
     pub fn generate_hooks(&self) -> Vec<Item> {
         let replay = matches!(self.mode, Mode::Replay);
-        let sites = self.sites.iter().map(|(op, instance, functions)| {
+        let sites = self.sites.iter().map(|site| {
+            let HookSite {
+                op,
+                instance,
+                functions,
+                ..
+            } = site;
             quote! { (#op, #instance, &[#(#functions),*]) }
         });
         let file: syn::File = parse_quote! {

@@ -71,11 +71,7 @@ fn generate(mode: &Mode, p3: bool) -> tempfile::TempDir {
         let path = dir.path().join("guest.wasm");
         fs::write(&path, &hooked.component).unwrap();
         crate::wit_util::extract_wit(&path, &wit).unwrap();
-        sites = hooked
-            .sites
-            .iter()
-            .map(|s| (s.op.to_string(), s.instance, s.functions.clone()))
-            .collect();
+        sites = hooked.sites;
     } else {
         copy_dir(Path::new(FIXTURE), &wit);
     }

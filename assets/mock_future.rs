@@ -5,15 +5,14 @@ use wit_bindgen::rt::async_support::FutureReader;
 
 /// The mock of the future `label` the guest gets: returns the readable end.
 pub(crate) fn future<T: FuturePayload + Item>(label: &str) -> FutureReader<T> {
-    let pair = unsafe { (T::VTABLE.new)() };
-    let (reader, writer) = (pair as u32, (pair >> 32) as u32);
-    FutureMock::<T>::register(End::new(label, &Kind::Future, true, writer));
+    let (reader, writer) = ends(unsafe { (T::VTABLE.new)() });
+    FutureMock::<T>::register(End::new(label, &Kind::Future, false, writer));
     unsafe { FutureReader::new(reader, T::VTABLE) }
 }
 
 /// The mock of the future `label` whose readable end `end` the guest sends: takes the end.
 pub(crate) fn take_future<T: FuturePayload + Item>(end: &FutureReader<T>, label: &str) {
-    FutureMock::<T>::register(End::new(label, &Kind::Future, false, end.take_handle()));
+    FutureMock::<T>::register(End::new(label, &Kind::Future, true, end.take_handle()));
 }
 
 struct FutureMock<T> {
@@ -34,36 +33,33 @@ impl<T: FuturePayload + Item> FutureMock<T> {
             },
         );
     }
-    fn ptr(&mut self) -> *mut u8 {
-        self.buf.at(T::VTABLE.layout, 0)
-    }
 }
 
 impl<T: FuturePayload + Item> abi_proxy::MockEnd for FutureMock<T> {
     fn write(&mut self, items: &str) {
-        let mut items = list::<T>(items);
+        let mut items = parse::<T>(items);
         if items.len() != 1 {
             __fail(format!(
                 "a future's write has one value, the trace has {}",
                 items.len()
             ));
         }
-        let ptr = self.ptr();
+        let ptr = self.buf.at(0);
         unsafe { (T::VTABLE.lower)(items.remove(0), ptr) };
         let st = unsafe { (T::VTABLE.start_write)(self.end.handle, ptr) };
         self.end.started(st);
     }
 
     fn read(&mut self, _capacity: u32) {
-        let st = unsafe { (T::VTABLE.start_read)(self.end.handle, self.ptr()) };
+        let st = unsafe { (T::VTABLE.start_read)(self.end.handle, self.buf.at(0)) };
         self.end.started(st);
     }
 
     fn done(&mut self) -> Option<(u32, Option<String>, u32)> {
         let result = self.end.done()? & 0xf;
         let vt = T::VTABLE;
-        let ptr = self.ptr();
-        if self.end.writes {
+        let ptr = self.buf.at(0);
+        if !self.end.guest_writes {
             // The value is the reader's now, unless the reader dropped its end.
             match result {
                 DROPPED => drop(unsafe { (vt.lift)(ptr) }),
@@ -75,14 +71,14 @@ impl<T: FuturePayload + Item> abi_proxy::MockEnd for FutureMock<T> {
             return Some((0, None, result));
         }
         let value = unsafe { (vt.lift)(ptr) };
-        Some((1, Some(waves(std::slice::from_ref(&value))), result))
+        Some((1, Some(written(std::slice::from_ref(&value))), result))
     }
 
     fn drop_end(self: Box<Self>) {
         let vt = T::VTABLE;
-        match self.end.writes {
-            true => unsafe { (vt.drop_writable)(self.end.handle) },
-            false => unsafe { (vt.drop_readable)(self.end.handle) },
+        match self.end.guest_writes {
+            true => unsafe { (vt.drop_readable)(self.end.handle) },
+            false => unsafe { (vt.drop_writable)(self.end.handle) },
         }
         self.end.dropped();
     }

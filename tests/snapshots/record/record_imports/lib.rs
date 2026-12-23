@@ -2,21 +2,6 @@ mod bindings;
 use bindings::*;
 struct Stub;
 bindings::export!(Stub with_types_in bindings);
-thread_local! {
-    #[doc =
-    r" The task whose export call the exports component takes the arguments of: Γ's"]
-    #[doc = r" scope for the host's lends in them. `None` everywhere else."] static
-    __SCOPE : std::cell::RefCell < Option < String >> = const {
-    std::cell::RefCell::new(None) };
-}
-#[allow(dead_code)]
-fn __scope() -> Option<String> {
-    __SCOPE.with_borrow(Clone::clone)
-}
-#[allow(dead_code)]
-fn __set_scope(task: Option<&str>) {
-    __SCOPE.set(task.map(str::to_string));
-}
 /// A Γ result, or the trap of its error.
 #[allow(dead_code)]
 fn __expect<T>(result: Result<T, String>) -> T {
@@ -62,17 +47,17 @@ impl exports::proxy::conversion::conversion::Guest for Stub {
     fn get_wrapped_test_host_types_counter(
         x: exports::proxy::conversion::conversion::HostTestHostTypesCounter,
     ) -> exports::proxy::conversion::conversion::WrappedTestHostTypesCounter {
-        x.to_proxy()
+        x.to_proxy(Sender::Host)
     }
     fn get_host_test_host_types_counter(
         x: exports::proxy::conversion::conversion::WrappedTestHostTypesCounter,
     ) -> exports::proxy::conversion::conversion::HostTestHostTypesCounter {
-        x.to_proxy()
+        x.to_proxy(Sender::Guest)
     }
     fn get_id_wrapped_test_host_types_counter(
         x: exports::proxy::conversion::conversion::WrappedTestHostTypesCounterBorrow<'_>,
     ) -> u32 {
-        x.to_proxy().handle()
+        x.to_proxy(Sender::Guest).handle()
     }
 }
 impl exports::proxy::recorder::export_record::Guest for Stub {
@@ -96,10 +81,16 @@ impl exports::wrapped_test::host::types::Guest for Stub {
     type Counter = test::host::types::Counter;
     fn make_point(x: i32, y: i32) -> exports::wrapped_test::host::types::Point {
         let mut params: Vec<String> = Vec::new();
-        let x = x.to_proxy();
-        params.push(wasm_wave::to_string(&Relate::synth(&x, Sender::Guest)).unwrap());
-        let y = y.to_proxy();
-        params.push(wasm_wave::to_string(&Relate::synth(&y, Sender::Guest)).unwrap());
+        let x = x.to_proxy(Sender::Guest);
+        params
+            .push(
+                wasm_wave::to_string(&Relate::synth(&x, Sender::Guest, None)).unwrap(),
+            );
+        let y = y.to_proxy(Sender::Guest);
+        params
+            .push(
+                wasm_wave::to_string(&Relate::synth(&y, Sender::Guest, None)).unwrap(),
+            );
         let __call = abi_proxy::component::call::<
             Io,
         >("test:host/types@0.1.0.make-point", params);
@@ -107,20 +98,26 @@ impl exports::wrapped_test::host::types::Guest for Stub {
         let res = test::host::types::make_point(x, y);
         let __time = proxy::util::debug::now() - __start;
         let __ret = Some(
-            wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap(),
+            wasm_wave::to_string(&Relate::synth(&res, Sender::Host, None)).unwrap(),
         );
         abi_proxy::component::ret::<Io>(&__call, __ret, __time);
-        res.to_proxy()
+        res.to_proxy(Sender::Host)
     }
     fn check(
         p: exports::wrapped_test::host::types::Perms,
         c: exports::wrapped_test::host::types::Color,
     ) -> ::core::result::Result<exports::wrapped_test::host::types::Shape, String> {
         let mut params: Vec<String> = Vec::new();
-        let p = p.to_proxy();
-        params.push(wasm_wave::to_string(&Relate::synth(&p, Sender::Guest)).unwrap());
-        let c = c.to_proxy();
-        params.push(wasm_wave::to_string(&Relate::synth(&c, Sender::Guest)).unwrap());
+        let p = p.to_proxy(Sender::Guest);
+        params
+            .push(
+                wasm_wave::to_string(&Relate::synth(&p, Sender::Guest, None)).unwrap(),
+            );
+        let c = c.to_proxy(Sender::Guest);
+        params
+            .push(
+                wasm_wave::to_string(&Relate::synth(&c, Sender::Guest, None)).unwrap(),
+            );
         let __call = abi_proxy::component::call::<
             Io,
         >("test:host/types@0.1.0.check", params);
@@ -128,17 +125,20 @@ impl exports::wrapped_test::host::types::Guest for Stub {
         let res = test::host::types::check(p, c);
         let __time = proxy::util::debug::now() - __start;
         let __ret = Some(
-            wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap(),
+            wasm_wave::to_string(&Relate::synth(&res, Sender::Host, None)).unwrap(),
         );
         abi_proxy::component::ret::<Io>(&__call, __ret, __time);
-        res.to_proxy()
+        res.to_proxy(Sender::Host)
     }
     fn open(
         name: String,
     ) -> ::core::result::Result<exports::wrapped_test::host::types::Counter, String> {
         let mut params: Vec<String> = Vec::new();
-        let name = name.to_proxy();
-        params.push(wasm_wave::to_string(&Relate::synth(&name, Sender::Guest)).unwrap());
+        let name = name.to_proxy(Sender::Guest);
+        params
+            .push(
+                wasm_wave::to_string(&Relate::synth(&name, Sender::Guest, None)).unwrap(),
+            );
         let __call = abi_proxy::component::call::<
             Io,
         >("test:host/types@0.1.0.open", params);
@@ -146,18 +146,21 @@ impl exports::wrapped_test::host::types::Guest for Stub {
         let res = test::host::types::open(&name);
         let __time = proxy::util::debug::now() - __start;
         let __ret = Some(
-            wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap(),
+            wasm_wave::to_string(&Relate::synth(&res, Sender::Host, None)).unwrap(),
         );
         abi_proxy::component::ret::<Io>(&__call, __ret, __time);
-        res.to_proxy()
+        res.to_proxy(Sender::Host)
     }
 }
 impl exports::wrapped_test::host::types::GuestCounter for test::host::types::Counter {
     fn new(start: u32) -> Self {
         let mut params: Vec<String> = Vec::new();
-        let start = start.to_proxy();
+        let start = start.to_proxy(Sender::Guest);
         params
-            .push(wasm_wave::to_string(&Relate::synth(&start, Sender::Guest)).unwrap());
+            .push(
+                wasm_wave::to_string(&Relate::synth(&start, Sender::Guest, None))
+                    .unwrap(),
+            );
         let __call = abi_proxy::component::call::<
             Io,
         >("new test:host/types/counter@0.1.0", params);
@@ -165,14 +168,14 @@ impl exports::wrapped_test::host::types::GuestCounter for test::host::types::Cou
         let res = Self::new(start);
         let __time = proxy::util::debug::now() - __start;
         let __ret = Some(
-            wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap(),
+            wasm_wave::to_string(&Relate::synth(&res, Sender::Host, None)).unwrap(),
         );
         abi_proxy::component::ret::<Io>(&__call, __ret, __time);
         res
     }
     fn get(&self) -> u32 {
         let params: Vec<String> = vec![
-            wasm_wave::to_string(& Relate::synth(& self, Sender::Guest)).unwrap()
+            wasm_wave::to_string(& Relate::synth(& self, Sender::Guest, None)).unwrap()
         ];
         let __call = abi_proxy::component::call::<
             Io,
@@ -181,17 +184,20 @@ impl exports::wrapped_test::host::types::GuestCounter for test::host::types::Cou
         let res = self.get();
         let __time = proxy::util::debug::now() - __start;
         let __ret = Some(
-            wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap(),
+            wasm_wave::to_string(&Relate::synth(&res, Sender::Host, None)).unwrap(),
         );
         abi_proxy::component::ret::<Io>(&__call, __ret, __time);
-        res.to_proxy()
+        res.to_proxy(Sender::Host)
     }
     fn add(&self, n: u32) -> () {
         let mut params: Vec<String> = vec![
-            wasm_wave::to_string(& Relate::synth(& self, Sender::Guest)).unwrap()
+            wasm_wave::to_string(& Relate::synth(& self, Sender::Guest, None)).unwrap()
         ];
-        let n = n.to_proxy();
-        params.push(wasm_wave::to_string(&Relate::synth(&n, Sender::Guest)).unwrap());
+        let n = n.to_proxy(Sender::Guest);
+        params
+            .push(
+                wasm_wave::to_string(&Relate::synth(&n, Sender::Guest, None)).unwrap(),
+            );
         let __call = abi_proxy::component::call::<
             Io,
         >("test:host/types/counter@0.1.0.add", params);
@@ -206,10 +212,16 @@ impl exports::wrapped_test::host::types::GuestCounter for test::host::types::Cou
         b: exports::wrapped_test::host::types::Counter,
     ) -> exports::wrapped_test::host::types::Counter {
         let mut params: Vec<String> = Vec::new();
-        let a = a.to_proxy();
-        params.push(wasm_wave::to_string(&Relate::synth(&a, Sender::Guest)).unwrap());
-        let b = b.to_proxy();
-        params.push(wasm_wave::to_string(&Relate::synth(&b, Sender::Guest)).unwrap());
+        let a = a.to_proxy(Sender::Guest);
+        params
+            .push(
+                wasm_wave::to_string(&Relate::synth(&a, Sender::Guest, None)).unwrap(),
+            );
+        let b = b.to_proxy(Sender::Guest);
+        params
+            .push(
+                wasm_wave::to_string(&Relate::synth(&b, Sender::Guest, None)).unwrap(),
+            );
         let __call = abi_proxy::component::call::<
             Io,
         >("test:host/types/counter@0.1.0.merge", params);
@@ -217,14 +229,14 @@ impl exports::wrapped_test::host::types::GuestCounter for test::host::types::Cou
         let res = Self::merge(&a, b);
         let __time = proxy::util::debug::now() - __start;
         let __ret = Some(
-            wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap(),
+            wasm_wave::to_string(&Relate::synth(&res, Sender::Host, None)).unwrap(),
         );
         abi_proxy::component::ret::<Io>(&__call, __ret, __time);
-        res.to_proxy()
+        res.to_proxy(Sender::Host)
     }
     unsafe fn resource_from_raw_(handle: *mut Option<Self>) -> Option<Self> {
         if let Some(res) = *unsafe { Box::from_raw(handle) } {
-            let wave = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest))
+            let wave = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest, None))
                 .unwrap();
             abi_proxy::component::guest_drop::<Io>(&wave);
             drop(res);
@@ -235,8 +247,11 @@ impl exports::wrapped_test::host::types::GuestCounter for test::host::types::Cou
 impl exports::wrapped_test::log0_1_0::sink::Guest for Stub {
     fn write(msg: String) -> () {
         let mut params: Vec<String> = Vec::new();
-        let msg = msg.to_proxy();
-        params.push(wasm_wave::to_string(&Relate::synth(&msg, Sender::Guest)).unwrap());
+        let msg = msg.to_proxy(Sender::Guest);
+        params
+            .push(
+                wasm_wave::to_string(&Relate::synth(&msg, Sender::Guest, None)).unwrap(),
+            );
         let __call = abi_proxy::component::call::<
             Io,
         >("test:log/sink@0.1.0.write", params);
@@ -250,8 +265,11 @@ impl exports::wrapped_test::log0_1_0::sink::Guest for Stub {
 impl exports::wrapped_test::log0_2_0::sink::Guest for Stub {
     fn write(msg: String) -> bool {
         let mut params: Vec<String> = Vec::new();
-        let msg = msg.to_proxy();
-        params.push(wasm_wave::to_string(&Relate::synth(&msg, Sender::Guest)).unwrap());
+        let msg = msg.to_proxy(Sender::Guest);
+        params
+            .push(
+                wasm_wave::to_string(&Relate::synth(&msg, Sender::Guest, None)).unwrap(),
+            );
         let __call = abi_proxy::component::call::<
             Io,
         >("test:log/sink@0.2.0.write", params);
@@ -259,10 +277,10 @@ impl exports::wrapped_test::log0_2_0::sink::Guest for Stub {
         let res = test::log0_2_0::sink::write(&msg);
         let __time = proxy::util::debug::now() - __start;
         let __ret = Some(
-            wasm_wave::to_string(&Relate::synth(&res, Sender::Host)).unwrap(),
+            wasm_wave::to_string(&Relate::synth(&res, Sender::Host, None)).unwrap(),
         );
         abi_proxy::component::ret::<Io>(&__call, __ret, __time);
-        res.to_proxy()
+        res.to_proxy(Sender::Host)
     }
 }
 impl ValueTyped for exports::wrapped_test::host::types::Counter {
@@ -394,20 +412,21 @@ impl<'a> ToValue for &'a test::host::types::Counter {
 use wasm_wave::{wasm::WasmValue, value::{Value, Type, convert::{ToValue, ValueTyped}}};
 impl ToProxy for exports::wrapped_test::host::types::Counter {
     type Output = test::host::types::Counter;
-    fn to_proxy(self) -> Self::Output {
+    fn to_proxy(self, _s: Sender) -> Self::Output {
         self.into_inner()
     }
 }
 impl<'a> ToProxy for exports::wrapped_test::host::types::CounterBorrow<'a> {
     type Output = &'a test::host::types::Counter;
-    fn to_proxy(self) -> Self::Output {
+    fn to_proxy(self, _s: Sender) -> Self::Output {
         type T = test::host::types::Counter;
         self.get::<T>()
     }
 }
 impl ToProxy for test::host::types::Point {
     type Output = test::host::types::Point;
-    fn to_proxy(self) -> Self::Output {
+    #[allow(unused_variables)]
+    fn to_proxy(self, s: Sender) -> Self::Output {
         self
     }
     const IS_ID: bool = true;
@@ -419,7 +438,8 @@ impl ToProxy for test::host::types::Point {
 }
 impl ToProxy for test::host::types::Shape {
     type Output = test::host::types::Shape;
-    fn to_proxy(self) -> Self::Output {
+    #[allow(unused_variables)]
+    fn to_proxy(self, s: Sender) -> Self::Output {
         self
     }
     const IS_ID: bool = true;
@@ -431,7 +451,8 @@ impl ToProxy for test::host::types::Shape {
 }
 impl ToProxy for test::host::types::Color {
     type Output = test::host::types::Color;
-    fn to_proxy(self) -> Self::Output {
+    #[allow(unused_variables)]
+    fn to_proxy(self, s: Sender) -> Self::Output {
         self
     }
     const IS_ID: bool = true;
@@ -443,7 +464,8 @@ impl ToProxy for test::host::types::Color {
 }
 impl ToProxy for test::host::types::Perms {
     type Output = test::host::types::Perms;
-    fn to_proxy(self) -> Self::Output {
+    #[allow(unused_variables)]
+    fn to_proxy(self, s: Sender) -> Self::Output {
         self
     }
     const IS_ID: bool = true;
@@ -455,19 +477,19 @@ impl ToProxy for test::host::types::Perms {
 }
 impl ToProxy for test::host::types::Counter {
     type Output = exports::wrapped_test::host::types::Counter;
-    fn to_proxy(self) -> Self::Output {
+    fn to_proxy(self, _s: Sender) -> Self::Output {
         Self::Output::new(self)
     }
 }
 impl<'a> ToProxy for &'a test::host::types::Counter {
     type Output = exports::wrapped_test::host::types::CounterBorrow<'a>;
-    fn to_proxy(self) -> Self::Output {
+    fn to_proxy(self, _s: Sender) -> Self::Output {
         unsafe { Self::Output::lift(self as *const _ as *const u8) }
     }
 }
 trait ToProxy: Sized {
     type Output;
-    fn to_proxy(self) -> Self::Output;
+    fn to_proxy(self, s: Sender) -> Self::Output;
     const IS_ID: bool = false;
     fn cast<F: TypeCtor>(
         x: F::Apply<Self>,
@@ -505,7 +527,7 @@ impl<F: TypeCtor, T> TypeCtor for InResultErr<F, T> {
 }
 impl crate::ToProxy for String {
     type Output = String;
-    fn to_proxy(self) -> Self::Output {
+    fn to_proxy(self, _s: Sender) -> Self::Output {
         self
     }
     const IS_ID: bool = true;
@@ -517,10 +539,10 @@ impl crate::ToProxy for String {
 }
 impl<T: crate::ToProxy> crate::ToProxy for Vec<T> {
     type Output = Vec<T::Output>;
-    fn to_proxy(self) -> Self::Output {
+    fn to_proxy(self, s: Sender) -> Self::Output {
         match T::cast::<InVec<Id>>(self) {
             Ok(v) => v,
-            Err(v) => v.into_iter().map(|x| x.to_proxy()).collect(),
+            Err(v) => v.into_iter().map(|x| x.to_proxy(s)).collect(),
         }
     }
     const IS_ID: bool = T::IS_ID;
@@ -536,10 +558,10 @@ where
     E: ToProxy,
 {
     type Output = Result<T::Output, E::Output>;
-    fn to_proxy(self) -> Self::Output {
+    fn to_proxy(self, s: Sender) -> Self::Output {
         match self {
-            Ok(ok) => Ok(ok.to_proxy()),
-            Err(err) => Err(err.to_proxy()),
+            Ok(ok) => Ok(ok.to_proxy(s)),
+            Err(err) => Err(err.to_proxy(s)),
         }
     }
     const IS_ID: bool = T::IS_ID && E::IS_ID;
@@ -559,8 +581,8 @@ where
     Inner: ToProxy,
 {
     type Output = Option<Inner::Output>;
-    fn to_proxy(self) -> Self::Output {
-        self.map(|x| x.to_proxy())
+    fn to_proxy(self, s: Sender) -> Self::Output {
+        self.map(|x| x.to_proxy(s))
     }
     const IS_ID: bool = Inner::IS_ID;
     fn cast<F: TypeCtor>(
@@ -571,9 +593,10 @@ where
 }
 macro_rules! impl_to_import_export_for_primitive {
     ($($t:ty),*) => {
-        $(impl ToProxy for $t { type Output = $t; fn to_proxy(self) -> Self::Output {
-        self } const IS_ID : bool = true; fn cast < F : TypeCtor > (x : F::Apply < Self
-        >) -> Result < F::Apply < Self::Output >, F::Apply < Self >> { Ok(x) } })*
+        $(impl ToProxy for $t { type Output = $t; fn to_proxy(self, _s : Sender) ->
+        Self::Output { self } const IS_ID : bool = true; fn cast < F : TypeCtor > (x :
+        F::Apply < Self >) -> Result < F::Apply < Self::Output >, F::Apply < Self >> {
+        Ok(x) } })*
     };
 }
 impl_to_import_export_for_primitive!(
@@ -586,8 +609,8 @@ impl<F: TypeCtor> TypeCtor for InTuple1_0<F> {
 }
 impl<T0: ToProxy> ToProxy for (T0,) {
     type Output = (T0::Output,);
-    fn to_proxy(self) -> Self::Output {
-        (self.0.to_proxy(),)
+    fn to_proxy(self, s: Sender) -> Self::Output {
+        (self.0.to_proxy(s),)
     }
     const IS_ID: bool = T0::IS_ID;
     fn cast<F: TypeCtor>(
@@ -612,8 +635,8 @@ impl<F: TypeCtor, A0> TypeCtor for InTuple2_1<F, A0> {
 }
 impl<T0: ToProxy, T1: ToProxy> ToProxy for (T0, T1) {
     type Output = (T0::Output, T1::Output);
-    fn to_proxy(self) -> Self::Output {
-        (self.0.to_proxy(), self.1.to_proxy())
+    fn to_proxy(self, s: Sender) -> Self::Output {
+        (self.0.to_proxy(s), self.1.to_proxy(s))
     }
     const IS_ID: bool = T0::IS_ID && T1::IS_ID;
     fn cast<F: TypeCtor>(
@@ -644,8 +667,8 @@ impl<F: TypeCtor, A0, A1> TypeCtor for InTuple3_2<F, A0, A1> {
 }
 impl<T0: ToProxy, T1: ToProxy, T2: ToProxy> ToProxy for (T0, T1, T2) {
     type Output = (T0::Output, T1::Output, T2::Output);
-    fn to_proxy(self) -> Self::Output {
-        (self.0.to_proxy(), self.1.to_proxy(), self.2.to_proxy())
+    fn to_proxy(self, s: Sender) -> Self::Output {
+        (self.0.to_proxy(s), self.1.to_proxy(s), self.2.to_proxy(s))
     }
     const IS_ID: bool = T0::IS_ID && T1::IS_ID && T2::IS_ID;
     fn cast<F: TypeCtor>(
@@ -684,8 +707,8 @@ impl<F: TypeCtor, A0, A1, A2> TypeCtor for InTuple4_3<F, A0, A1, A2> {
 }
 impl<T0: ToProxy, T1: ToProxy, T2: ToProxy, T3: ToProxy> ToProxy for (T0, T1, T2, T3) {
     type Output = (T0::Output, T1::Output, T2::Output, T3::Output);
-    fn to_proxy(self) -> Self::Output {
-        (self.0.to_proxy(), self.1.to_proxy(), self.2.to_proxy(), self.3.to_proxy())
+    fn to_proxy(self, s: Sender) -> Self::Output {
+        (self.0.to_proxy(s), self.1.to_proxy(s), self.2.to_proxy(s), self.3.to_proxy(s))
     }
     const IS_ID: bool = T0::IS_ID && T1::IS_ID && T2::IS_ID && T3::IS_ID;
     fn cast<F: TypeCtor>(
@@ -734,13 +757,13 @@ impl<F: TypeCtor, A0, A1, A2, A3> TypeCtor for InTuple5_4<F, A0, A1, A2, A3> {
 impl<T0: ToProxy, T1: ToProxy, T2: ToProxy, T3: ToProxy, T4: ToProxy> ToProxy
 for (T0, T1, T2, T3, T4) {
     type Output = (T0::Output, T1::Output, T2::Output, T3::Output, T4::Output);
-    fn to_proxy(self) -> Self::Output {
+    fn to_proxy(self, s: Sender) -> Self::Output {
         (
-            self.0.to_proxy(),
-            self.1.to_proxy(),
-            self.2.to_proxy(),
-            self.3.to_proxy(),
-            self.4.to_proxy(),
+            self.0.to_proxy(s),
+            self.1.to_proxy(s),
+            self.2.to_proxy(s),
+            self.3.to_proxy(s),
+            self.4.to_proxy(s),
         )
     }
     const IS_ID: bool = T0::IS_ID && T1::IS_ID && T2::IS_ID && T3::IS_ID && T4::IS_ID;
@@ -823,14 +846,14 @@ impl<
         T4::Output,
         T5::Output,
     );
-    fn to_proxy(self) -> Self::Output {
+    fn to_proxy(self, s: Sender) -> Self::Output {
         (
-            self.0.to_proxy(),
-            self.1.to_proxy(),
-            self.2.to_proxy(),
-            self.3.to_proxy(),
-            self.4.to_proxy(),
-            self.5.to_proxy(),
+            self.0.to_proxy(s),
+            self.1.to_proxy(s),
+            self.2.to_proxy(s),
+            self.3.to_proxy(s),
+            self.4.to_proxy(s),
+            self.5.to_proxy(s),
         )
     }
     const IS_ID: bool = T0::IS_ID && T1::IS_ID && T2::IS_ID && T3::IS_ID && T4::IS_ID
@@ -935,15 +958,15 @@ impl<
         T5::Output,
         T6::Output,
     );
-    fn to_proxy(self) -> Self::Output {
+    fn to_proxy(self, s: Sender) -> Self::Output {
         (
-            self.0.to_proxy(),
-            self.1.to_proxy(),
-            self.2.to_proxy(),
-            self.3.to_proxy(),
-            self.4.to_proxy(),
-            self.5.to_proxy(),
-            self.6.to_proxy(),
+            self.0.to_proxy(s),
+            self.1.to_proxy(s),
+            self.2.to_proxy(s),
+            self.3.to_proxy(s),
+            self.4.to_proxy(s),
+            self.5.to_proxy(s),
+            self.6.to_proxy(s),
         )
     }
     const IS_ID: bool = T0::IS_ID && T1::IS_ID && T2::IS_ID && T3::IS_ID && T4::IS_ID
@@ -1069,16 +1092,16 @@ impl<
         T6::Output,
         T7::Output,
     );
-    fn to_proxy(self) -> Self::Output {
+    fn to_proxy(self, s: Sender) -> Self::Output {
         (
-            self.0.to_proxy(),
-            self.1.to_proxy(),
-            self.2.to_proxy(),
-            self.3.to_proxy(),
-            self.4.to_proxy(),
-            self.5.to_proxy(),
-            self.6.to_proxy(),
-            self.7.to_proxy(),
+            self.0.to_proxy(s),
+            self.1.to_proxy(s),
+            self.2.to_proxy(s),
+            self.3.to_proxy(s),
+            self.4.to_proxy(s),
+            self.5.to_proxy(s),
+            self.6.to_proxy(s),
+            self.7.to_proxy(s),
         )
     }
     const IS_ID: bool = T0::IS_ID && T1::IS_ID && T2::IS_ID && T3::IS_ID && T4::IS_ID
@@ -1236,17 +1259,17 @@ impl<
         T7::Output,
         T8::Output,
     );
-    fn to_proxy(self) -> Self::Output {
+    fn to_proxy(self, s: Sender) -> Self::Output {
         (
-            self.0.to_proxy(),
-            self.1.to_proxy(),
-            self.2.to_proxy(),
-            self.3.to_proxy(),
-            self.4.to_proxy(),
-            self.5.to_proxy(),
-            self.6.to_proxy(),
-            self.7.to_proxy(),
-            self.8.to_proxy(),
+            self.0.to_proxy(s),
+            self.1.to_proxy(s),
+            self.2.to_proxy(s),
+            self.3.to_proxy(s),
+            self.4.to_proxy(s),
+            self.5.to_proxy(s),
+            self.6.to_proxy(s),
+            self.7.to_proxy(s),
+            self.8.to_proxy(s),
         )
     }
     const IS_ID: bool = T0::IS_ID && T1::IS_ID && T2::IS_ID && T3::IS_ID && T4::IS_ID
@@ -1328,28 +1351,28 @@ impl<
 }
 impl Relate for exports::wrapped_test::host::types::Counter {
     const HAS: bool = true;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         let handle = __gamma::relate(
             &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             self.get::<test::host::types::Counter>().handle(),
             false,
             s,
             e.map(|e| e.unwrap_handle()).as_deref(),
-            __scope().as_deref(),
+            task,
         );
         Value::make_handle(handle.into())
     }
 }
 impl<'a> Relate for exports::wrapped_test::host::types::CounterBorrow<'a> {
     const HAS: bool = true;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         let handle = __gamma::relate(
             &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             self.get::<test::host::types::Counter>().handle(),
             true,
             s,
             e.map(|e| e.unwrap_handle()).as_deref(),
-            __scope().as_deref(),
+            task,
         );
         Value::make_handle(handle.into())
     }
@@ -1357,7 +1380,7 @@ impl<'a> Relate for exports::wrapped_test::host::types::CounterBorrow<'a> {
 impl Relate for test::host::types::Point {
     const HAS: bool = false || <i32 as Relate>::HAS || <i32 as Relate>::HAS
         || <::core::option::Option<String> as Relate>::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -1369,9 +1392,9 @@ impl Relate for test::host::types::Point {
             });
         let ty = Self::value_type();
         let fields = vec![
-            ("x", self.x.relate(s, __field(& fields, "x"))), ("y", self.y.relate(s,
-            __field(& fields, "y"))), ("label", self.label.relate(s, __field(& fields,
-            "label")))
+            ("x", self.x.relate(s, task, __field(& fields, "x"))), ("y", self.y.relate(s,
+            task, __field(& fields, "y"))), ("label", self.label.relate(s, task,
+            __field(& fields, "label")))
         ];
         Value::make_record(&ty, fields).unwrap()
     }
@@ -1380,7 +1403,7 @@ impl Relate for test::host::types::Shape {
     const HAS: bool = false || <u32 as Relate>::HAS
         || <test::host::types::Point as Relate>::HAS || <String as Relate>::HAS;
     #[allow(unused_variables)]
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -1393,15 +1416,15 @@ impl Relate for test::host::types::Shape {
         match self {
             Self::Circle(x) => {
                 let p = __case(&ev, "circle", true);
-                Value::make_variant(&ty, "circle", Some(x.relate(s, p)))
+                Value::make_variant(&ty, "circle", Some(x.relate(s, task, p)))
             }
             Self::Rect(x) => {
                 let p = __case(&ev, "rect", true);
-                Value::make_variant(&ty, "rect", Some(x.relate(s, p)))
+                Value::make_variant(&ty, "rect", Some(x.relate(s, task, p)))
             }
             Self::HttpError(x) => {
                 let p = __case(&ev, "HTTP-error", true);
-                Value::make_variant(&ty, "HTTP-error", Some(x.relate(s, p)))
+                Value::make_variant(&ty, "HTTP-error", Some(x.relate(s, task, p)))
             }
             Self::Empty => {
                 __case(&ev, "empty", false);
@@ -1414,7 +1437,7 @@ impl Relate for test::host::types::Shape {
 impl Relate for test::host::types::Color {
     const HAS: bool = false;
     #[allow(unused_variables)]
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -1444,28 +1467,28 @@ impl Relate for test::host::types::Color {
 impl Relate for test::host::types::Perms {}
 impl Relate for test::host::types::Counter {
     const HAS: bool = true;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         let handle = __gamma::relate(
             &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             self.handle(),
             false,
             s,
             e.map(|e| e.unwrap_handle()).as_deref(),
-            __scope().as_deref(),
+            task,
         );
         Value::make_handle(handle.into())
     }
 }
 impl<'a> Relate for &'a test::host::types::Counter {
     const HAS: bool = true;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         let handle = __gamma::relate(
             &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             self.handle(),
             true,
             s,
             e.map(|e| e.unwrap_handle()).as_deref(),
-            __scope().as_deref(),
+            task,
         );
         Value::make_handle(handle.into())
     }
@@ -1557,22 +1580,24 @@ trait Relate: ToValue {
     /// Whether a value of the type can contain a resource. Without one, the value is a
     /// leaf.
     const HAS: bool = false;
-    fn relate(&self, _s: Sender, e: Option<&Value>) -> Value {
+    /// `task` is the scope of the host's lends in the value: the task whose export
+    /// call it is an argument of, and `None` for any other value.
+    fn relate(&self, _s: Sender, _task: Option<&str>, e: Option<&Value>) -> Value {
         __leaf(self.to_value(), e)
     }
     /// Check: the guest sent `self`, and the trace has `expected`.
     #[allow(dead_code)]
     fn check(&self, expected: &Value) {
-        self.relate(Sender::Guest, Some(expected));
+        self.relate(Sender::Guest, None, Some(expected));
     }
-    /// Synth: `s` sent `self`; returns its trace form.
+    /// Synth: `s` sent `self`, in the scope `task`; returns its trace form.
     #[allow(dead_code)]
-    fn synth(&self, s: Sender) -> Value {
-        self.relate(s, None)
+    fn synth(&self, s: Sender, task: Option<&str>) -> Value {
+        self.relate(s, task, None)
     }
-    /// Elab: the host sends the trace's value `e`; makes it.
+    /// Elab: the host sends the trace's value `e`, in the scope `task`; makes it.
     #[allow(dead_code, unused_variables)]
-    fn elab(e: &Value) -> Self
+    fn elab(e: &Value, task: Option<&str>) -> Self
     where
         Self: Sized,
     {
@@ -1585,7 +1610,8 @@ trait Relate: ToValue {
 }
 macro_rules! impl_relate_leaf {
     ($($t:ty : $unwrap:ident),*) => {
-        $(impl Relate for $t { fn elab(e : & Value) -> Self { e. $unwrap ().into() } })*
+        $(impl Relate for $t { fn elab(e : & Value, _task : Option < & str >) -> Self { e
+        . $unwrap ().into() } })*
     };
 }
 impl_relate_leaf!(
@@ -1595,11 +1621,11 @@ impl_relate_leaf!(
 );
 impl<'a> Relate for &'a str {}
 impl<T: Relate + ValueTyped> Relate for Vec<T> {
-    fn elab(e: &Value) -> Self {
-        e.unwrap_list().map(|v| T::elab(&v)).collect()
+    fn elab(e: &Value, task: Option<&str>) -> Self {
+        e.unwrap_list().map(|v| T::elab(&v, task)).collect()
     }
     const HAS: bool = T::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -1611,24 +1637,24 @@ impl<T: Relate + ValueTyped> Relate for Vec<T> {
         let vals: Vec<Value> = self
             .iter()
             .enumerate()
-            .map(|(i, x)| x.relate(s, __item(&items, i)))
+            .map(|(i, x)| x.relate(s, task, __item(&items, i)))
             .collect();
         Value::make_list(&Self::value_type(), vals).unwrap()
     }
 }
 impl<T: Relate + ValueTyped> Relate for Option<T> {
-    fn elab(e: &Value) -> Self {
-        e.unwrap_option().map(|v| T::elab(&v))
+    fn elab(e: &Value, task: Option<&str>) -> Self {
+        e.unwrap_option().map(|v| T::elab(&v, task))
     }
     const HAS: bool = T::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
         let inner = e.map(|e| e.unwrap_option().map(|v| v.into_owned()));
         let val = match (self, &inner) {
-            (Some(x), None) => Some(x.relate(s, None)),
-            (Some(x), Some(Some(v))) => Some(x.relate(s, Some(v))),
+            (Some(x), None) => Some(x.relate(s, task, None)),
+            (Some(x), Some(Some(v))) => Some(x.relate(s, task, Some(v))),
             (None, None | Some(None)) => None,
             (Some(_), Some(None)) => {
                 __fail("expected none, the guest sent some".to_string())
@@ -1657,33 +1683,33 @@ fn __payload(v: Option<std::borrow::Cow<'_, Value>>) -> Value {
         .into_owned()
 }
 impl<T: Relate + ValueTyped, U: Relate + ValueTyped> Relate for Result<T, U> {
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         match e.unwrap_result() {
-            Ok(v) => Ok(T::elab(&__payload(v))),
-            Err(v) => Err(U::elab(&__payload(v))),
+            Ok(v) => Ok(T::elab(&__payload(v), task)),
+            Err(v) => Err(U::elab(&__payload(v), task)),
         }
     }
     const HAS: bool = T::HAS || U::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
         let val = match self {
-            Ok(x) => Ok(Some(x.relate(s, __result(e, true).as_ref()))),
-            Err(x) => Err(Some(x.relate(s, __result(e, false).as_ref()))),
+            Ok(x) => Ok(Some(x.relate(s, task, __result(e, true).as_ref()))),
+            Err(x) => Err(Some(x.relate(s, task, __result(e, false).as_ref()))),
         };
         Value::make_result(&Self::value_type(), val).unwrap()
     }
 }
 impl<U: Relate + ValueTyped> Relate for Result<(), U> {
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         match e.unwrap_result() {
             Ok(_) => Ok(()),
-            Err(v) => Err(U::elab(&__payload(v))),
+            Err(v) => Err(U::elab(&__payload(v), task)),
         }
     }
     const HAS: bool = U::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -1692,25 +1718,25 @@ impl<U: Relate + ValueTyped> Relate for Result<(), U> {
                 __result(e, true);
                 Ok(None)
             }
-            Err(x) => Err(Some(x.relate(s, __result(e, false).as_ref()))),
+            Err(x) => Err(Some(x.relate(s, task, __result(e, false).as_ref()))),
         };
         Value::make_result(&Self::value_type(), val).unwrap()
     }
 }
 impl<T: Relate + ValueTyped> Relate for Result<T, ()> {
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         match e.unwrap_result() {
-            Ok(v) => Ok(T::elab(&__payload(v))),
+            Ok(v) => Ok(T::elab(&__payload(v), task)),
             Err(_) => Err(()),
         }
     }
     const HAS: bool = T::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
         let val = match self {
-            Ok(x) => Ok(Some(x.relate(s, __result(e, true).as_ref()))),
+            Ok(x) => Ok(Some(x.relate(s, task, __result(e, true).as_ref()))),
             Err(()) => {
                 __result(e, false);
                 Err(None)
@@ -1720,20 +1746,20 @@ impl<T: Relate + ValueTyped> Relate for Result<T, ()> {
     }
 }
 impl Relate for Result<(), ()> {
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, _task: Option<&str>) -> Self {
         e.unwrap_result().map(drop).map_err(drop)
     }
 }
 impl<T0: Relate + ValueTyped> Relate for (T0,) {
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         let items: Vec<_> = e.unwrap_tuple().collect();
         if items.len() != 1usize {
             __fail(format!("expected {} items, the trace has {}", 1usize, items.len()));
         }
-        (T0::elab(&items[0usize]),)
+        (T0::elab(&items[0usize], task),)
     }
     const HAS: bool = false || T0::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -1742,20 +1768,20 @@ impl<T0: Relate + ValueTyped> Relate for (T0,) {
             1usize,
             |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
         );
-        let vals = vec![self.0.relate(s, __item(& items, 0usize))];
+        let vals = vec![self.0.relate(s, task, __item(& items, 0usize))];
         Value::make_tuple(&Self::value_type(), vals).unwrap()
     }
 }
 impl<T0: Relate + ValueTyped, T1: Relate + ValueTyped> Relate for (T0, T1) {
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         let items: Vec<_> = e.unwrap_tuple().collect();
         if items.len() != 2usize {
             __fail(format!("expected {} items, the trace has {}", 2usize, items.len()));
         }
-        (T0::elab(&items[0usize]), T1::elab(&items[1usize]))
+        (T0::elab(&items[0usize], task), T1::elab(&items[1usize], task))
     }
     const HAS: bool = false || T0::HAS || T1::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -1765,23 +1791,27 @@ impl<T0: Relate + ValueTyped, T1: Relate + ValueTyped> Relate for (T0, T1) {
             |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
         );
         let vals = vec![
-            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
-            1usize))
+            self.0.relate(s, task, __item(& items, 0usize)), self.1.relate(s, task,
+            __item(& items, 1usize))
         ];
         Value::make_tuple(&Self::value_type(), vals).unwrap()
     }
 }
 impl<T0: Relate + ValueTyped, T1: Relate + ValueTyped, T2: Relate + ValueTyped> Relate
 for (T0, T1, T2) {
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         let items: Vec<_> = e.unwrap_tuple().collect();
         if items.len() != 3usize {
             __fail(format!("expected {} items, the trace has {}", 3usize, items.len()));
         }
-        (T0::elab(&items[0usize]), T1::elab(&items[1usize]), T2::elab(&items[2usize]))
+        (
+            T0::elab(&items[0usize], task),
+            T1::elab(&items[1usize], task),
+            T2::elab(&items[2usize], task),
+        )
     }
     const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -1791,8 +1821,8 @@ for (T0, T1, T2) {
             |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
         );
         let vals = vec![
-            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
-            1usize)), self.2.relate(s, __item(& items, 2usize))
+            self.0.relate(s, task, __item(& items, 0usize)), self.1.relate(s, task,
+            __item(& items, 1usize)), self.2.relate(s, task, __item(& items, 2usize))
         ];
         Value::make_tuple(&Self::value_type(), vals).unwrap()
     }
@@ -1803,20 +1833,20 @@ impl<
     T2: Relate + ValueTyped,
     T3: Relate + ValueTyped,
 > Relate for (T0, T1, T2, T3) {
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         let items: Vec<_> = e.unwrap_tuple().collect();
         if items.len() != 4usize {
             __fail(format!("expected {} items, the trace has {}", 4usize, items.len()));
         }
         (
-            T0::elab(&items[0usize]),
-            T1::elab(&items[1usize]),
-            T2::elab(&items[2usize]),
-            T3::elab(&items[3usize]),
+            T0::elab(&items[0usize], task),
+            T1::elab(&items[1usize], task),
+            T2::elab(&items[2usize], task),
+            T3::elab(&items[3usize], task),
         )
     }
     const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS || T3::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -1826,9 +1856,9 @@ impl<
             |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
         );
         let vals = vec![
-            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
-            1usize)), self.2.relate(s, __item(& items, 2usize)), self.3.relate(s,
-            __item(& items, 3usize))
+            self.0.relate(s, task, __item(& items, 0usize)), self.1.relate(s, task,
+            __item(& items, 1usize)), self.2.relate(s, task, __item(& items, 2usize)),
+            self.3.relate(s, task, __item(& items, 3usize))
         ];
         Value::make_tuple(&Self::value_type(), vals).unwrap()
     }
@@ -1840,21 +1870,21 @@ impl<
     T3: Relate + ValueTyped,
     T4: Relate + ValueTyped,
 > Relate for (T0, T1, T2, T3, T4) {
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         let items: Vec<_> = e.unwrap_tuple().collect();
         if items.len() != 5usize {
             __fail(format!("expected {} items, the trace has {}", 5usize, items.len()));
         }
         (
-            T0::elab(&items[0usize]),
-            T1::elab(&items[1usize]),
-            T2::elab(&items[2usize]),
-            T3::elab(&items[3usize]),
-            T4::elab(&items[4usize]),
+            T0::elab(&items[0usize], task),
+            T1::elab(&items[1usize], task),
+            T2::elab(&items[2usize], task),
+            T3::elab(&items[3usize], task),
+            T4::elab(&items[4usize], task),
         )
     }
     const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS || T3::HAS || T4::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -1864,9 +1894,10 @@ impl<
             |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
         );
         let vals = vec![
-            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
-            1usize)), self.2.relate(s, __item(& items, 2usize)), self.3.relate(s,
-            __item(& items, 3usize)), self.4.relate(s, __item(& items, 4usize))
+            self.0.relate(s, task, __item(& items, 0usize)), self.1.relate(s, task,
+            __item(& items, 1usize)), self.2.relate(s, task, __item(& items, 2usize)),
+            self.3.relate(s, task, __item(& items, 3usize)), self.4.relate(s, task,
+            __item(& items, 4usize))
         ];
         Value::make_tuple(&Self::value_type(), vals).unwrap()
     }
@@ -1879,23 +1910,23 @@ impl<
     T4: Relate + ValueTyped,
     T5: Relate + ValueTyped,
 > Relate for (T0, T1, T2, T3, T4, T5) {
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         let items: Vec<_> = e.unwrap_tuple().collect();
         if items.len() != 6usize {
             __fail(format!("expected {} items, the trace has {}", 6usize, items.len()));
         }
         (
-            T0::elab(&items[0usize]),
-            T1::elab(&items[1usize]),
-            T2::elab(&items[2usize]),
-            T3::elab(&items[3usize]),
-            T4::elab(&items[4usize]),
-            T5::elab(&items[5usize]),
+            T0::elab(&items[0usize], task),
+            T1::elab(&items[1usize], task),
+            T2::elab(&items[2usize], task),
+            T3::elab(&items[3usize], task),
+            T4::elab(&items[4usize], task),
+            T5::elab(&items[5usize], task),
         )
     }
     const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS || T3::HAS || T4::HAS
         || T5::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -1905,10 +1936,10 @@ impl<
             |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
         );
         let vals = vec![
-            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
-            1usize)), self.2.relate(s, __item(& items, 2usize)), self.3.relate(s,
-            __item(& items, 3usize)), self.4.relate(s, __item(& items, 4usize)), self.5
-            .relate(s, __item(& items, 5usize))
+            self.0.relate(s, task, __item(& items, 0usize)), self.1.relate(s, task,
+            __item(& items, 1usize)), self.2.relate(s, task, __item(& items, 2usize)),
+            self.3.relate(s, task, __item(& items, 3usize)), self.4.relate(s, task,
+            __item(& items, 4usize)), self.5.relate(s, task, __item(& items, 5usize))
         ];
         Value::make_tuple(&Self::value_type(), vals).unwrap()
     }
@@ -1922,24 +1953,24 @@ impl<
     T5: Relate + ValueTyped,
     T6: Relate + ValueTyped,
 > Relate for (T0, T1, T2, T3, T4, T5, T6) {
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         let items: Vec<_> = e.unwrap_tuple().collect();
         if items.len() != 7usize {
             __fail(format!("expected {} items, the trace has {}", 7usize, items.len()));
         }
         (
-            T0::elab(&items[0usize]),
-            T1::elab(&items[1usize]),
-            T2::elab(&items[2usize]),
-            T3::elab(&items[3usize]),
-            T4::elab(&items[4usize]),
-            T5::elab(&items[5usize]),
-            T6::elab(&items[6usize]),
+            T0::elab(&items[0usize], task),
+            T1::elab(&items[1usize], task),
+            T2::elab(&items[2usize], task),
+            T3::elab(&items[3usize], task),
+            T4::elab(&items[4usize], task),
+            T5::elab(&items[5usize], task),
+            T6::elab(&items[6usize], task),
         )
     }
     const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS || T3::HAS || T4::HAS
         || T5::HAS || T6::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -1949,11 +1980,11 @@ impl<
             |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
         );
         let vals = vec![
-            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
-            1usize)), self.2.relate(s, __item(& items, 2usize)), self.3.relate(s,
-            __item(& items, 3usize)), self.4.relate(s, __item(& items, 4usize)), self.5
-            .relate(s, __item(& items, 5usize)), self.6.relate(s, __item(& items,
-            6usize))
+            self.0.relate(s, task, __item(& items, 0usize)), self.1.relate(s, task,
+            __item(& items, 1usize)), self.2.relate(s, task, __item(& items, 2usize)),
+            self.3.relate(s, task, __item(& items, 3usize)), self.4.relate(s, task,
+            __item(& items, 4usize)), self.5.relate(s, task, __item(& items, 5usize)),
+            self.6.relate(s, task, __item(& items, 6usize))
         ];
         Value::make_tuple(&Self::value_type(), vals).unwrap()
     }
@@ -1968,25 +1999,25 @@ impl<
     T6: Relate + ValueTyped,
     T7: Relate + ValueTyped,
 > Relate for (T0, T1, T2, T3, T4, T5, T6, T7) {
-    fn elab(e: &Value) -> Self {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
         let items: Vec<_> = e.unwrap_tuple().collect();
         if items.len() != 8usize {
             __fail(format!("expected {} items, the trace has {}", 8usize, items.len()));
         }
         (
-            T0::elab(&items[0usize]),
-            T1::elab(&items[1usize]),
-            T2::elab(&items[2usize]),
-            T3::elab(&items[3usize]),
-            T4::elab(&items[4usize]),
-            T5::elab(&items[5usize]),
-            T6::elab(&items[6usize]),
-            T7::elab(&items[7usize]),
+            T0::elab(&items[0usize], task),
+            T1::elab(&items[1usize], task),
+            T2::elab(&items[2usize], task),
+            T3::elab(&items[3usize], task),
+            T4::elab(&items[4usize], task),
+            T5::elab(&items[5usize], task),
+            T6::elab(&items[6usize], task),
+            T7::elab(&items[7usize], task),
         )
     }
     const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS || T3::HAS || T4::HAS
         || T5::HAS || T6::HAS || T7::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -1996,11 +2027,12 @@ impl<
             |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
         );
         let vals = vec![
-            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
-            1usize)), self.2.relate(s, __item(& items, 2usize)), self.3.relate(s,
-            __item(& items, 3usize)), self.4.relate(s, __item(& items, 4usize)), self.5
-            .relate(s, __item(& items, 5usize)), self.6.relate(s, __item(& items,
-            6usize)), self.7.relate(s, __item(& items, 7usize))
+            self.0.relate(s, task, __item(& items, 0usize)), self.1.relate(s, task,
+            __item(& items, 1usize)), self.2.relate(s, task, __item(& items, 2usize)),
+            self.3.relate(s, task, __item(& items, 3usize)), self.4.relate(s, task,
+            __item(& items, 4usize)), self.5.relate(s, task, __item(& items, 5usize)),
+            self.6.relate(s, task, __item(& items, 6usize)), self.7.relate(s, task,
+            __item(& items, 7usize))
         ];
         Value::make_tuple(&Self::value_type(), vals).unwrap()
     }

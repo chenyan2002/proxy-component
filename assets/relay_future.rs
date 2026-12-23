@@ -3,16 +3,16 @@
 use crate::bindings::wit_future::FuturePayload;
 use wit_bindgen::rt::async_support::{FutureReader, FutureVtable};
 
-/// Relays the future whose readable end `end` crosses the proxy now: returns the readable end
-/// to pass on in its place.
-pub(crate) fn future<T>(end: FutureReader<T>) -> FutureReader<T::Output>
+/// Relays the future whose readable end `end` `sender` sends now: returns the readable end to
+/// pass on in its place.
+pub(crate) fn future<T>(end: FutureReader<T>, sender: Sender) -> FutureReader<T::Output>
 where
     T: FuturePayload + ToProxy + Relate + ValueTyped,
     T::Output: FuturePayload,
 {
     let label = take_label(end.handle());
     let related = label.is_some();
-    let (end, label) = future_for(end, label, __sender());
+    let (end, label) = future_for(end, label, sender);
     if !related {
         put_label(end.handle(), label);
     }
@@ -31,23 +31,17 @@ where
     T: FuturePayload + ToProxy + Relate + ValueTyped,
     T::Output: FuturePayload,
 {
-    let kind = Kind::Future;
-    let label = label.unwrap_or_else(|| open(&kind, sender));
+    let label = label.unwrap_or_else(|| open(&Kind::Future, sender));
     let from = end.take_handle();
     let dst = <T::Output as FuturePayload>::VTABLE;
-    let pair = unsafe { (dst.new)() };
-    let (reader, to) = (pair as u32, (pair >> 32) as u32);
+    let (reader, to) = ends(unsafe { (dst.new)() });
     spawn(Box::new(FutureRelay::<T> {
-        side: Side {
-            label: label.clone(),
-            kind,
-            from_guest: matches!(sender, Sender::Guest),
-        },
+        side: Side::new(&label, sender),
         from,
         to,
         read: Buffer::new(T::VTABLE.layout, 1),
         write: Buffer::new(dst.layout, 1),
-        wave: Vec::new(),
+        values: Vec::new(),
         state: State::Read,
         _t: std::marker::PhantomData,
     }));
@@ -70,7 +64,8 @@ struct FutureRelay<T> {
     read: Buffer,
     /// The value, lowered for `to`.
     write: Buffer,
-    wave: Vec<Value>,
+    /// Its trace form, alone in a list.
+    values: Vec<Value>,
     state: State,
     _t: std::marker::PhantomData<T>,
 }
@@ -102,11 +97,11 @@ where
             self.state = State::Done;
             return;
         }
-        let value = unsafe { (self.src().lift)(self.read.at(self.src().layout, 0)) };
+        let value = unsafe { (self.src().lift)(self.read.at(0)) };
         let sender = self.side.sender();
-        self.wave = waves(std::slice::from_ref(&value), sender);
+        self.values = values(std::slice::from_ref(&value), sender);
         if self.side.from_guest {
-            let items = Some(list::<T>(&self.wave));
+            let items = Some(wave::<T>(&self.values));
             self.side.note(|end| Note::Done {
                 end,
                 count: 1,
@@ -114,16 +109,15 @@ where
                 result,
             });
         }
-        __set_sender(sender);
         let dst = self.dst();
-        unsafe { (dst.lower)(value.to_proxy(), self.write.at(dst.layout, 0)) };
+        unsafe { (dst.lower)(value.to_proxy(sender), self.write.at(0)) };
         self.state = State::Write;
     }
 
     /// The write to `to` ended with the result `result`.
     fn write_done(&mut self, result: u32) {
         let dst = self.dst();
-        let ptr = self.write.at(dst.layout, 0);
+        let ptr = self.write.at(0);
         if result == DROPPED {
             // The value is still ours.
             drop(unsafe { (dst.lift)(ptr) });
@@ -165,7 +159,7 @@ where
                     if self.side.from_guest {
                         self.side.note(|end| Note::Read { end, capacity: 1 });
                     }
-                    let ptr = self.read.at(self.src().layout, 0);
+                    let ptr = self.read.at(0);
                     let st = unsafe { (self.src().start_read)(self.from, ptr) };
                     if st == BLOCKED {
                         return Some(self.from);
@@ -174,11 +168,11 @@ where
                 }
                 State::Write => {
                     if !self.side.from_guest {
-                        let items = list::<T>(&self.wave);
+                        let items = wave::<T>(&self.values);
                         self.side.note(|end| Note::Write { end, items });
                     }
                     let dst = self.dst();
-                    let ptr = self.write.at(dst.layout, 0);
+                    let ptr = self.write.at(0);
                     let st = unsafe { (dst.start_write)(self.to, ptr) };
                     if st == BLOCKED {
                         return Some(self.to);

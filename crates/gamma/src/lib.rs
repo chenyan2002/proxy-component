@@ -41,12 +41,15 @@
 //! a borrow (see [`handle`] and [`split_handle`]).
 use std::fmt;
 
-/// Γ itself, its rules and its component glue: only what holds a run's bindings needs them. A
-/// crate that only passes Γ's types around, like the proxy runtime, leaves them out.
+/// Γ's component glue.
+#[cfg(feature = "logic")]
+mod component;
+/// Γ itself and its rules: only what holds a run's bindings needs them. A crate that only passes
+/// Γ's types around, like the proxy runtime, leaves them out.
 #[cfg(feature = "logic")]
 mod logic;
 #[cfg(feature = "logic")]
-pub use logic::*;
+pub use {component::*, logic::*};
 
 mod bindings {
     wit_bindgen::generate!({

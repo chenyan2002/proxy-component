@@ -1,8 +1,5 @@
-// The labels of the ends that cross a record's proxy, included as the start of `mod relay` in
-// either proxy of a record whose world has streams or futures (see `relay.rs`, which follows it in
-// the imports proxy alone).
-use super::*;
-use __gamma::{EndKind, Kind};
+// The labels of the ends that cross a record's proxy, included in `mod relay` of either proxy of a
+// record whose world has streams or futures (see `relay.rs`, which only the imports proxy has).
 use std::cell::RefCell;
 use std::collections::HashMap;
 

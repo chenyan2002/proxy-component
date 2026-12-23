@@ -1,12 +1,13 @@
-use anyhow::{Context, Result};
+//! The WIT and the bindings of components, and the names of the interfaces in them.
+use anyhow::{Context, Result, bail};
 use std::collections::HashMap;
 use std::path::Path;
 use wit_component::WitPrinter;
-use wit_parser::{Resolve, WorldId};
+use wit_parser::{Resolve, WorldId, WorldItem, WorldKey};
 
 // In record mode, the guest sees a copy of each imported package with its namespace
 // prefixed by `wrapped-` in WIT, which becomes `wrapped_` in the generated Rust modules
-// (see `crate::codegen::util::is_wrapped_module`).
+// (see `crate::codegen::util::is_wrapped`).
 const WRAPPED_WIT: &str = "wrapped-";
 /// `ns:pkg/iface` -> `wrapped-ns:pkg/iface`
 pub fn wrapped_name(name: &str) -> String {
@@ -15,6 +16,60 @@ pub fn wrapped_name(name: &str) -> String {
 /// `wrapped-ns:pkg/iface` -> `Some("ns:pkg/iface")`
 pub fn strip_wrapped(name: &str) -> Option<&str> {
     name.strip_prefix(WRAPPED_WIT)
+}
+
+// The tool's own interfaces.
+
+pub const DEBUG: &str = "proxy:util/debug";
+pub const DIALOG: &str = "proxy:util/dialog";
+/// Γ: the recorder's, or in a dialog the gamma component's.
+pub const GAMMA: &str = "proxy:util/gamma";
+/// How the generated components exchange resources and ends.
+pub const CONVERSION: &str = "proxy:conversion/conversion";
+/// The hooks a rewritten P3 guest imports from the imports component.
+pub const HOOKS: &str = "proxy:abi/hooks";
+/// What the exports component imports from the imports component's runtime: in a record, to
+/// report the host's calls and drops, and in a replay, to make the trace's.
+pub const EXPORT_RECORD: &str = "proxy:recorder/export-record@0.1.0";
+pub const EXPORT_REPLAY: &str = "proxy:recorder/export-replay@0.1.0";
+/// The types of the trace and of Γ. Only types, so no component exports them: the generated
+/// components' and the recorder's imports of them stay the composition's, which the host meets
+/// with nothing (Wasmtime checks no type of an instance import).
+pub const TRACE_TYPES: &str = "proxy:recorder/types@0.1.0";
+pub const GAMMA_TYPES: &str = "proxy:util/gamma-types";
+
+/// Whether the main component's import `name` is one of the tool's interfaces, which are linked
+/// as they are, not virtualized.
+pub fn is_tool_interface(name: &str) -> bool {
+    name.starts_with("proxy:util/") || name == HOOKS
+}
+
+/// Names of the interfaces in a world's imports or exports.
+pub fn interface_names<'r>(
+    resolve: &Resolve,
+    items: impl IntoIterator<Item = (&'r WorldKey, &'r WorldItem)>,
+) -> Result<Vec<String>> {
+    items
+        .into_iter()
+        .map(|(key, item)| match item {
+            WorldItem::Interface { .. } => Ok(resolve.name_world_key(key)),
+            _ => bail!(
+                "unsupported world item `{}`: only interfaces are supported",
+                resolve.name_world_key(key)
+            ),
+        })
+        .collect()
+}
+
+/// Interface imports of a built component. Reading them from the wasm
+/// accounts for unused imports being optimized away.
+pub fn import_names(file: &Path) -> Result<Vec<String>> {
+    use wit_parser::decoding::{DecodedWasm, decode};
+    let bytes = std::fs::read(file)?;
+    let DecodedWasm::Component(resolve, id) = decode(&bytes)? else {
+        bail!("{} is not a component", file.display());
+    };
+    interface_names(&resolve, &resolve.worlds[id].imports)
 }
 
 /// Extract WIT definitions from a wasm component and write them to `out_dir`.

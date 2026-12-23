@@ -1,8 +1,10 @@
 use clap::{Parser, ValueEnum};
 
-mod ast;
 mod codegen;
+mod compose;
 mod instrument;
+mod project;
+mod proxy_wit;
 mod traits;
 mod wit_util;
 
@@ -47,6 +49,22 @@ fn main() -> anyhow::Result<()> {
 }
 
 impl Mode {
+    /// Whether the generated components play the host, by mocks of its resources, rather than
+    /// forward to it. The match lists every mode, so that a new mode has to choose.
+    pub fn mocks_host(&self) -> bool {
+        match self {
+            Mode::Replay | Mode::Fuzz | Mode::Dialog => true,
+            Mode::Record => false,
+        }
+    }
+    /// Whether the imports component holds the runtime (see docs/p3-thin-abi.md), which records
+    /// or replays the trace.
+    pub fn has_runtime(&self) -> bool {
+        match self {
+            Mode::Record | Mode::Replay => true,
+            Mode::Fuzz | Mode::Dialog => false,
+        }
+    }
     /// The snapshot directory of the mode's generated sources.
     #[cfg(test)]
     fn to_str(&self) -> &str {

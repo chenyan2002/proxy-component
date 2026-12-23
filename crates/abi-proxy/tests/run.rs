@@ -3,7 +3,9 @@
 //! all to one [`Runtime`]. In a replay it calls the exports the trace has, and its imports
 //! answer from the trace.
 use abi_instrument::{INTERFACE, instrument};
-use abi_proxy::{Context, Error, Export, ExportEvent, Op, Runtime, Site};
+use abi_proxy::{
+    Context, Error, Export, ExportEvent, Mode, Op, Reader, Record, Replay, Runtime, Site, Writer,
+};
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
 use gamma::{EndKind, Gamma, Kind, Location, Slot};
@@ -19,122 +21,103 @@ use wasmtime::{Config, Engine, Result, Store};
 const OVERLAP: &str = include_str!("fixtures/overlap.wat");
 const CALL: &str = include_str!("../../abi-instrument/tests/fixtures/call.wat");
 
-/// Γ and the trace in-process: a record keeps its lines, for [`Local::take_lines`].
-struct Local {
-    gamma: Gamma,
-    trace: LocalTrace,
-}
+/// Γ in-process.
+struct LocalGamma(Gamma);
 
-enum LocalTrace {
-    Record(Vec<Line>),
-    Replay(Cursor),
-}
+/// A record's trace in-process: the lines written so far.
+struct Lines(Vec<Line>);
 
-impl Local {
-    fn record() -> Self {
-        Local {
-            gamma: Gamma::new(),
-            trace: LocalTrace::Record(Vec::new()),
-        }
-    }
-
-    fn replay(trace: Vec<Line>) -> Self {
-        Local {
-            gamma: Gamma::new(),
-            trace: LocalTrace::Replay(Cursor::new(trace)),
-        }
-    }
-
-    /// The lines recorded since the last call. None in a replay.
-    fn take_lines(&mut self) -> Vec<Line> {
-        match &mut self.trace {
-            LocalTrace::Record(lines) => std::mem::take(lines),
-            LocalTrace::Replay(_) => Vec::new(),
-        }
-    }
-
-    fn cursor(&self) -> &Cursor {
-        match &self.trace {
-            LocalTrace::Replay(cursor) => cursor,
-            LocalTrace::Record(_) => panic!("only a replay has a cursor"),
-        }
-    }
-}
+/// A replay's trace in-process.
+struct Trace(Cursor);
 
 fn gamma_err(e: gamma::Error) -> Error {
     Error(e.to_string())
 }
 
-impl Context for Local {
+impl Context for LocalGamma {
     fn open(
         &mut self,
         kind: Kind,
         label: Option<&str>,
         task: Option<&str>,
     ) -> Result<String, Error> {
-        self.gamma.open(kind, label, task).map_err(gamma_err)
+        self.0.open(kind, label, task).map_err(gamma_err)
     }
     fn attach(&mut self, label: &str, kind: Kind, location: Location) -> Result<(), Error> {
-        self.gamma.attach(label, &kind, location).map_err(gamma_err)
+        self.0.attach(label, &kind, location).map_err(gamma_err)
     }
     fn close(&mut self, label: &str, kind: Kind) -> Result<(), Error> {
-        self.gamma.close(label, &kind).map(drop).map_err(gamma_err)
+        self.0.close(label, &kind).map(drop).map_err(gamma_err)
     }
     fn label_of(&self, kind: Kind, location: Location) -> Option<String> {
-        self.gamma.label_of(&kind, location).map(str::to_string)
+        self.0.label_of(&kind, location).map(str::to_string)
     }
     fn ends_in_guest(&self, kind: Kind, end: EndKind) -> Vec<String> {
-        let labels = self.gamma.ends_in_guest(&kind, end);
+        let labels = self.0.ends_in_guest(&kind, end);
         labels.into_iter().map(str::to_string).collect()
     }
     fn end_scope(&mut self, task: &str) {
-        self.gamma.end_lends(task)
+        self.0.end_lends(task)
     }
     fn running(&self, slot: Slot) -> Option<(String, Option<String>)> {
-        let (task, thread) = self.gamma.running(slot)?;
+        let (task, thread) = self.0.running(slot)?;
         Some((task.to_string(), thread.map(str::to_string)))
     }
     fn has_task(&self) -> bool {
-        self.gamma.bindings().any(|(_, b)| b.kind == Kind::Task)
-    }
-    fn push(&mut self, line: Line) -> Result<(), Error> {
-        match &mut self.trace {
-            LocalTrace::Record(lines) => {
-                lines.push(line);
-                Ok(())
-            }
-            LocalTrace::Replay(cursor) => cursor.push(&line).map_err(Error),
-        }
-    }
-    fn next(&self) -> Option<Line> {
-        self.cursor().next().cloned()
-    }
-    fn next_of(&self, side: &Side) -> Option<Line> {
-        self.cursor().next_of(side).cloned()
-    }
-    fn pending(&self) -> Option<Line> {
-        self.cursor().pending().cloned()
-    }
-    fn finish(&self) -> Result<(), Error> {
-        match &self.trace {
-            LocalTrace::Replay(cursor) => cursor.finish().map_err(Error),
-            LocalTrace::Record(_) => Ok(()),
-        }
+        self.0.bindings().any(|(_, b)| b.kind == Kind::Task)
     }
 }
 
+impl Writer for Lines {
+    fn write(&mut self, line: Line) {
+        self.0.push(line)
+    }
+}
+
+impl Reader for Trace {
+    fn check(&mut self, line: Line) -> Result<(), Error> {
+        self.0.push(&line).map_err(Error)
+    }
+    fn next(&self) -> Option<Line> {
+        self.0.next().cloned()
+    }
+    fn next_of(&self, side: &Side) -> Option<Line> {
+        self.0.next_of(side).cloned()
+    }
+    fn pending(&self) -> Option<Line> {
+        self.0.pending().cloned()
+    }
+    fn finish(&self) -> Result<(), Error> {
+        self.0.finish().map_err(Error)
+    }
+}
+
+type Recording = Record<Lines>;
+type Replaying = Replay<Trace>;
+
 /// Records a run, in-process.
-fn record_runtime(sites: Vec<Site>) -> Runtime<Local> {
-    Runtime::new(sites, false, Local::record())
+fn record_runtime(sites: Vec<Site>) -> Runtime<LocalGamma, Recording> {
+    let mode = Record::new(Lines(Vec::new()));
+    Runtime::new(sites, LocalGamma(Gamma::new()), mode)
 }
 
 /// Replays `trace`, in-process.
-fn replay_runtime(sites: Vec<Site>, trace: Vec<Line>) -> Runtime<Local> {
-    Runtime::new(sites, true, Local::replay(trace))
+fn replay_runtime(sites: Vec<Site>, trace: Vec<Line>) -> Runtime<LocalGamma, Replaying> {
+    let mode = Replay::new(Trace(Cursor::new(trace)));
+    Runtime::new(sites, LocalGamma(Gamma::new()), mode)
 }
 
-struct Host {
-    rt: Runtime<Local>,
+/// The lines recorded since the last call.
+fn take_lines(rt: &mut Runtime<LocalGamma, Recording>) -> Vec<Line> {
+    std::mem::take(&mut rt.mode_mut().trace_mut().0)
+}
+
+/// A mode a store's data can hold.
+trait HostMode: Mode<LocalGamma> + Send + 'static {}
+impl<M: Mode<LocalGamma> + Send + 'static> HostMode for M {}
+
+struct Host<M: HostMode> {
+    rt: Runtime<LocalGamma, M>,
 }
 
 fn err(e: abi_proxy::Error) -> wasmtime::Error {
@@ -151,23 +134,23 @@ fn engine() -> Engine {
     Engine::new(&config).unwrap()
 }
 
-fn link_hooks(linker: &mut Linker<Host>) -> Result<()> {
+fn link_hooks<M: HostMode>(linker: &mut Linker<Host<M>>) -> Result<()> {
     let mut i = linker.instance(INTERFACE)?;
     i.func_wrap(
         "before",
-        |mut s: StoreContextMut<Host>, (site, t, a, b, c): (u32, u32, u32, u32, u32)| {
+        |mut s: StoreContextMut<Host<M>>, (site, t, a, b, c): (u32, u32, u32, u32, u32)| {
             s.data_mut().rt.before(site, t, a, b, c).map_err(err)
         },
     )?;
     i.func_wrap(
         "after",
-        |mut s: StoreContextMut<Host>, (site, t, a, b, c, r): (u32, u32, u32, u32, u32, u64)| {
+        |mut s: StoreContextMut<Host<M>>, (site, t, a, b, c, r): (u32, u32, u32, u32, u32, u64)| {
             s.data_mut().rt.after(site, t, a, b, c, r).map_err(err)
         },
     )?;
     i.func_wrap(
         "event",
-        |mut s: StoreContextMut<Host>,
+        |mut s: StoreContextMut<Host<M>>,
          (site, t, set, code, payload): (u32, u32, u32, u32, Vec<(u32, u32)>)| {
             s.data_mut()
                 .rt
@@ -193,10 +176,10 @@ async fn turns(mut n: u32) {
 }
 
 /// The imports proxy of `overlap.wat`: `get(x)` is `x * 10`, at once for x < 100.
-fn link_get(linker: &mut Linker<Host>) -> Result<()> {
+fn link_get(linker: &mut Linker<Host<Recording>>) -> Result<()> {
     linker
         .root()
-        .func_wrap_concurrent("get", |a: &Accessor<Host>, (x,): (u32,)| {
+        .func_wrap_concurrent("get", |a: &Accessor<Host<Recording>>, (x,): (u32,)| {
             Box::pin(async move {
                 let subtask = a
                     .with(|mut s| s.data_mut().rt.call("get".into(), vec![x.to_string()]))
@@ -213,13 +196,13 @@ fn link_get(linker: &mut Linker<Host>) -> Result<()> {
 }
 
 /// The imports proxy of `overlap.wat` in a replay: the trace answers `get`.
-fn replay_get(linker: &mut Linker<Host>) -> Result<()> {
+fn replay_get(linker: &mut Linker<Host<Replaying>>) -> Result<()> {
     linker
         .root()
-        .func_wrap_concurrent("get", |a: &Accessor<Host>, (x,): (u32,)| {
+        .func_wrap_concurrent("get", |a: &Accessor<Host<Replaying>>, (x,): (u32,)| {
             Box::pin(async move {
                 let (args, reply) = a
-                    .with(|mut s| s.data_mut().rt.replay_call("get".into()))
+                    .with(|mut s| s.data_mut().rt.call("get".into()))
                     .map_err(err)?;
                 if args != [x.to_string()] {
                     return Err(err(Error(format!(
@@ -249,11 +232,11 @@ fn instrumented(wat: &str) -> Result<(Vec<u8>, Vec<Site>)> {
     Ok((out.component, sites))
 }
 
-fn store(
+fn store<M: HostMode>(
     wat: &str,
-    link: impl Fn(&mut Linker<Host>) -> Result<()>,
-    rt: impl FnOnce(Vec<Site>) -> Runtime<Local>,
-) -> Result<(Store<Host>, Linker<Host>, Component)> {
+    link: impl Fn(&mut Linker<Host<M>>) -> Result<()>,
+    rt: impl FnOnce(Vec<Site>) -> Runtime<LocalGamma, M>,
+) -> Result<(Store<Host<M>>, Linker<Host<M>>, Component)> {
     let (component, sites) = instrumented(wat)?;
     let engine = engine();
     let component = Component::new(&engine, &component)?;
@@ -268,7 +251,7 @@ fn store(
 /// would. Returns the results and the trace.
 fn record(
     wat: &str,
-    link: impl Fn(&mut Linker<Host>) -> Result<()>,
+    link: impl Fn(&mut Linker<Host<Recording>>) -> Result<()>,
     calls: &[(&'static str, u32)],
 ) -> Result<(Vec<u32>, Vec<Line>)> {
     let (mut store, linker, component) = store(wat, link, record_runtime)?;
@@ -304,7 +287,7 @@ fn record(
             })
             .await?
     })?;
-    let lines = store.data_mut().rt.ctx_mut().take_lines();
+    let lines = take_lines(&mut store.data_mut().rt);
     Ok((results, lines))
 }
 
@@ -312,7 +295,11 @@ type Funcs = HashMap<String, TypedFunc<(u32,), (u32,)>>;
 type Boxed<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + 'a>>;
 
 /// The exports `trace` calls, all `func(x: u32) -> u32` here.
-fn exports(store: &mut Store<Host>, instance: Instance, trace: &[Line]) -> Result<Funcs> {
+fn exports(
+    store: &mut Store<Host<Replaying>>,
+    instance: Instance,
+    trace: &[Line],
+) -> Result<Funcs> {
     let mut funcs = Funcs::new();
     for line in trace {
         if let Event::Export(trace::ExportCall { method, .. }) = &line.event
@@ -325,7 +312,7 @@ fn exports(store: &mut Store<Host>, instance: Instance, trace: &[Line]) -> Resul
     Ok(funcs)
 }
 
-fn next_export(a: &Accessor<Host>) -> Boxed<'_, Option<Export>> {
+fn next_export(a: &Accessor<Host<Replaying>>) -> Boxed<'_, Option<Export>> {
     Box::pin(async move {
         let reply = a.with(|mut s| s.data_mut().rt.next_export()).map_err(err)?;
         match reply.get().await.map_err(err)? {
@@ -336,9 +323,9 @@ fn next_export(a: &Accessor<Host>) -> Boxed<'_, Option<Export>> {
     })
 }
 
-/// Calls `export`, the `n`th, and reports its result.
+/// Calls `export`, the `n`th, and checks its result.
 fn call<'a>(
-    a: &'a Accessor<Host>,
+    a: &'a Accessor<Host<Replaying>>,
     funcs: &Funcs,
     n: usize,
     export: Export,
@@ -347,19 +334,21 @@ fn call<'a>(
     Box::pin(async move {
         let x = export.args[0].parse()?;
         let (r,) = func.call_concurrent(a, (x,)).await?;
-        a.with(|mut s| {
-            s.data_mut()
-                .rt
-                .export_ret(&export.task, Some(r.to_string()), None)
-        })
-        .map_err(err)?;
+        if export.expected_ret != Some(r.to_string()) {
+            return Err(err(Error(format!(
+                "{} returned {r}, but the trace has {:?}",
+                export.method, export.expected_ret
+            ))));
+        }
+        a.with(|mut s| s.data_mut().rt.export_ret(&export.task))
+            .map_err(err)?;
         Ok((n, r))
     })
 }
 
 /// The exports proxy's loop: takes the next export as soon as the runtime gives it, and runs the
 /// calls concurrently. Returns their results, in the order of the calls.
-async fn drive(a: &Accessor<Host>, funcs: &Funcs) -> Result<Vec<u32>> {
+async fn drive(a: &Accessor<Host<Replaying>>, funcs: &Funcs) -> Result<Vec<u32>> {
     let mut results = Vec::new();
     let mut running = FuturesUnordered::new();
     let mut next = Some(next_export(a));
@@ -397,7 +386,7 @@ async fn drive(a: &Accessor<Host>, funcs: &Funcs) -> Result<Vec<u32>> {
 /// order of the calls.
 fn replay(
     wat: &str,
-    link: impl Fn(&mut Linker<Host>) -> Result<()>,
+    link: impl Fn(&mut Linker<Host<Replaying>>) -> Result<()>,
     trace: &[Line],
 ) -> Result<Vec<u32>> {
     let (mut store, linker, component) =
@@ -545,7 +534,8 @@ fn a_replay_checks_the_export_s_result() -> Result<()> {
     let trace = tampered(|t| t.replace(r#""ret":"1010""#, r#""ret":"1011""#))?;
     let e = replay_error(&trace);
     assert!(
-        e.contains(r##"the trace has {"side":{"Host":"#task-1"},"ExportRet":{"ret":"1020","time":null}}, but the run has {"side":{"Host":"#task-1"},"ExportRet":{"ret":"1021","time":null}}"##),
+        // The runtime gives the trace's result, and the proxy checks the guest's.
+        e.contains(r#"run returned 1021, but the trace has Some("1020")"#),
         "{e}"
     );
     Ok(())
@@ -616,7 +606,7 @@ mod runtime {
     const WAIT_SITE: u32 = 2;
 
     /// An export `run` that calls `get`, and waits.
-    fn recorder() -> Runtime<Local> {
+    fn recorder() -> Runtime<LocalGamma, Recording> {
         record_runtime(vec![
             site("lift", &["run"]),
             site("lower", &["get"]),
@@ -653,7 +643,7 @@ mod runtime {
         // A poll finds a future's read complete: its `Ready` alone.
         r.event(2, 1, 9, 4, (5, 0)).unwrap();
         assert_eq!(
-            json(r.ctx_mut().take_lines())[1..],
+            json(take_lines(&mut r))[1..],
             [
                 r##"{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"@0:2","event":{"StreamRead":{"count":3,"result":"Completed"}}}}"##,
                 r##"{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"@0:2","event":{"StreamRead":{"count":1,"result":"Dropped"}}}}"##,
@@ -684,7 +674,7 @@ mod runtime {
         r.after(LIFT, 1, 0, 0, 0, EXIT).unwrap();
         r.export_ret(&task, None, None).unwrap();
         assert_eq!(
-            json(r.ctx_mut().take_lines())[3..],
+            json(take_lines(&mut r))[3..],
             [
                 r##"{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"#subtask-1","event":{"Subtask":{"ret":"10","time":null}}}}"##,
                 r##"{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"#subtask-2","event":{"Subtask":{"ret":"20","time":null}}}}"##,
@@ -693,7 +683,7 @@ mod runtime {
             ]
         );
         // Everything is closed, and the handles and the thread are free.
-        assert_eq!(r.ctx().gamma.bindings().count(), 0);
+        assert_eq!(r.ctx().0.bindings().count(), 0);
     }
 
     #[test]
@@ -709,7 +699,7 @@ mod runtime {
             r.ret(&sub, Some(value.into()), None).unwrap();
             r.event(WAIT_SITE, 1, 9, EVENT_SUBTASK, (3, RETURNED))
                 .unwrap();
-            let delivered = r.ctx_mut().take_lines().pop().unwrap();
+            let delivered = take_lines(&mut r).pop().unwrap();
             let source = format!("#subtask-{}", i + 1);
             assert_eq!(
                 delivered.event,
