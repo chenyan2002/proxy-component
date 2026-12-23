@@ -532,10 +532,10 @@ impl<'a> ToRust<exports::test::host::types::CounterBorrow<'a>> for Value {
 use wasm_wave::{
     wasm::WasmValue, value::{Value, Type, convert::{ToRust, ToValue, ValueTyped}},
 };
-use std::{alloc::Layout, cell::RefCell};
+use std::cell::RefCell;
 #[allow(dead_code)]
 struct ScopedAlloc {
-    ptrs: Vec<(*mut u8, Layout, fn(*mut u8))>,
+    ptrs: Vec<(*mut u8, fn(*mut u8))>,
 }
 thread_local! {
     static SCOPED_ALLOC : RefCell < ScopedAlloc > = RefCell::new(ScopedAlloc::new());
@@ -546,16 +546,15 @@ impl ScopedAlloc {
         Self { ptrs: Vec::new() }
     }
     fn alloc<T>(&mut self, value: T) -> &'static T {
-        let boxed = Box::new(value);
-        let ptr = Box::into_raw(boxed);
+        let ptr = Box::into_raw(Box::new(value));
         fn drop_ptr<T>(ptr: *mut u8) {
             drop(unsafe { Box::from_raw(ptr as *mut T) });
         }
-        self.ptrs.push((ptr as *mut u8, Layout::new::<T>(), drop_ptr::<T>));
+        self.ptrs.push((ptr as *mut u8, drop_ptr::<T>));
         unsafe { &*ptr }
     }
     fn clear(&mut self) {
-        for (ptr, _layout, drop_fn) in self.ptrs.drain(..) {
+        for (ptr, drop_fn) in self.ptrs.drain(..) {
             drop_fn(ptr);
         }
     }

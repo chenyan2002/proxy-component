@@ -1,3 +1,4 @@
+//! The Rust names and types of the bindings.
 use syn::{FnArg, Ident, Signature, Type, parse_quote, visit_mut::VisitMut};
 pub struct FullTypePath<'a> {
     pub module_path: &'a [String],
@@ -121,17 +122,43 @@ pub fn get_owned_type(ty: &Type) -> Option<Type> {
     }
 }
 
+/// Whether the generated component imports the interface of the Rust module `module_path`,
+/// rather than exporting it.
+pub fn is_imported(module_path: &[String]) -> bool {
+    module_path[0] != "exports"
+}
+/// Whether the Rust module `module_path` is of one of the tool's own interfaces, e.g.
+/// `proxy:util/gamma` or an exported `proxy:recorder/start`, rather than the main component's.
+pub fn is_tool_module(module_path: &[String]) -> bool {
+    module_path[!is_imported(module_path) as usize] == "proxy"
+}
+
 // In record mode, the guest sees a copy of each imported package with its namespace
 // prefixed by `wrapped-` in WIT (see `crate::wit_util::WRAPPED_WIT`), which becomes
 // `wrapped_` in the generated Rust modules.
 const WRAPPED_RUST: &str = "wrapped_";
-pub fn is_wrapped_module(module: &str) -> bool {
-    module.starts_with(WRAPPED_RUST)
+/// Whether the Rust module `module_path` is of the guest's copy of an interface.
+pub fn is_wrapped(module_path: &[String]) -> bool {
+    module_path[!is_imported(module_path) as usize].starts_with(WRAPPED_RUST)
 }
 /// Maps a Rust module name between its host and wrapped copy.
-pub fn toggle_wrapped_module(module: &str) -> String {
+fn toggle_wrapped_module(module: &str) -> String {
     match module.strip_prefix(WRAPPED_RUST) {
         Some(name) => name.to_string(),
         None => format!("{WRAPPED_RUST}{module}"),
     }
+}
+/// The Rust module on the other side of the proxy from `module_path`: an exported interface's
+/// implementation calls the imported one, in record mode the other copy of it.
+pub fn get_proxy_path(module_path: &[String]) -> Vec<String> {
+    let [namespace, rest @ ..] = &module_path[!is_imported(module_path) as usize..] else {
+        unreachable!()
+    };
+    let mut res = Vec::new();
+    if is_imported(module_path) {
+        res.push("exports".to_string());
+    }
+    res.push(toggle_wrapped_module(namespace));
+    res.extend_from_slice(rest);
+    res
 }

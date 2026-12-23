@@ -1,10 +1,12 @@
-use crate::codegen::State;
-use crate::codegen::util::make_path;
+//! `ToProxy`, in a record: converts a value between the types of the two sides of the proxy, the
+//! host's and the guest's.
+use crate::codegen::util::{get_proxy_path, is_imported, make_path};
 use crate::codegen::wit::WitType;
-use crate::traits::Trait;
+use crate::codegen::{ItemFlag, State};
+use crate::traits::{Trait, borrow_type, fields, payload};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
-use syn::{File, Item, ItemEnum, ItemStruct, parse_quote};
+use syn::{File, Generics, Ident, Item, ItemEnum, ItemStruct, parse_quote};
 
 pub struct ProxyTrait<'a> {
     state: &'a State,
@@ -22,195 +24,79 @@ impl Trait for ProxyTrait<'_> {
         resource: &ItemStruct,
         _wit: &WitType,
     ) -> Vec<Item> {
-        let mut res = Vec::new();
-        let resource_path = make_path(module_path, &resource.ident.to_string());
-        let output_path = self.get_proxy_path(module_path);
-        let output_owned = make_path(&output_path, &resource.ident.to_string());
-        let in_import = module_path[0] != "exports";
-        if in_import {
-            let is_import_only = output_path[0] != "exports";
-            if is_import_only {
-                let call = self
-                    .state
-                    .conversion_func(&output_path, &resource.ident.to_string());
-                let output_path = make_path(&output_path, &resource.ident.to_string());
-                res.push(parse_quote! {
-                    impl ToProxy for #resource_path {
-                        type Output = #output_path;
-                        fn to_proxy(self) -> Self::Output {
-                            proxy::conversion::conversion::#call(self)
-                        }
-                    }
-                });
-                res.push(parse_quote! {
-                    impl<'a> ToProxy for &'a #resource_path {
-                        type Output = &'a #output_path;
-                        fn to_proxy(self) -> Self::Output {
-                            unreachable!()
-                        }
-                    }
-                });
-            } else {
-                let export_borrow =
-                    make_path(&output_path, &format!("{}Borrow<'a>", &resource.ident));
-                res.push(parse_quote! {
-                impl ToProxy for #resource_path {
-                  type Output = #output_owned;
-                  fn to_proxy(self) -> Self::Output {
-                    Self::Output::new(self)
-                  }
-                }});
-                res.push(parse_quote! {
-                impl<'a> ToProxy for &'a #resource_path {
-                  type Output = #export_borrow;
-                  fn to_proxy(self) -> Self::Output {
-                    unsafe { Self::Output::lift(self as *const _ as *const u8) }
-                  }
-                }});
-            }
+        let name = resource.ident.to_string();
+        let own = make_path(module_path, &name);
+        let borrow = borrow_type(module_path, &resource.ident);
+        let output_path = self.output_path(module_path);
+        let output = make_path(&output_path, &name);
+        let output_borrow = borrow_type(&output_path, &resource.ident);
+        // How each converts: the resource, and a borrow of it.
+        let (convert, convert_borrow) = if !is_imported(module_path) {
+            // Exported: its representation is the other one.
+            (
+                quote! { self.into_inner() },
+                quote! {
+                    type T = #output;
+                    self.get::<T>()
+                },
+            )
+        } else if !is_imported(&output_path) {
+            // Imported, to export: a new one, which wraps this one.
+            (
+                quote! { Self::Output::new(self) },
+                quote! { unsafe { Self::Output::lift(self as *const _ as *const u8) } },
+            )
         } else {
-            let export_borrow = make_path(module_path, &format!("{}Borrow<'a>", &resource.ident));
-            res.push(parse_quote! {
-                impl ToProxy for #resource_path {
-                    type Output = #output_owned;
-                    fn to_proxy(self) -> Self::Output {
-                        self.into_inner()
-                    }
-                }
-            });
-            res.push(parse_quote! {
-                impl<'a> ToProxy for #export_borrow {
-                    type Output = &'a #output_owned;
-                    fn to_proxy(self) -> Self::Output {
-                        type T = #output_owned;
-                        // only possible after wit-bindgen 0.48
-                        self.get::<T>()
-                    }
-                }
-            });
-        }
-        res
-    }
-    fn struct_trait(
-        &self,
-        module_path: &[String],
-        struct_item: &ItemStruct,
-        _wit: &WitType,
-    ) -> Vec<Item> {
-        let mut res = Vec::new();
-        let name = struct_item.ident.to_string();
-        let struct_name = make_path(module_path, &name);
-        let (impl_generics, ty_generics, where_clause) = struct_item.generics.split_for_impl();
-        let output_path = self.get_proxy_path(module_path);
-        if !self.state.has_type_def(&output_path, &name) {
-            let identity_cast = identity_cast();
-            return vec![parse_quote! {
-                impl #impl_generics ToProxy for #struct_name #ty_generics #where_clause {
-                    type Output = #struct_name #ty_generics;
-                    fn to_proxy(self) -> Self::Output {
-                        self
-                    }
-                    #identity_cast
-                }
-            }];
-        }
-        let output_path = make_path(&output_path, &name);
-        let fields = match &struct_item.fields {
-            syn::Fields::Unit => quote! { Self::Output },
-            syn::Fields::Named(fields) => {
-                let field_names = fields.named.iter().map(|f| &f.ident);
-                quote! { Self::Output { #(#field_names: self.#field_names.to_proxy()),* } }
-            }
-            syn::Fields::Unnamed(_) => unreachable!(),
+            // The exports component imports both: the imports component converts it.
+            let func = self.state.resource_type(&output_path, &name).conversion;
+            let func = func.expect("a host resource has a conversion function");
+            (
+                quote! { proxy::conversion::conversion::#func(self) },
+                quote! { unreachable!() },
+            )
         };
-        res.push(parse_quote! {
-            impl #impl_generics ToProxy for #struct_name #ty_generics #where_clause {
-                type Output = #output_path #ty_generics;
-                fn to_proxy(self) -> Self::Output {
-                    #fields
-                }
-            }
-        });
-        res
-    }
-    fn enum_trait(
-        &self,
-        module_path: &[String],
-        enum_item: &ItemEnum,
-        _wit: &WitType,
-    ) -> Vec<Item> {
-        let mut res = Vec::new();
-        let name = enum_item.ident.to_string();
-        let enum_name = make_path(module_path, &name);
-        let (impl_generics, ty_generics, where_clause) = enum_item.generics.split_for_impl();
-        let output_path = self.get_proxy_path(module_path);
-        if !self.state.has_type_def(&output_path, &name) {
-            let identity_cast = identity_cast();
-            return vec![parse_quote! {
-                impl #impl_generics ToProxy for #enum_name #ty_generics #where_clause {
-                    type Output = #enum_name #ty_generics;
+        vec![
+            parse_quote! {
+                impl ToProxy for #own {
+                    type Output = #output;
                     fn to_proxy(self) -> Self::Output {
-                        self
-                    }
-                    #identity_cast
-                }
-            }];
-        }
-        let output_path = make_path(&output_path, &name);
-        let match_arms = enum_item.variants.iter().map(|variant| {
-            let tag = &variant.ident;
-            match &variant.fields {
-                syn::Fields::Unit => quote! { Self::#tag => Self::Output::#tag },
-                syn::Fields::Unnamed(_) => {
-                    quote! { Self::#tag(e) => Self::Output::#tag(e.to_proxy()) }
-                }
-                syn::Fields::Named(_) => unreachable!(),
-            }
-        });
-        res.push(parse_quote! {
-            impl #impl_generics ToProxy for #enum_name #ty_generics #where_clause {
-                type Output = #output_path #ty_generics;
-                fn to_proxy(self) -> Self::Output {
-                    match self {
-                        #(#match_arms),*
+                        #convert
                     }
                 }
-            }
-        });
-        res
-    }
-    fn flag_trait(
-        &self,
-        module_path: &[String],
-        item: &crate::codegen::ItemFlag,
-        _wit: &WitType,
-    ) -> Vec<Item> {
-        let mut res = Vec::new();
-        let name = item.name.to_string();
-        let flag_name = make_path(module_path, &name);
-        let output_path = self.get_proxy_path(module_path);
-        if !self.state.has_type_def(&output_path, &name) {
-            let identity_cast = identity_cast();
-            return vec![parse_quote! {
-                impl ToProxy for #flag_name {
-                    type Output = #flag_name;
+            },
+            parse_quote! {
+                impl<'a> ToProxy for #borrow {
+                    type Output = #output_borrow;
                     fn to_proxy(self) -> Self::Output {
-                        self
+                        #convert_borrow
                     }
-                    #identity_cast
                 }
-            }];
-        }
-        let output_path = make_path(&output_path, &name);
-        res.push(parse_quote! {
-            impl ToProxy for #flag_name {
-                type Output = #output_path;
-                fn to_proxy(self) -> Self::Output {
-                    Self::Output::from_bits_retain(self.bits())
-                }
+            },
+        ]
+    }
+    fn struct_trait(&self, module_path: &[String], item: &ItemStruct, _wit: &WitType) -> Vec<Item> {
+        let (field_names, _) = fields(item);
+        let convert = if field_names.is_empty() {
+            quote! { Self::Output }
+        } else {
+            quote! { Self::Output { #(#field_names: self.#field_names.to_proxy()),* } }
+        };
+        vec![self.to_proxy(module_path, &item.ident, &item.generics, convert)]
+    }
+    fn enum_trait(&self, module_path: &[String], item: &ItemEnum, _wit: &WitType) -> Vec<Item> {
+        let arms = item.variants.iter().map(|case| {
+            let tag = &case.ident;
+            match payload(case) {
+                None => quote! { Self::#tag => Self::Output::#tag },
+                Some(_) => quote! { Self::#tag(e) => Self::Output::#tag(e.to_proxy()) },
             }
         });
-        res
+        let convert = quote! { match self { #(#arms),* } };
+        vec![self.to_proxy(module_path, &item.ident, &item.generics, convert)]
+    }
+    fn flag_trait(&self, module_path: &[String], item: &ItemFlag, _wit: &WitType) -> Vec<Item> {
+        let convert = quote! { Self::Output::from_bits_retain(self.bits()) };
+        vec![self.to_proxy(module_path, &item.name, &Generics::default(), convert)]
     }
     fn trait_defs(&self) -> Vec<Item> {
         let identity_cast = identity_cast();
@@ -428,17 +314,43 @@ fn tuple_trait(n: usize) -> Vec<Item> {
     res
 }
 impl ProxyTrait<'_> {
-    fn get_proxy_path(&self, src_path: &[String]) -> Vec<String> {
-        let from_export = src_path[0] == "exports";
-        let mut res = crate::codegen::get_proxy_path(src_path);
-        if from_export {
-            assert!(self.state.module_paths.contains(&res));
-        } else if !self.state.module_paths.contains(&res) {
-            res.remove(0);
-            assert!(self.state.module_paths.contains(&res));
+    /// `ToProxy` of the type `name` of `module_path`, which has no resources of its own:
+    /// `convert` makes the one of the other side's module. If that has none, because both sides
+    /// share the type, it is the identity.
+    fn to_proxy(
+        &self,
+        module_path: &[String],
+        name: &Ident,
+        generics: &Generics,
+        convert: TokenStream,
+    ) -> Item {
+        let name = name.to_string();
+        let ty = make_path(module_path, &name);
+        let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
+        let output_path = self.output_path(module_path);
+        let (output, convert, cast) = if self.state.has_type_def(&output_path, &name) {
+            (make_path(&output_path, &name), convert, None)
         } else {
-            assert!(self.state.module_paths.contains(&res));
+            (ty.clone(), quote! { self }, Some(identity_cast()))
         };
+        parse_quote! {
+            impl #impl_generics ToProxy for #ty #ty_generics #where_clause {
+                type Output = #output #ty_generics;
+                fn to_proxy(self) -> Self::Output {
+                    #convert
+                }
+                #cast
+            }
+        }
+    }
+    /// The module `ToProxy` converts the types of `module_path` to. The exports component imports
+    /// both copies of a host interface, so there it is an imported one too.
+    fn output_path(&self, module_path: &[String]) -> Vec<String> {
+        let mut res = get_proxy_path(module_path);
+        if is_imported(module_path) && !self.state.module_paths.contains(&res) {
+            res.remove(0);
+        }
+        assert!(self.state.module_paths.contains(&res));
         res
     }
 }

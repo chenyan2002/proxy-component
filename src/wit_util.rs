@@ -1,13 +1,13 @@
-use anyhow::{Context, Result};
-use std::borrow::Cow;
+//! The WIT and the bindings of components, and the names of the interfaces in them.
+use anyhow::{Context, Result, bail};
 use std::collections::HashMap;
 use std::path::Path;
 use wit_component::WitPrinter;
-use wit_parser::{Resolve, WorldId};
+use wit_parser::{Resolve, WorldId, WorldItem, WorldKey};
 
 // In record mode, the guest sees a copy of each imported package with its namespace
 // prefixed by `wrapped-` in WIT, which becomes `wrapped_` in the generated Rust modules
-// (see `crate::codegen::util::is_wrapped_module`).
+// (see `crate::codegen::util::is_wrapped`).
 const WRAPPED_WIT: &str = "wrapped-";
 /// `ns:pkg/iface` -> `wrapped-ns:pkg/iface`
 pub fn wrapped_name(name: &str) -> String {
@@ -18,64 +18,46 @@ pub fn strip_wrapped(name: &str) -> Option<&str> {
     name.strip_prefix(WRAPPED_WIT)
 }
 
-// utils for WIT names
-pub fn ident(name: &str) -> Cow<'_, str> {
-    if is_keyword(name) {
-        Cow::Owned(format!("%{name}"))
-    } else {
-        Cow::Borrowed(name)
-    }
+// The tool's own interfaces.
+
+pub const DEBUG: &str = "proxy:util/debug";
+pub const DIALOG: &str = "proxy:util/dialog";
+/// Γ: the bundled recorder's, or without one the gamma component's.
+pub const GAMMA: &str = "proxy:util/gamma";
+/// How the generated components exchange resources.
+pub const CONVERSION: &str = "proxy:conversion/conversion";
+/// Whether the main component's import `name` is one of the tool's interfaces, which are linked
+/// as they are, not virtualized.
+pub fn is_tool_interface(name: &str) -> bool {
+    name.starts_with("proxy:util/")
 }
-// from https://docs.rs/wit-component/latest/src/wit_component/printing.rs.html#155-192
-fn is_keyword(name: &str) -> bool {
-    matches!(
-        name,
-        "use"
-            | "type"
-            | "func"
-            | "u8"
-            | "u16"
-            | "u32"
-            | "u64"
-            | "s8"
-            | "s16"
-            | "s32"
-            | "s64"
-            | "f32"
-            | "f64"
-            | "float32"
-            | "float64"
-            | "char"
-            | "resource"
-            | "record"
-            | "flags"
-            | "variant"
-            | "enum"
-            | "bool"
-            | "string"
-            | "option"
-            | "result"
-            | "future"
-            | "stream"
-            | "list"
-            | "own"
-            | "borrow"
-            | "_"
-            | "as"
-            | "from"
-            | "static"
-            | "interface"
-            | "tuple"
-            | "world"
-            | "import"
-            | "export"
-            | "package"
-            | "with"
-            | "include"
-            | "constructor"
-            | "error-context"
-            | "async"
-    )
+
+/// Names of the interfaces in a world's imports or exports.
+pub fn interface_names<'r>(
+    resolve: &Resolve,
+    items: impl IntoIterator<Item = (&'r WorldKey, &'r WorldItem)>,
+) -> Result<Vec<String>> {
+    items
+        .into_iter()
+        .map(|(key, item)| match item {
+            WorldItem::Interface { .. } => Ok(resolve.name_world_key(key)),
+            _ => bail!(
+                "unsupported world item `{}`: only interfaces are supported",
+                resolve.name_world_key(key)
+            ),
+        })
+        .collect()
+}
+
+/// Interface imports of a built component. Reading them from the wasm
+/// accounts for unused imports being optimized away.
+pub fn import_names(file: &Path) -> Result<Vec<String>> {
+    use wit_parser::decoding::{DecodedWasm, decode};
+    let bytes = std::fs::read(file)?;
+    let DecodedWasm::Component(resolve, id) = decode(&bytes)? else {
+        bail!("{} is not a component", file.display());
+    };
+    interface_names(&resolve, &resolve.worlds[id].imports)
 }
 
 /// Extract WIT definitions from a wasm component and write them to `out_dir`.

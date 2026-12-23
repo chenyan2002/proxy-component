@@ -1,7 +1,7 @@
 //! Fuzz and dialog play the host with values they choose: in trace form first, then elaborated
 //! with `ToRust`, as replay does (see `docs/replay-labels.md`). Both write their session through
 //! `proxy:recorder/record`, so that it is a trace replay can check.
-use super::util::{ResourceFuncKind, extract_arg_info, get_return_type};
+use super::util::{extract_arg_info, get_return_type};
 use super::{ExportFunc, State};
 use crate::traits::resource;
 use proc_macro2::TokenStream;
@@ -18,8 +18,8 @@ impl State {
     ) -> TokenStream {
         let wit_func = self.expect_wit_func(module_path, resource, &sig.ident);
         let args = extract_arg_info(sig);
-        let synth_self = if matches!(wit_func.kind, Some(ResourceFuncKind::Method)) {
-            let ty = self.resource_ty(module_path, resource.unwrap());
+        let synth_self = if wit_func.is_method() {
+            let ty = resource::ty(&self.resource_type(module_path, resource.unwrap()));
             quote! {
                 let __h = proxy::util::gamma::relate(&#ty, self.id, true, Sender::Guest, None);
                 __params.push(format!("#{__h}"));
@@ -52,16 +52,18 @@ impl State {
         let ret = match get_return_type(&sig.output) {
             Some(ret_ty) => {
                 // A constructor's result is a fresh mock, which needs nothing chosen.
-                let (gen_w, elab) = match wit_func.constructor_resource() {
-                    Some(_) => {
-                        let wit = resource::wit_type(self, module_path, resource.unwrap());
-                        let ty = resource::ty(&wit);
-                        (
-                            quote! { Value::make_handle(proxy::util::gamma::choices(&#ty, false, &[]).remove(0).into()) },
-                            resource::elab_constructor(&wit, quote! { &__w.unwrap_handle() }),
-                        )
-                    }
-                    None => (gen_ret(&ret_ty, display_name), quote! { __w.to_rust() }),
+                let (gen_w, elab) = if wit_func.is_constructor() {
+                    let wit = self.resource_type(module_path, resource.unwrap());
+                    let ty = resource::ty(&wit);
+                    (
+                        quote! { Value::make_handle(proxy::util::gamma::choices(&#ty, false, &[]).remove(0).into()) },
+                        resource::elab_constructor(&wit, quote! { &__w.unwrap_handle() }),
+                    )
+                } else {
+                    (
+                        gen_ret(&ret_ty, display_name),
+                        quote! { __w.to_rust() },
+                    )
                 };
                 quote! {
                     let __w: Value = #gen_w;

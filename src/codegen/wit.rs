@@ -22,8 +22,6 @@ pub struct WitFunc {
     /// The name traces use, e.g. `ns:pkg/iface@0.1.0.func`, `ns:pkg/iface/res@0.1.0.func` for a
     /// method or static function, or `new ns:pkg/iface/res@0.1.0` for a constructor
     pub display_name: String,
-    /// The WIT name of the resource of a constructor, method or static function
-    pub resource: Option<String>,
     /// The WIT types of the parameters, without a method's `self`, e.g. `list<u8>`
     pub params: Vec<String>,
     /// Whether each parameter, without a method's `self`, is a borrow handle itself, e.g.
@@ -35,14 +33,13 @@ pub struct WitFunc {
     pub result_owns: bool,
 }
 impl WitFunc {
-    /// In virtualized components, constructors return `Self`, i.e. `MockedResource`, so
-    /// type-directed traits like `Dialog` or `Arbitrary` cannot recover the resource name.
-    /// Returns the name to patch into the `MockedResource`, if this is a constructor.
-    pub fn constructor_resource(&self) -> Option<&str> {
-        match self.kind {
-            Some(ResourceFuncKind::Constructor) => self.resource.as_deref(),
-            _ => None,
-        }
+    pub fn is_method(&self) -> bool {
+        matches!(self.kind, Some(ResourceFuncKind::Method))
+    }
+    /// In the modes that mock the host, a constructor returns `Self`, i.e. `MockedResource`,
+    /// which tells no trait what resource it is.
+    pub fn is_constructor(&self) -> bool {
+        matches!(self.kind, Some(ResourceFuncKind::Constructor))
     }
 }
 
@@ -235,17 +232,12 @@ impl State {
                 .map(|func| syn::parse_str(func).unwrap()),
         }
     }
-    /// The `proxy:conversion` function returning the resource `name` of `module_path`.
-    pub fn conversion_func(&self, module_path: &[String], name: &str) -> Ident {
-        let id = self.wit_type_id(module_path, name);
-        let func = id.and_then(|id| self.conversions.get(&id));
-        let func = func.unwrap_or_else(|| {
-            panic!(
-                "no conversion function for {}::{name}",
-                module_path.join("::")
-            )
-        });
-        syn::parse_str(func).unwrap()
+    /// The WIT type of the Rust resource `name` in `module_path`.
+    pub fn resource_type(&self, module_path: &[String], name: &str) -> WitType {
+        let id = self
+            .wit_type_id(module_path, name)
+            .unwrap_or_else(|| panic!("no WIT type for {}::{name}", module_path.join("::")));
+        self.wit_type(module_path, id)
     }
     /// The WIT function of a Rust function of `module_path`, which belongs to the Rust
     /// `resource`, if any. `None` for Rust functions without one.
@@ -286,7 +278,6 @@ impl State {
         Some(WitFunc {
             kind,
             display_name,
-            resource,
             params: params
                 .iter()
                 .map(|param| self.type_name(&param.ty))
