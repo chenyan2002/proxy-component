@@ -69,9 +69,20 @@ impl wp::Guest for Component {
 // (see docs/replay-labels.md).
 gamma::export_gamma!(Component, bindings::exports::proxy::util::gamma);
 
+/// Writes `line` and its newline to stdout in one write. Instances that share a stdout, as under
+/// `wasmtime serve`, may write between two writes, and `println!` makes two of a line longer than
+/// its buffer of 1 KiB.
+fn write_line(mut line: String) {
+    use std::io::Write;
+    line.push('\n');
+    std::io::stdout()
+        .write_all(line.as_bytes())
+        .expect("the trace on stdout");
+}
+
 #[cfg(not(feature = "fastly"))]
 fn emit(line: &Line) {
-    println!("{}", trace::json(line));
+    write_line(trace::json(line));
 }
 
 /// Writes each event to the service's `proxy-trace` log endpoint (any provider), as
@@ -105,7 +116,7 @@ fn emit_event(line: serde_json::Value) {
         sink.seq += 1;
         match &sink.endpoint {
             Some(endpoint) => endpoint.write(line.as_bytes()),
-            None => println!("{line}"),
+            None => write_line(line),
         }
     });
 }

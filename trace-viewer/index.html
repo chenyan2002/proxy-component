@@ -7,9 +7,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
-/* Layout idea: a tool page. Controls on top, one wide lane diagram, details and findings under it. */
-:root{--bg:#f5f5f9;--panel:#fff;--ink:#1b1c2a;--muted:#62667c;--rule:#d8d9e4;--guest:#4650c4;--guest-soft:#e5e7fb;--host:#00856f;--host-soft:#d5efe9;--warn:#a86200;--warn-soft:#fbe6bf;--sel:#cf1867;--f-guest:#d5d9fb;--f-host:#bfe7de;--f-done:#fbdf9f;--track:#f0f0f5;--ui:'IBM Plex Sans',system-ui,sans-serif;--mono:'IBM Plex Mono',ui-monospace,Menlo,monospace}
-@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#13141b;--panel:#1b1d27;--ink:#e6e7f1;--muted:#9a9db3;--rule:#33364b;--guest:#8089ea;--guest-soft:#2a2e5e;--host:#1fa892;--host-soft:#123e39;--warn:#c68a2e;--warn-soft:#4b3711;--sel:#ff72b0;--f-guest:#383e80;--f-host:#17564c;--f-done:#674c14;--track:#242733}}
+/* Layout idea: a tool page. Controls on top, one wide lane diagram, details and what is worth checking under it. */
+:root{--bg:#f5f5f9;--panel:#fff;--ink:#1b1c2a;--muted:#62667c;--rule:#d8d9e4;--guest:#4650c4;--guest-soft:#e5e7fb;--host:#00856f;--host-soft:#d5efe9;--warn:#a86200;--warn-soft:#fbe6bf;--sel:#cf1867;--near:#1b1c2a;--f-guest:#d5d9fb;--f-host:#bfe7de;--f-done:#fbdf9f;--track:#f0f0f5;--ui:'IBM Plex Sans',system-ui,sans-serif;--mono:'IBM Plex Mono',ui-monospace,Menlo,monospace}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#13141b;--panel:#1b1d27;--ink:#e6e7f1;--muted:#9a9db3;--rule:#33364b;--guest:#8089ea;--guest-soft:#2a2e5e;--host:#1fa892;--host-soft:#123e39;--warn:#c68a2e;--warn-soft:#4b3711;--sel:#ff72b0;--near:#e6e7f1;--f-guest:#383e80;--f-host:#17564c;--f-done:#674c14;--track:#242733}}
 *{box-sizing:border-box}
 html,body{margin:0}
 body{background:var(--bg);color:var(--ink);font:15px/1.5 var(--ui);padding:20px clamp(16px,3vw,32px) 48px}
@@ -162,8 +162,8 @@ svg text.in{font:11px var(--ui);pointer-events:none}
 .pendbg{fill:var(--warn-soft)}
 .hit{fill:transparent;cursor:pointer}
 .ln:hover .hit{fill:var(--rule);opacity:.5}
-.selring{fill:none;stroke:var(--sel);stroke-width:2}
-.relring{fill:none;stroke:var(--sel);stroke-width:1.2;opacity:.75}
+.selring{fill:var(--sel);fill-opacity:.16;stroke:var(--sel);stroke-width:2.5}
+.nearring{fill:none;stroke:var(--near);stroke-width:1.3;stroke-dasharray:3 2.2}
 </style>
 <section class="panel dia" aria-label="Lane diagram">
   <div class="dia-head">
@@ -194,10 +194,12 @@ svg text.in{font:11px var(--ui);pointer-events:none}
 .find .n{font:500 13px var(--mono);border-radius:10px;padding:0 7px;margin-right:6px;background:var(--bg)}
 .find.flag .n{background:var(--warn-soft);color:var(--warn)}
 .find p{margin:2px 0 4px;font-size:13px;color:var(--muted)}
+.frows{list-style:none;margin:0;padding:0;font-size:13px}
+.frows li{margin:2px 0;overflow-wrap:anywhere}
 </style>
 <section class="lower">
   <div class="panel box" id="detail" aria-live="polite"></div>
-  <div class="panel box"><h2>Findings</h2><div id="findings"></div></div>
+  <div class="panel box"><h2>Worth checking</h2><div id="findings"></div></div>
 </section>
 
 <style>
@@ -218,6 +220,7 @@ svg text.in{font:11px var(--ui);pointer-events:none}
     <li>Columns are positions in an order, except in "By time": there every line still has a column, and a gap wider than one is to scale. The guest counts as idle while the host runs or nothing does, along with what it computed just before.</li>
     <li>The recorder's own work, <span class="mono">overhead</span>, is left out of every gap in "By time", and of the times on it. An idle gap can so be a little short, since what the guest waits for goes on while the recorder works. Some of the work is not counted: the hooks added to the guest, the calls between components, and the relays' copying. So a gap of a few microseconds may still be nothing else.</li>
     <li>How long the host took is from <span class="mono">called_at</span> to <span class="mono">returned_at</span> if the trace has them, as for a result the guest got after it left the call, else what the recorder's work leaves of the time from the call to its result. A stream's or future's host lines have the time of the recorder's relay, not of the host behind it.</li>
+    <li>The time on a stream's or future's strip is how long that side waited for the other (in flight), or how long the outcome was ready before the guest looked (done, not seen), without the recorder's work. The relay runs only while the guest is suspended, so a guest's wait includes what the guest itself still did before that, and tens of microseconds may be the relay alone. The host's "done, not seen" has no time: it is only how soon the relay ran again.</li>
   </ul>
 </section>
 
@@ -773,8 +776,16 @@ const TraceModel = (() => {
     const runOf = new Array(n).fill(null);
     runs.forEach(r => r.lines.forEach(i => { runOf[i] = r; }));
 
-    // Both sides' copies per lane, and the states they put the pair in.
-    for (const o of objects) Object.assign(o, { pair: pairStates(o, lines, guestCopyList) });
+    // Both sides' copies per lane, and the states they put the pair in. With times, a state has how
+    // long it lasted, less the recorder's work: `flight`, how long the side waited for the other
+    // one, and the guest's `done`, how long its outcome was there before it looked. The host's
+    // `done` has none: it is how soon the recorder's relay ran again, and says nothing of the host.
+    for (const o of objects) {
+      o.pair = pairStates(o, lines, guestCopyList);
+      for (const s of o.pair.states) {
+        s.time = times && s.to != null && !(s.side === 'host' && s.state === 'done') ? times.clock[s.to] - times.clock[s.from] : null;
+      }
+    }
 
     // 9. Host-made stream and future events pending at each wait, per layout.
     const waits = lines.filter(isWaitPoint).map(l => l.i);
@@ -790,18 +801,38 @@ const TraceModel = (() => {
       pending[key] = m;
     }
 
-    // 10. Findings.
+    // 10. Findings: what a reader of the trace may want to act on.
     const guestLines = lines.filter(l => l.side === 'guest');
     const copies = guestLines.filter(l => l.kind === 'Read' || l.kind === 'Write');
     const blocked = copies.filter(l => l.data && l.data.result === 'Blocked');
-    const idleTurns = turns.filter(t => t.idle);
-    const crowded = key => waits.filter(w => pending[key].get(w) > 1);
-    const timed = [];
-    for (const s of subtasks) if (s.time != null) timed.push({ line: s.call, label: s.label, method: s.method, time: s.time });
-    for (const t of threads) if (t.method && t.exportRet != null) {
-      if (times) timed.push({ line: t.exportRet, label: t.label, method: 'export', time: times.clock[t.exportRet] - times.clock[t.exportLine] });
+    // What the trace ends before: an export's return, a call's result, a copy's outcome.
+    const unfinished = threads.filter(t => t.exportLine != null && t.exportRet == null).map(t => ({ line: t.exportLine, label: t.label, what: 'export' }))
+      .concat(subtasks.filter(s => s.end == null).map(s => ({ line: s.call, label: s.label, what: 'call' })))
+      .concat(guestCopyList.filter(c => c.seen == null && c.start != null).map(c => ({ line: c.start, label: c.ends.join(' or ') || c.end, what: c.op.toLowerCase() })))
+      .sort((a, b) => a.line - b.line);
+    // Waits that delivered one event while others were there: a stream's or future's, made by then
+    // and delivered later. No line says when a call's result was there, so those are not counted.
+    const races = waits.filter(w => ready(lines[w])).map(w => ({
+      line: w, got: ready(lines[w]).source, others: deliveries.filter(r => r.producer < w && r.closing > w).map(r => r.obj),
+    })).filter(r => r.others.length);
+    for (const r of races) { const d = deliveries.find(x => x.closing === r.line); if (d) r.got = d.obj; }
+    // The times worth a look are a share of the trace's own time, and what the guest was slow to
+    // look at also has to be more than the runtime's and the relays' uncounted work.
+    const share = times ? times.clock[n - 1] / 100 : 0;
+    const slow = [], late = [];
+    if (times) {
+      for (const s of subtasks) {
+        if (s.time != null) slow.push({ line: s.call, label: s.label, method: s.method, time: s.time });
+        if (s.late) late.push({ line: s.end, label: s.label, what: 'result', time: s.late - s.lateWork[1] });
+      }
+      for (const t of threads) if (t.method && t.exportRet != null) {
+        slow.push({ line: t.exportLine, label: t.label, method: t.method, time: times.clock[t.exportRet] - times.clock[t.exportLine] });
+      }
+      for (const o of objects) for (const s of o.pair.states) {
+        if (s.side === 'guest' && s.state === 'done' && s.time != null && !s.amb) late.push({ line: s.to, label: o.label, what: s.copy.op.toLowerCase(), time: s.time });
+      }
     }
-    timed.sort((a, b) => b.time - a.time);
+    const worth = (list, least) => list.filter(x => x.time >= Math.max(share, least)).sort((a, b) => b.time - a.time);
     const maxPending = key => waits.reduce((m, w) => Math.max(m, pending[key].get(w)), 0);
 
     return {
@@ -814,14 +845,10 @@ const TraceModel = (() => {
         maxPendingRecorded: maxPending('recorded'), maxPendingLatest: maxPending('latest'),
       },
       findings: {
-        crowdedRecorded: crowded('recorded'), crowdedLatest: crowded('latest'),
+        unfinished, races, idleTurns: turns.filter(t => t.idle), slow: worth(slow, 0), late: worth(late, 50e3),
         needsPick: runs.filter(r => r.needsPick),
-        idleTurns, blocked: blocked.map(l => l.i),
-        late: deliveries.filter(r => r.lag > 0).sort((a, b) => b.lag - a.lag),
         ambiguous: lines.filter(l => l.meets.length > 1).map(l => l.i),
         narrowed: lines.filter(l => l.meets.length < l.with.length).map(l => l.i),
-        openSubtasks: subtasks.filter(s => s.end == null),
-        timed, lateResults: subtasks.filter(s => s.late > 0).sort((a, b) => b.late - a.late),
       },
     };
   }
@@ -889,11 +916,15 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
   const noDone = c => c.done != null || c.seen == null ? '' :
     c.result === 'Cancelled' ? 'the cancel ended it' :
     c.result === 'Dropped' ? 'the other side dropped its end, on no line' : 'no line shows what completed it';
+  // What the time of a state means, to one who reads the trace.
+  const timeText = s => s.time == null ? '' : s.state === 'done' ? `ready ${ns(s.time)} before the guest saw it`
+    : s.copy.done == null ? `lasted ${ns(s.time)}` : `waited ${ns(s.time)} for the ${s.side === 'guest' ? 'host' : 'guest'}`;
   function stateText(s, o) {
     const c = s.copy, who = `${o.label}, ${s.side}'s ${c.op}`;
     const seen = c.seen == null ? 'the trace ends before its outcome' : `seen at line ${c.seen + 1}`;
-    return s.state === 'done' ? `${who}: completed by line ${s.from + 1}, ${seen}`
-      : `${who}: in flight from line ${s.from + 1}, ${c.done == null ? seen + (noDone(c) ? '; ' + noDone(c) : '') : 'completed by line ' + (c.done + 1)}` +
+    const took = s.time == null ? '' : '; ' + timeText(s);
+    return s.state === 'done' ? `${who}: completed by line ${s.from + 1}, ${seen}${took}`
+      : `${who}: in flight from line ${s.from + 1}, ${c.done == null ? seen + (noDone(c) ? '; ' + noDone(c) : '') : 'completed by line ' + (c.done + 1)}${took}` +
         (s.amb ? ' (it could be on another end)' : '');
   }
 
@@ -925,6 +956,7 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
     const sw = c => `<svg width="22" height="12" aria-hidden="true"><rect width="22" height="12" rx="3" class="${c}"/></svg>`;
     const bar = c => `<svg width="22" height="12" aria-hidden="true"><rect y="4" width="22" height="${BAR}" class="${c}"/></svg>`;
     const ln = c => `<svg width="22" height="12" aria-hidden="true"><line x1="1" y1="6" x2="21" y2="6" class="${c}"/></svg>`;
+    const ring = (c, r) => `<svg width="20" height="20" aria-hidden="true"><circle cx="10" cy="10" r="${r}" class="${c}"/></svg>`;
     const row = (name, items) => `<b>${name}</b><div>${items.map(([mark, text]) => `<span>${mark}${text}</span>`).join('')}</div>`;
     $('legend').innerHTML = row('Guest', [
       [sample(g('Export')), 'export starts'], [sample(g('Call')), 'call'], [sample(g('Ret')), 'result at call site'],
@@ -938,6 +970,9 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
     ]) + row('Streams', [
       [sw('st guest'), "guest's copy in flight"], [sw('st host'), "host's copy in flight"], [sw('st done'), 'completed, not seen by that side yet'],
       [ln('join'), 'guest line meets the end'], [ln('join amb'), 'end is ambiguous'], [ln('birth'), 'end handed over'],
+    ]) + row('Selection', [
+      [ring('selring', 7), 'selected line'], [ring('nearring', 7), 'line it directly follows, or that directly follows it'],
+      [`<svg width="26" height="20" aria-hidden="true">${[2, 24].map(x => `<line x1="${x}" y1="5" x2="${x}" y2="15" class="reach"/>`).join('')}</svg>`, 'how far a selected host line could move without the guest noticing'],
     ]);
   }
 
@@ -1054,7 +1089,10 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
         const a = X(s.from), b = s.to == null ? xEnd : X(s.to), y0 = s.side === 'guest' ? yt : ym + 0.75;
         const text = s.state === 'done' ? 'done, not seen' : s.copy.op.replace('Host', '').toLowerCase() + ' in flight';
         out.push(`<rect x="${a + 0.75}" y="${y0}" width="${Math.max(b - a - 1.5, 1)}" height="${ym - yt - 0.75}" rx="3" class="st ${s.state === 'done' ? 'done' : s.side}${s.amb ? ' amb' : ''}"><title>${esc(stateText(s, o))}</title></rect>`);
-        if (b - a > text.length * 6 + 20 && !s.amb) out.push(`<text x="${a + 12}" y="${y0 + (ym - yt) / 2 + 4}" class="in">${text}</text>`);
+        // The time is the record's, so it is left out where the lines are placed another way.
+        const timed = s.time != null && order() === 'recorded' ? `${text}, ${ns(s.time)}` : text;
+        const fits = [timed, text].find(t => b - a > t.length * 6 + 20);
+        if (fits && !s.amb) out.push(`<text x="${a + 12}" y="${y0 + (ym - yt) / 2 + 4}" class="in">${fits}</text>`);
       }
     }
 
@@ -1152,7 +1190,7 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
       const s = model.lines[state.sel], xs = X(s.i), ys = laneY(s, g);
       const link = j => {
         const o = model.lines[j], yo = laneY(o, g);
-        if (yo != null) out.push(`<circle cx="${X(j)}" cy="${yo}" r="9.5" class="relring"/>`);
+        if (yo != null) out.push(`<circle cx="${X(j)}" cy="${yo}" r="9.5" class="nearring"/>`);
       };
       if (model.runOf[s.i] && state.win) {
         const [a, b] = reach(s.i);
@@ -1226,7 +1264,8 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
         c.start == null ? 'started before the trace' : `starts at ${at(c.start)}`,
         c.done == null ? noDone(c) : `completed by ${at(c.done)}`,
         c.cancel == null ? '' : `cancelled at ${at(c.cancel)}`,
-        c.seen == null ? 'outcome never seen' : `seen at ${at(c.seen)}`];
+        c.seen == null ? 'outcome never seen' : `seen at ${at(c.seen)}`,
+        ...o.pair.states.filter(s => s.copy === c).map(timeText)];
       rows.push([`Copy, ${c.side}'s`, `<span class="mono">${esc(o.label)}</span>${c.amb ? ' <span class="muted">(or another end)</span>' : ''}: ${parts.filter(Boolean).join(', ')}`]);
     }
     const r = model.runOf[l.i];
@@ -1245,32 +1284,34 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
   }
 
   function findings() {
-    const f = model.findings, out = [];
-    const item = (count, title, text, body, flag) => out.push(
-      `<div class="find${flag && count ? ' flag' : ''}"><span class="n">${count}</span><b>${title}</b><p>${text}</p>${body || ''}</div>`);
-    item(f.crowdedRecorded.length, 'Waits with more than one event pending, as recorded',
-      'The runtime had to pick which host-made event to deliver. With the latest placement there ' +
-      (f.crowdedLatest.length ? `are still ${f.crowdedLatest.length}.` : 'are none.'), chips(f.crowdedRecorded), true);
-    item(f.needsPick.length, 'Host lines recorded where they relied on that pick',
-      'Their event was pending before an earlier wait, poll or callback that delivered something else.',
-      chips(f.needsPick.map(r => r.producer)), true);
-    item(f.idleTurns.length, 'Turns that did no work',
-      'Only a callback with no event, a yield, a poll that found nothing or a callback code.', chips(f.idleTurns.map(t => t.lines[0])), true);
-    item(f.blocked.length, 'Guest copies that blocked',
-      'Each costs a suspension and a later wait, poll or callback to learn the outcome.', chips(f.blocked));
-    item(f.late.length, 'Events the guest saw after other turns',
-      'Counted from the host line that made the event to its delivery. Longest first' +
-      (f.late.length ? `, up to ${f.late[0].lag} turn${f.late[0].lag === 1 ? '' : 's'}.` : '.'), chips(f.late.map(r => r.closing)));
-    item(f.ambiguous.length, 'Lines whose end is ambiguous',
-      'The handle can be any of several ends, so they add edges that may not be real, and their states are drawn faint.' +
-      (f.narrowed.length ? ` ${f.narrowed.length} more line${f.narrowed.length === 1 ? ' names' : 's name'} ends it can\'t have met: the lanes leave them out, the order keeps them.` : ''), chips(f.ambiguous));
-    if (f.openSubtasks.length) item(f.openSubtasks.length, 'Calls whose result the guest never saw', 'No Ret, event or cancel names the subtask.', chips(f.openSubtasks.map(s => s.call)));
-    if (f.lateResults.length) item(f.lateResults.length, 'Results the guest got after the host returned them',
-      'The guest was elsewhere, or not yet woken, or waited for the recorder: select a line for how much. Longest first: ' + f.lateResults.slice(0, 3).map(t => `${esc(t.label)} ${ns(t.late)}`).join(', ') + '.', chips(f.lateResults.map(t => t.end)));
-    if (f.timed.length) item(f.timed.length, 'Calls and exports with times',
-      'Slowest: ' + f.timed.slice(0, 3).map(t => `${esc(t.label)} ${ns(t.time)}`).join(', ') + '. They overlap. The recorder\'s own work is left out.', chips(f.timed.slice(0, 8).map(t => t.line)));
-    else item(0, 'Calls and exports with times', 'The lines of this trace have no <span class="mono">at</span>, so nothing here measures duration.');
-    $('findings').innerHTML = out.join('');
+    const f = model.findings, out = [], TOP_ROWS = 5;
+    const item = (count, title, text, body, flag) => { if (count) out.push(
+      `<div class="find${flag ? ' flag' : ''}"><span class="n">${count}</span><b>${title}</b><p>${text}</p>${body}</div>`); };
+    const name = l => `<span class="mono">${esc(l)}</span>`;
+    const rows = (list, cells) => `<ul class="frows">${list.slice(0, TOP_ROWS).map(x => `<li>${chip(x.line)} ${cells(x)}</li>`).join('')}</ul>` +
+      (list.length > TOP_ROWS ? `<span class="muted">and ${list.length - TOP_ROWS} more</span>` : '');
+    const time = t => `<b class="mono">${ns(t)}</b> `;
+    // `wasi:http/types/fields@0.3.2.from-list` without its package.
+    const method = m => esc(m ? m.replace(/^.*?\//, '').replace(/@[\d.]+?(?=\.[a-z[])/, '') : 'guest to guest');
+    item(f.unfinished.length, 'Never finished',
+      'The trace ends before these did. If the guest hangs, start here. Otherwise it may have ignored them.',
+      rows(f.unfinished, x => `${x.what} ${name(x.label)}`), true);
+    item(f.races.length, 'The order could have been different',
+      'The guest got one event while others were ready too. The runtime may deliver them in another order next time, so check that the guest does not rely on this one.',
+      rows(f.races, x => `got ${name(x.got)} while ${[...new Set(x.others)].map(name).join(', ')} ${new Set(x.others).size > 1 ? 'were' : 'was'} ready`), true);
+    item(f.slow.length, 'Where the time went',
+      'The slowest calls and exports. An export\'s time includes the calls it waited for.',
+      rows(f.slow, x => time(x.time) + `<span title="${esc(x.label)} ${esc(x.method || '')}">${method(x.method)}</span>`));
+    item(f.late.length, 'Ready, but the guest was slow to pick it up',
+      'The host had finished, and the guest was busy or not run yet. Work the guest does between two waits delays these.',
+      rows(f.late, x => time(x.time) + `${x.what} ${name(x.label)}`));
+    item(f.idleTurns.length, 'Woken with nothing to do',
+      'The guest ran, but got no event and made no call. A few are normal. Many mean it polls or yields in a loop where it could wait.',
+      chips(f.idleTurns.map(t => t.lines[0])));
+    item(f.ambiguous.length, 'Stream or future not known',
+      'The trace does not say which of several these lines used, so the lanes show them faint on each. This is a limit of the trace, not a problem in the guest.',
+      chips(f.ambiguous));
+    $('findings').innerHTML = out.join('') || '<p class="muted">Nothing stands out: all that started has finished, and no order was left to the runtime.</p>';
   }
 
   // ---------- state ----------

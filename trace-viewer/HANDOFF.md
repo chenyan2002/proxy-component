@@ -87,11 +87,21 @@ one event key beside `with` and the times, as `trace::parse` does. `build(lines)
    between two lines. `clock` adds them up, for how long an export took. `pos`
    places the lines for the "By time" view: file order, at least a column each, and a gap wider
    than that to scale, in at most twice the width.
-12. **`stats`** and **`findings`** for the tiles and the findings list.
+12. **`stats`** for the tiles, and **`findings`** for the "Worth checking" list, which shows only what
+   the reader of a trace can act on, and an item only if it has something: `unfinished` (exports,
+   calls and copies the trace ends before), `races` (a stream's or future's event was ready when
+   another event was delivered), `slow` and `late` (at least 1% of the trace's time, and `late` at
+   least 50 µs, below which it may be the runtime and the relays), `idleTurns`, and `ambiguous`.
+   `needsPick` only picks the line the page opens on.
+13. **The time of a pair's state**, `states[].time`: from line to line by `clock`, so without the recorder's
+   work. `flight` is how long that side waited for the other, the guest's `done` how long its
+   outcome was ready before it looked. The host's `done` has none: it is only how soon the relay
+   ran again. The strips show it in "As recorded" and "By time" alone.
 
 The UI script renders two SVGs (fixed label column, scrolling lanes) from the model and
 `state`. A pair lane is two halves, since both sides can have a copy at once: the guest's on
 top, the host's below. A state's color changes at the mark of the line that changes it.
+The selected line has a filled ring in `--sel`, the lines directly before and after it a dashed one in `--near`.
 Two ticks under a selected host line show the columns it can have (`reach()`). Join lines are drawn before
 the lanes, so they pass behind them. `state` has `layout`, `zoom`, `win`, `joins`, `spans`
 and `sel`.

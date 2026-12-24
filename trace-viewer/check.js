@@ -218,8 +218,37 @@ same([lateBy(30, 40), lateBy(30, 15), lateBy(80, 40)], [[20, 40], [0, 15], [0, 2
 // Of the 70 after 30, 30 without the recorder: 3/5 of the gap's own 50, which is 2.5 columns wide.
 same([late(30, 40).timing.place(30), late(80, 40).timing.place(80), timed.timing.place(1000), +timed.timing.place(960).toFixed(2)], [2, 3.5, timed.timing.pos[6], 13.75], 'times: where the host returned, in columns');
 same([timed.timing.total, timed.timing.idle, timed.timing.host, timed.timing.run, timed.timing.recorder], [1050, 880, 25, 76, 69], 'times: in all');
-same(timed.findings.timed.map(t => [t.label, t.time]), [['#task-1', 981], ['#subtask-2', 795], ['#subtask-3', 295], ['#subtask-1', 25]], 'times: slowest first');
-same(timed.findings.lateResults.map(s => s.label), ['#subtask-3', '#subtask-2'], 'times: latest first');
+same(timed.findings.slow.map(t => [t.label, t.time]), [['#task-1', 981], ['#subtask-2', 795], ['#subtask-3', 295], ['#subtask-1', 25]], 'times: slowest first');
+same(timed.findings.late, [], 'times: a result late by less than the runtime takes is not worth a look');
+// The same in µs. Less the recorder's 50, they were late by 660 - 50 and 140 - 50.
+const scaled = M.build(M.parse(text(timedLines.map(l => {
+  const o = { ...l };
+  for (const k of ['at', 'overhead', 'called_at', 'returned_at']) if (k in o) o[k] *= 1000;
+  return o;
+}))).lines);
+same(scaled.findings.late.map(x => [x.label, x.line + 1, x.time]), [['#subtask-3', 9, 610e3], ['#subtask-2', 8, 90e3]], 'times: latest first');
+same(timed.findings.unfinished, [], 'all finished');
+same(timed.findings.races, [], 'no two events at once');
+
+// Two blocked copies: the host completes both, and the guest gets the second's event first. Each
+// line but the first has 10 of overhead. A third copy and a call never end, nor does the export.
+const strips = M.build(M.parse(text([
+  g('Export', { method: 'm.run', args: ['#stream-1', '#stream-2'] }),
+  g('Read', { end: '@0:1', len: 4, result: 'Blocked' }, '#stream-1'),
+  g('Read', { end: '@0:2', len: 4, result: 'Blocked' }, '#stream-2'),
+  h('#stream-1', 'HostWrite', { items: '[1]' }), h('#stream-1', 'HostDone', { count: 1, items: null, result: 'Completed' }),
+  h('#stream-2', 'HostWrite', { items: '[1]' }), h('#stream-2', 'HostDone', { count: 1, items: null, result: 'Completed' }),
+  g('WaitableSetWait', event('@0:2', 'StreamRead', 1), '#stream-2'),
+  g('WaitableSetWait', event('@0:1', 'StreamRead', 1), '#stream-1'),
+  g('Read', { end: '@0:1', len: 4, result: 'Blocked' }, '#stream-1'),
+  g('Call', { subtask: '#subtask-1', method: 'm.f', args: [] }),
+].map((l, i) => ({ ...l, at: i * 100, overhead: i ? 10 : 0 })))).lines);
+invariants('strips', strips);
+const times = l => strips.objects.find(o => o.label === l).pair.states.map(s => `${s.side}:${s.state} ${s.from + 1}-${s.to == null ? 'end' : s.to + 1} ${s.time}`);
+same(times('#stream-1'), ['guest:flight 2-4 180', 'guest:done 4-9 450', 'guest:flight 10-end null', 'host:done 4-5 null'], 'strips: first stream');
+same(times('#stream-2'), ['guest:flight 3-6 270', 'guest:done 6-8 180', 'host:done 6-7 null'], 'strips: second stream');
+same(strips.findings.races, [{ line: 7, got: '#stream-2', others: ['#stream-1'] }], 'strips: the other event was ready too');
+same(strips.findings.unfinished.map(x => [x.line + 1, x.what, x.label]), [[1, 'export', '#task-1'], [10, 'read', '#stream-1'], [11, 'call', '#subtask-1']], 'strips: never finished');
 // 11 lines in 981: a column is 89.2 of time, so the gap of 820 alone is wider.
 same(timed.timing.pos.map(x => +x.toFixed(2)), [0, 1, 2, 3, 4, 5, 14.19, 15.19, 16.19, 17.19, 18.19], 'times: columns');
 check(timed.lines.every(l => l.kind !== 'at') && !M.build(M.parse(text([...timedLines, g('ThreadYield', null)])).lines).timing, 'no time view if a line has no time');
@@ -231,13 +260,13 @@ if (rs) {
   const rt = fs.readFileSync(rs, 'utf8').match(/let text = r##"([\s\S]*?)"##;/)[1];
   const p = M.parse(rt), m = M.build(p.lines);
   invariants('crate test text', m);
-  console.log('== crate test text', p.lines.length, 'skipped', p.skipped, 'topo', topo(m, m.col.earliest), topo(m, m.col.latest), 'open subtasks', m.findings.openSubtasks.length, 'timed', m.findings.timed.length);
+  console.log('== crate test text', p.lines.length, 'skipped', p.skipped, 'topo', topo(m, m.col.earliest), topo(m, m.col.latest), 'unfinished', m.findings.unfinished.length, 'slow', m.findings.slow.length);
 }
 for (const f of extra.filter(f => f !== rs)) {
   const p = M.parse(fs.readFileSync(f, 'utf8')), m = M.build(p.lines);
   invariants(f, m);
-  console.log('==', f, 'lines', p.lines.length, 'skipped', p.skipped, 'ambiguous', m.findings.ambiguous.length, 'narrowed', m.findings.narrowed.length,
-    ...(m.timing ? ['ns', m.timing.total, 'idle', m.timing.idle, 'host', m.timing.host, 'run', m.timing.run, 'recorder', m.timing.recorder, 'late results', m.findings.lateResults.length] : ['no times']));
+  console.log('==', f, 'lines', p.lines.length, 'skipped', p.skipped, 'ambiguous', m.findings.ambiguous.length, 'narrowed', m.findings.narrowed.length, 'races', m.findings.races.length, 'unfinished', m.findings.unfinished.length,
+    ...(m.timing ? ['ns', m.timing.total, 'idle', m.timing.idle, 'host', m.timing.host, 'run', m.timing.run, 'recorder', m.timing.recorder, 'late', m.findings.late.length] : ['no times']));
   for (const o of m.objects) console.log('   states', o.label, show(o).join(' '));
 }
 console.log(M.parse('export call: m.run(1)\n{"ThreadYield":null}\n{"side":{"Guest":"#task-1"},"ThreadYield":null}').lines.length, 'of 3 kept');
