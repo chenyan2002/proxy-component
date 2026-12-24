@@ -258,6 +258,11 @@ becomes the label, and nothing else in the trace changes.
   `with` from the trace and doesn't check it. With the label read from the handle at the line,
   no Γ state is involved, and a replay checks the end like any value. Until then, hooking the
   guest's drops of its ends only makes `with` finer.
+- **A label is bound at the first line that needs it**, not at the crossing. A guest can write an
+  end before it crosses, as `/wait` does its trailers. The built-in's hook asks for the pair's
+  identity, and the runtime binds a label to an identity it has not seen: a fresh one in a record,
+  the trace's in a replay. When the end crosses, the relay or mock asks for the same identity and
+  gets that label. A pair that never leaves the guest gets a label too, which no host line names.
 - **Todo: retire the guest's end when the guest sees it end.** Γ keeps an end "in the guest"
   after the guest is done with it, when the relay's or mock's end was gone first and so never
   sees the guest's drop. Retiring it at the relay's drop is wrong: the guest still holds its

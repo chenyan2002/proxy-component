@@ -1,0 +1,15 @@
+{"side":{"Guest":"#task-1"},"Export":{"method":"wasi:http/handler.handle","args":["#request-1"]}}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-1","method":"wasi:clocks/monotonic-clock.wait-for","args":["250000000"]}}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-2","method":"wasi:http/types/request.consume-body","args":["#request-1","#future-1"]}}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-2","ret":"(#stream-1, #future-2)"}}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Wait"}
+{"side":{"Guest":"#task-2"},"Export":{"method":"wasi:http/handler.handle","args":["#request-2"]}}
+{"side":{"Guest":"#task-2"},"CallbackCode":"Wait"}
+{"side":{"Host":"#stream-1"},"HostWrite":{"items":"[104, 105]"}}
+{"side":{"Host":"#stream-1"},"HostDone":{"count":2,"items":null,"result":"Completed"}}
+{"side":{"Guest":"#task-1"},"Callback":{"source":"@0:3","event":{"StreamRead":{"count":2,"result":"Completed"}}}}
+{"side":{"Guest":"#task-1"},"WaitableSetPoll":null}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Wait"}
+{"side":{"Guest":"#task-1"},"Callback":{"source":"#subtask-1","event":{"Subtask":{"ret":"()"}}}}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Exit"}
+{"side":{"Host":"#task-1"},"ExportRet":{"ret":"ok(#response-1)"}}
