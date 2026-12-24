@@ -36,29 +36,17 @@ fn chains(line: &Line) -> Vec<Chain<'_>> {
         .collect()
 }
 
-/// A line without its timings, which no replay reproduces, and without its `with`, which the
+/// A line without its times, which no replay reproduces, and without its `with`, which the
 /// record computed and a replay takes from the trace.
 fn untimed(line: &Line) -> Line {
-    let mut line = line.clone();
-    line.with.clear();
-    match &mut line.event {
-        Event::ExportRet(ExportRet { time, .. })
-        | Event::Ret(Ret { time, .. })
-        | Event::SubtaskCancel(SubtaskCancel {
-            result: CancelReturn::Returned(Returned { time, .. }),
-            ..
-        }) => *time = None,
-        event => {
-            if let Some(Ready {
-                event: WaitableEvent::Subtask(Returned { time, .. }),
-                ..
-            }) = event.ready_mut()
-            {
-                *time = None
-            }
-        }
+    Line {
+        with: vec![],
+        at: None,
+        overhead: None,
+        called_at: None,
+        returned_at: None,
+        ..line.clone()
     }
-    line
 }
 
 /// A host's line that the replay does on the end's mock: any but an `ExportRet`, which the

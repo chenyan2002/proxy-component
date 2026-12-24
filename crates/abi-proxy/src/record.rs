@@ -1,6 +1,6 @@
 //! A record: the forwarding code calls the host and the guest, and reports what they do.
 use crate::label::{self, Label as _, Subtask, Task};
-use crate::{Context, Error, Mode, Op, Runtime, State, fail};
+use crate::{Context, Error, Mode, Op, Runtime, State, Times, fail};
 use gamma::{EndKind, Kind};
 use std::collections::{HashSet, VecDeque};
 use trace::{Event, Line, Side};
@@ -77,24 +77,25 @@ impl<C: Context, W: Writer> Runtime<C, Record<W>> {
         Ok(subtask.as_str().to_string())
     }
 
-    /// The host returns `ret` for `subtask`. If the guest is still in the call, it gets the
-    /// result at its call site; otherwise when it observes the subtask, or its synchronous
-    /// lowering returns.
+    /// The host returned `ret` for `subtask`, which took the `times`. If the guest is still in the
+    /// call, it gets the result at its call site; otherwise when it observes the subtask, or its
+    /// synchronous lowering returns.
     pub fn ret(
         &mut self,
         subtask: &str,
         ret: Option<String>,
-        time: Option<u64>,
+        times: Option<Times>,
     ) -> Result<(), Error> {
         let Some((subtask, call)) = self.calls.iter_mut().find(|(s, _)| s.as_str() == subtask)
         else {
             fail!("#{subtask} returned, but it is not an open call");
         };
         call.result = Some(ret);
-        call.time = time;
         if call.state == State::InCall {
             let subtask = subtask.clone();
             self.returned(&subtask)?;
+        } else {
+            call.times = times;
         }
         Ok(())
     }
@@ -138,15 +139,10 @@ impl<C: Context, W: Writer> Runtime<C, Record<W>> {
     }
 
     /// The export of `task` returned `ret`, with the ends [`Runtime::handed`] over, to the exports
-    /// proxy, after `time` nanoseconds.
-    pub fn export_ret(
-        &mut self,
-        task: &str,
-        ret: Option<String>,
-        time: Option<u64>,
-    ) -> Result<(), Error> {
+    /// proxy.
+    pub fn export_ret(&mut self, task: &str, ret: Option<String>) -> Result<(), Error> {
         let with = std::mem::take(&mut self.mode.handed);
-        self.exported(task, with, ret, time)
+        self.exported(task, with, ret)
     }
 
     /// The host drops a guest resource it holds: the own handle value. Its destructor runs until

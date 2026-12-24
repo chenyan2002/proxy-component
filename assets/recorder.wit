@@ -2,17 +2,18 @@ package proxy:recorder@0.1.0;
 
 interface types {
   record export-call { method: string, args: list<string> }
-  record export-ret { ret: option<string>, time: option<u64> }
+  record export-ret { ret: option<string> }
   record call { subtask: string, method: option<string>, args: list<string> }
   /// A subtask's result reaching the guest at its call site, from an async `canon lower` that
   /// returned RETURNED, or a sync lowering.
-  record ret { subtask: string, ret: option<string>, time: option<u64> }
+  record ret { subtask: string, ret: option<string> }
   /// A subtask's result, by its SUBTASK event with state RETURNED.
-  record returned { ret: option<string>, time: option<u64> }
+  record returned { ret: option<string> }
   /// How a copy on a stream or future end ended: the canonical ABI's copy result.
   enum copy-result { completed, dropped, cancelled }
-  /// The guest's own read or write on its stream end completed: the count of items copied,
-  /// the same count the other side's `host-done` sees, and how the copy ended.
+  /// The guest's own read or write on its stream end completed: the count of items copied, and
+  /// how the copy ended. The host's `host-done`s can split the items otherwise: it may read one
+  /// write of the guest's in two reads.
   record stream-copy { count: u32, %result: copy-result }
   /// An event the canonical ABI gives the guest about one of its waitables, by its event code.
   /// A future's carries no count: its one value was copied if it completed.
@@ -58,32 +59,33 @@ interface types {
   /// The guest cancels its read or write on its end `end`, and what the cancel returned:
   /// BLOCKED, or the copy, which may have completed before the cancel.
   record guest-cancel { end: string, %result: copy-return }
-  // The host's side of a stream or future the guest shares with it, the other end of the
-  // guest's: in no task, on the line's `host` end. The host's operation and the guest's on one
-  // stream see the same count.
+  // The host's side of a stream or future the guest shares with it: what the host does on the
+  // other end of the guest's. These lines are in no task: their `side` names the stream or future.
 
   /// The host starts writing `items`, a WAVE list, to the guest's end.
   record host-write { items: string }
   /// The host starts reading up to `capacity` items from the guest's end.
   record host-read { capacity: u32 }
-  /// The host's operation on its end completed: the count it wrote, or the items it read as a
-  /// WAVE list, and how it ended.
+  /// The host's operation on its end completed: the count of items copied, for a read also the
+  /// `items` as a WAVE list, and how it ended. A write's `items` are none: its `host-write` has
+  /// them.
   record host-done {
     count: u32,
     items: option<string>,
     %result: copy-result,
   }
-  /// A line's event. Some come from the proxies' forwarding code, the others from the ABI
-  /// hooks alone, each named with the canonical built-in whose hook writes it. "A callback"
-  /// is the `before` hook of a callback's entry, and "its exit" the `after` hook of a lift or
-  /// a callback, by the code it returns.
+  /// A line's event. The calls, returns and resource drops that cross a proxy come from the
+  /// proxies' forwarding code, and the host's side of a stream or future from its relay. The
+  /// others come from the ABI hooks (`crates/abi-instrument/wit/hooks.wit`), and are named after
+  /// the canonical built-in whose hook writes them.
   variant event {
     /// The host calls an export function.
     %export(export-call),
     /// The export function returned to the host.
     export-ret(export-ret),
-    /// The host drops a guest resource, by its own handle value, in the guest's chain; or its
-    /// end of a stream or future, the line's `host`, with none.
+    /// The host drops something. With a value, it is a guest resource, by its own handle value:
+    /// the line is a guest's, in the new task that runs the resource's destructor. With none, it
+    /// is the host's end of the stream or future that the line's `side` names.
     host-drop(option<string>),
     /// The guest calls an import function.
     ///
@@ -92,21 +94,24 @@ interface types {
     /// hook of the caller's async lowering if the callee's lift has no hooks. No proxy lifts
     /// its values, so `args` is empty and its `ret` has none; a replay runs both instances,
     /// which recompute them. The line is a checkpoint and a binding, not an input: a replay
-    /// checks the call happens at the same point, and the line binds the subtask's label and
-    /// opens the callee's task, which has no `export`, for the callee's own lines to cite.
+    /// checks the call happens at the same point, and the line binds the subtask's label. The
+    /// callee's task has no `export`: if its lift has hooks, its own lines follow, and cite it.
     call(call),
-    /// A call's result reaches the guest at its call site. The forwarding code gets the
-    /// host's result first, but the line is where the guest observes it, since the trace is
-    /// in guest observation order: the forwarding code writes it only if the host returns
-    /// while the guest is still in its async lowering, which then returns RETURNED. Otherwise
-    /// hooks alone: the `after` hook of a sync `canon lower`, whose caller other tasks may run
-    /// past while it blocks, or of an async one to another instance of the guest.
+    /// A call's result reaches the guest at its call site. The line is where the guest observes
+    /// the result, not where the host gives it, since the trace is in guest observation order.
+    ///
+    /// The forwarding code writes it if nothing can come between the two: a synchronous call of a
+    /// synchronous import, or an async lowering that returns RETURNED. Otherwise the `after` hook
+    /// does: of a synchronous call of an async function, which may block while other tasks run, or
+    /// of an async lowering to another instance of the guest.
     ret(ret),
     /// The guest drops a host resource.
     guest-drop(string),
-    // The canonical built-ins the guest calls, one line each, named after the built-in and
-    // written when it returns, with what it returned. One that blocks ends the guest's turn
-    // when it is called; the lines of others that run meanwhile come before its own.
+    // The canonical built-ins whose outcome depends on the host or on what else runs: one line for
+    // each call, written when it returns, with what it returned. One that blocks ends the guest's
+    // turn when it is called; the lines of others that run meanwhile come before its own. The
+    // other built-ins, e.g. `stream.new` or `waitable.join`, do the same in a replay, and have no
+    // line.
 
     /// `waitable-set.wait` returned the event it waited for (its `event` hook).
     waitable-set-wait(ready),
@@ -135,23 +140,80 @@ interface types {
     /// The runtime called the task's callback with the event it waited for, or with none
     /// after a yield (the callback's `before` hook).
     callback(option<ready>),
-    /// The host's side of a stream or future, observed by relay on the proxy side.
+
+    // The host's side of a stream or future: in a record, what the relay in the imports proxy does
+    // in the host's place; in a replay, what the mock of the host's end does.
+
+    /// The host started writing.
     host-write(host-write),
+    /// The host started reading.
     host-read(host-read),
+    /// The host's write or read completed.
     host-done(host-done),
   }
   /// Whose a line is. A host's names the object it acts on: its end of a stream or future, for
   /// `host-write`, `host-read`, `host-done` and an end's `host-drop`, or the task whose
   /// `export-ret` it saw. A guest's names the thread it runs on: its task's label for the
   /// task's implicit thread, e.g. `#task-1`, or a spawned thread's, e.g. `#thread-1`, whose
-  /// task is the one that spawned it. That includes the host's `export` and its `host-drop` of
-  /// a guest resource, which start guest code: the export's task, and the task of the
-  /// resource's destructor.
+  /// task is the one that spawned it (no record has these yet: `thread.new-indirect` is not
+  /// supported). A guest's lines include the host's `export` and its `host-drop` of
+  /// a guest resource, which start guest code: they are in the export's task, and in the task of
+  /// the resource's destructor.
   variant side { host(string), guest(string) }
-  /// `with` is the streams and futures whose host's end the line meets: those the guest's
-  /// handle in a copy, a cancel or a stream or future event can be, by Γ. Empty for the other
-  /// lines (`docs/p3-thin-abi.md`, "The trace as a DAG").
-  record line { side: side, %with: list<string>, event: event }
+
+  /// One line of the trace: something the guest or the host did, in the order the recorder saw it.
+  ///
+  /// The last four fields are times, in nanoseconds. They are for people and tools that read the
+  /// trace: only a record has them, and a replay ignores them. `at`, `called-at` and
+  /// `returned-at` are readings of one monotonic clock, which starts near the beginning of the
+  /// record.
+  record line {
+    /// Who did it.
+    side: side,
+    /// The streams and futures this line has to stay in order with, besides its own `side`. For
+    /// the guest's copy, its cancel or its event, these are all the ones its handle could mean.
+    /// For an `export-ret`, they are the ones in the result. Empty for any other line. See "The
+    /// trace as a DAG" in `docs/p3-thin-abi.md`.
+    %with: list<string>,
+    /// What happened.
+    event: event,
+
+    /// When the recorder began to write this line.
+    ///
+    /// It is not exactly when the event happened. A `call` is written before the host is called,
+    /// and a `ret` after the host has returned and its result is converted to text. A built-in
+    /// that blocks, e.g. a wait, is written when it returns, not when the guest called it. A
+    /// host's line on a stream or future has the time of the recorder's relay, which stands in
+    /// for the host, and not of the host itself.
+    at: option<u64>,
+
+    /// How much of the time between the previous line's `at` and this one's the recorder spent on
+    /// its own work: to finish writing the previous line, run its hooks, and convert values to
+    /// text. The previous line is the one before in the trace, whatever its side. This is a
+    /// duration, not a point in time.
+    ///
+    /// It does not include the writing of this line, which the next line's has. It also leaves
+    /// out what the recorder can't measure: the instrumentation code added to the guest, the calls between
+    /// components, and the relays' copying. And it is not always a delay: while the guest waits
+    /// for a timer or the network, the recorder works alongside.
+    overhead: option<u64>,
+
+    /// When the host was called, for the import whose result this line gives the guest. It is
+    /// later than the `at` of the `call` line, which was written first.
+    ///
+    /// Only a line that may come some time after its `call` has this and `returned-at`: a wait,
+    /// a poll, a callback or a cancel that gives a result, and the `ret` of a synchronous call of
+    /// an async import. Any other `ret` comes right after its `call`, so the host took the time
+    /// between the two lines' `at`, less the `overhead` of the `ret`.
+    called-at: option<u64>,
+
+    /// When the host returned that result. The host took `returned-at` - `called-at`, with none of
+    /// the recorder's work in it.
+    ///
+    /// It is not when the guest got the result. That is about `at`, which can be much later if the
+    /// guest was busy. No line marks the moment the host returned.
+    returned-at: option<u64>,
+  }
 }
 
 /// What the runtime in the imports proxy (crates/abi-proxy) gives the recorder in a record.
@@ -198,9 +260,11 @@ interface export-record {
   open-export: func() -> string;
   /// The exports proxy is about to call `method` with `args` in `task`.
   %export: func(task: string, method: string, args: list<string>);
-  /// The export of `task` returned `ret` to the exports proxy, after `time` nanoseconds. The
-  /// task may still run.
-  export-ret: func(task: string, ret: option<string>, time: option<u64>);
+  /// An export returned: the exports proxy converts its result next, for `export-ret`. The
+  /// conversion is the recorder's work, as is that of the arguments, since `open-export`.
+  begin-ret: func();
+  /// The export of `task` returned `ret` to the exports proxy. The task may still run.
+  export-ret: func(task: string, ret: option<string>);
   /// The host drops a guest resource it holds: the own handle value, e.g. "#counter-2". The
   /// drop runs the resource's destructor in a task of its own, until `host-dropped`. The ends
   /// of streams and futures are the imports proxy's relays', which write their lines.
@@ -230,8 +294,8 @@ interface export-replay {
   /// has no more guest lines, or no run could reach them.
   next-export: async func() -> option<export-event>;
   /// The export of `task` returned to the exports proxy, which checked its result against the
-  /// call's `expected-ret`. The check made the mocks of the ends in it, for the host's lines on them,
-  /// which follow the return.
+  /// call's `expected-ret`. The check made the mocks of the stream and future ends in the result,
+  /// so the host's lines on them, which follow the return, can run now.
   export-ret: func(task: string);
   /// The drop `next-export` gave returned: its destructor has run.
   host-dropped: func();
@@ -240,18 +304,19 @@ interface export-replay {
 }
 
 /// What the exports proxy exports in replay, fuzz and dialog modes: the run. A replay's makes
-/// the calls `export-replay` gives. It is async so that a P3 guest's exports can overlap as they did in the
-/// record, so the host must enable the component model async feature, for a P2 guest too.
+/// the calls `export-replay` gives. It is async so that a P3 guest's exports can overlap as they
+/// did in the record. So the host must enable the component model async feature, for a P2 guest
+/// too.
 interface start {
   start: async func();
 }
 
-/// What the runtime in the imports proxy imports: the trace and Γ, which the recorder holds.
 /// The `trace` crate's types.
 world trace {
   import types;
 }
 
+/// What the runtime in the imports proxy imports: the trace and Γ, which the recorder holds.
 world runtime {
   import %record;
   import replay;

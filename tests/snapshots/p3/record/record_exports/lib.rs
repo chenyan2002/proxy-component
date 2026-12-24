@@ -23,18 +23,13 @@ impl exports::test::p3::api::Guest for Stub {
                     .unwrap(),
             );
         proxy::recorder::export_record::export(&__call, "test:p3/api.run", &params);
-        let __start = proxy::util::debug::now();
         let res = wrapped_test::p3::api::run(x).await;
-        let __time = proxy::util::debug::now() - __start;
+        proxy::recorder::export_record::begin_ret();
         let __ret = Some(
             wasm_wave::to_string(&Relate::synth(&res, Sender::Guest, None)).unwrap(),
         );
         let __out = res.to_proxy(Sender::Guest);
-        proxy::recorder::export_record::export_ret(
-            &__call,
-            __ret.as_deref(),
-            Some(__time),
-        );
+        proxy::recorder::export_record::export_ret(&__call, __ret.as_deref());
         __out
     }
     async fn tick(x: u32) -> u32 {
@@ -47,18 +42,13 @@ impl exports::test::p3::api::Guest for Stub {
                     .unwrap(),
             );
         proxy::recorder::export_record::export(&__call, "test:p3/api.tick", &params);
-        let __start = proxy::util::debug::now();
         let res = wrapped_test::p3::api::tick(x).await;
-        let __time = proxy::util::debug::now() - __start;
+        proxy::recorder::export_record::begin_ret();
         let __ret = Some(
             wasm_wave::to_string(&Relate::synth(&res, Sender::Guest, None)).unwrap(),
         );
         let __out = res.to_proxy(Sender::Guest);
-        proxy::recorder::export_record::export_ret(
-            &__call,
-            __ret.as_deref(),
-            Some(__time),
-        );
+        proxy::recorder::export_record::export_ret(&__call, __ret.as_deref());
         __out
     }
     async fn fetch(x: u32) -> u32 {
@@ -71,18 +61,13 @@ impl exports::test::p3::api::Guest for Stub {
                     .unwrap(),
             );
         proxy::recorder::export_record::export(&__call, "test:p3/api.fetch", &params);
-        let __start = proxy::util::debug::now();
         let res = wrapped_test::p3::api::fetch(x).await;
-        let __time = proxy::util::debug::now() - __start;
+        proxy::recorder::export_record::begin_ret();
         let __ret = Some(
             wasm_wave::to_string(&Relate::synth(&res, Sender::Guest, None)).unwrap(),
         );
         let __out = res.to_proxy(Sender::Guest);
-        proxy::recorder::export_record::export_ret(
-            &__call,
-            __ret.as_deref(),
-            Some(__time),
-        );
+        proxy::recorder::export_record::export_ret(&__call, __ret.as_deref());
         __out
     }
     async fn block(x: u32) -> u32 {
@@ -95,18 +80,13 @@ impl exports::test::p3::api::Guest for Stub {
                     .unwrap(),
             );
         proxy::recorder::export_record::export(&__call, "test:p3/api.block", &params);
-        let __start = proxy::util::debug::now();
         let res = wrapped_test::p3::api::block(x).await;
-        let __time = proxy::util::debug::now() - __start;
+        proxy::recorder::export_record::begin_ret();
         let __ret = Some(
             wasm_wave::to_string(&Relate::synth(&res, Sender::Guest, None)).unwrap(),
         );
         let __out = res.to_proxy(Sender::Guest);
-        proxy::recorder::export_record::export_ret(
-            &__call,
-            __ret.as_deref(),
-            Some(__time),
-        );
+        proxy::recorder::export_record::export_ret(&__call, __ret.as_deref());
         __out
     }
     async fn spin(x: u32) -> u32 {
@@ -119,18 +99,13 @@ impl exports::test::p3::api::Guest for Stub {
                     .unwrap(),
             );
         proxy::recorder::export_record::export(&__call, "test:p3/api.spin", &params);
-        let __start = proxy::util::debug::now();
         let res = wrapped_test::p3::api::spin(x).await;
-        let __time = proxy::util::debug::now() - __start;
+        proxy::recorder::export_record::begin_ret();
         let __ret = Some(
             wasm_wave::to_string(&Relate::synth(&res, Sender::Guest, None)).unwrap(),
         );
         let __out = res.to_proxy(Sender::Guest);
-        proxy::recorder::export_record::export_ret(
-            &__call,
-            __ret.as_deref(),
-            Some(__time),
-        );
+        proxy::recorder::export_record::export_ret(&__call, __ret.as_deref());
         __out
     }
     async fn peek(c: &exports::test::p3::api::Counter) -> u32 {
@@ -143,18 +118,13 @@ impl exports::test::p3::api::Guest for Stub {
                     .unwrap(),
             );
         proxy::recorder::export_record::export(&__call, "test:p3/api.peek", &params);
-        let __start = proxy::util::debug::now();
         let res = wrapped_test::p3::api::peek(&c).await;
-        let __time = proxy::util::debug::now() - __start;
+        proxy::recorder::export_record::begin_ret();
         let __ret = Some(
             wasm_wave::to_string(&Relate::synth(&res, Sender::Guest, None)).unwrap(),
         );
         let __out = res.to_proxy(Sender::Guest);
-        proxy::recorder::export_record::export_ret(
-            &__call,
-            __ret.as_deref(),
-            Some(__time),
-        );
+        proxy::recorder::export_record::export_ret(&__call, __ret.as_deref());
         __out
     }
     async fn keep(c: exports::test::p3::api::Counter) -> u32 {
@@ -167,18 +137,13 @@ impl exports::test::p3::api::Guest for Stub {
                     .unwrap(),
             );
         proxy::recorder::export_record::export(&__call, "test:p3/api.keep", &params);
-        let __start = proxy::util::debug::now();
         let res = wrapped_test::p3::api::keep(c).await;
-        let __time = proxy::util::debug::now() - __start;
+        proxy::recorder::export_record::begin_ret();
         let __ret = Some(
             wasm_wave::to_string(&Relate::synth(&res, Sender::Guest, None)).unwrap(),
         );
         let __out = res.to_proxy(Sender::Guest);
-        proxy::recorder::export_record::export_ret(
-            &__call,
-            __ret.as_deref(),
-            Some(__time),
-        );
+        proxy::recorder::export_record::export_ret(&__call, __ret.as_deref());
         __out
     }
     async fn fresh(x: u32) -> u32 {
@@ -191,18 +156,13 @@ impl exports::test::p3::api::Guest for Stub {
                     .unwrap(),
             );
         proxy::recorder::export_record::export(&__call, "test:p3/api.fresh", &params);
-        let __start = proxy::util::debug::now();
         let res = wrapped_test::p3::api::fresh(x).await;
-        let __time = proxy::util::debug::now() - __start;
+        proxy::recorder::export_record::begin_ret();
         let __ret = Some(
             wasm_wave::to_string(&Relate::synth(&res, Sender::Guest, None)).unwrap(),
         );
         let __out = res.to_proxy(Sender::Guest);
-        proxy::recorder::export_record::export_ret(
-            &__call,
-            __ret.as_deref(),
-            Some(__time),
-        );
+        proxy::recorder::export_record::export_ret(&__call, __ret.as_deref());
         __out
     }
     async fn abort(x: u32) -> u32 {
@@ -215,18 +175,13 @@ impl exports::test::p3::api::Guest for Stub {
                     .unwrap(),
             );
         proxy::recorder::export_record::export(&__call, "test:p3/api.abort", &params);
-        let __start = proxy::util::debug::now();
         let res = wrapped_test::p3::api::abort(x).await;
-        let __time = proxy::util::debug::now() - __start;
+        proxy::recorder::export_record::begin_ret();
         let __ret = Some(
             wasm_wave::to_string(&Relate::synth(&res, Sender::Guest, None)).unwrap(),
         );
         let __out = res.to_proxy(Sender::Guest);
-        proxy::recorder::export_record::export_ret(
-            &__call,
-            __ret.as_deref(),
-            Some(__time),
-        );
+        proxy::recorder::export_record::export_ret(&__call, __ret.as_deref());
         __out
     }
     async fn late(x: u32) -> u32 {
@@ -239,18 +194,13 @@ impl exports::test::p3::api::Guest for Stub {
                     .unwrap(),
             );
         proxy::recorder::export_record::export(&__call, "test:p3/api.late", &params);
-        let __start = proxy::util::debug::now();
         let res = wrapped_test::p3::api::late(x).await;
-        let __time = proxy::util::debug::now() - __start;
+        proxy::recorder::export_record::begin_ret();
         let __ret = Some(
             wasm_wave::to_string(&Relate::synth(&res, Sender::Guest, None)).unwrap(),
         );
         let __out = res.to_proxy(Sender::Guest);
-        proxy::recorder::export_record::export_ret(
-            &__call,
-            __ret.as_deref(),
-            Some(__time),
-        );
+        proxy::recorder::export_record::export_ret(&__call, __ret.as_deref());
         __out
     }
 }

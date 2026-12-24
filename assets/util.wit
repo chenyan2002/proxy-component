@@ -1,12 +1,14 @@
 package proxy:util;
 
-/// The host's stdio, clock and exit, for the generated components, which have no WASI: the
-/// imports proxy times calls with `now` and reports a divergence with `eprint` before it traps.
+/// The host's stdio, clock, randomness and exit, for the generated components, which have no WASI.
+/// In a record, the imports proxy times the trace's lines with `now`. In a record or a replay, it
+/// reports an error with `eprint` before it traps. A fuzzer draws its values from `get-random`.
 interface debug {
   print: func(x: string);
   eprint: func(x: string);
   get-random: func() -> list<u8>;
-  /// A monotonic clock, in nanoseconds.
+  /// A monotonic clock, in nanoseconds since some moment in the run: its first reading, or with
+  /// --use-host-recorder the start of the run.
   now: func() -> u64;
   /// Ends the run with `code`: a replayed `wasi:cli/exit`.
   exit: func(code: s32);
@@ -44,15 +46,15 @@ interface gamma-types {
   record resource-type { owner: owner, name: string }
   /// τ: what a label is bound to. A task is the callee's side of an export call, a subtask the
   /// caller's side of an import call, a thread one a task spawned. A stream or future is the
-  /// one the guest is a party to, whichever side made it; a relay's own stream to the outside
-  /// is not bound. Its payload type is the caller's to know, at every site, so it is not here.
+  /// one the guest is a party to, whichever side made it; a relay's own stream to the host is
+  /// not bound. Its payload type is the caller's to know, at every site, so it is not here.
   variant kind { %resource(resource-type), task, subtask, thread, %stream, %future }
   /// An index in one of a guest instance's tables.
   record slot { instance: u32, index: u32 }
   /// Which of the two ends of a stream or future.
   enum end-kind { readable, writable }
-  /// Where an end is: in the guest, or out of it, held by a relay, an endpoint or a value in
-  /// flight. Γ doesn't keep the guest's handle for an end: no hook sees an end cross, and the
+  /// Where an end is: in the guest, or out of it, held by a relay or a replay's mock, or in a
+  /// value in flight. Γ doesn't keep the guest's handle for an end: no hook sees an end cross, and the
   /// guest will name one by its pair's identity instead (`docs/p3-thin-abi.md`, "Pair
   /// identity").
   enum place { guest, out }
@@ -100,16 +102,16 @@ interface gamma {
   /// task returns.
   end-scope: func(task: string);
 
-  // Stream and future ends. A relay binds the stream or future the guest is a party to when an
-  // end crosses: `open` binds it, in no task, with both ends out of the guest, and
-  // `attach-end` puts in the guest the end the guest has. The label closes when the relay has
-  // seen both ends dropped.
+  // Stream and future ends. The stream or future the guest is a party to is bound when an end
+  // crosses, by the proxy in a record and by the end's mock in a replay: `open` binds it, in no
+  // task, with both ends out of the guest, and `attach-end` puts in the guest the end the guest
+  // has. The label closes when the relay or the mock has seen both ends dropped.
 
   /// Puts `end` of the stream or future `label`, at `kind`, in the guest: the end was out of
   /// it.
   attach-end: func(label: string, kind: kind, end: end-kind) -> result<_, string>;
-  /// Drops `end` of the stream or future `label`, wherever it is: the relay's own, or the
-  /// guest's, once the relay sees it dropped. Returns whether it was the last, which consumes
+  /// Drops `end` of the stream or future `label`, wherever it is: the host's, which the
+  /// relay or the mock holds, or the guest's, once that sees it dropped. Returns whether it was the last, which consumes
   /// the label.
   drop-end: func(label: string, end: end-kind) -> result<bool, string>;
   /// The live streams or futures, by `kind`, whose `end` is in the guest, in label order: the

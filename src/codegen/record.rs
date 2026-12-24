@@ -37,16 +37,16 @@ impl State {
                 quote! { Some(&__call) },
                 quote! { let __call = proxy::recorder::export_record::open_export(); },
                 quote! { proxy::recorder::export_record::export(&__call, #display_name, &params); },
-                quote! { proxy::recorder::export_record::export_ret(&__call, __ret.as_deref(), Some(__time)) },
+                quote! { proxy::recorder::export_record::export_ret(&__call, __ret.as_deref()) },
             )
         } else {
             (
                 quote! { Sender::Guest },
                 quote! { Sender::Host },
                 quote! { None },
-                quote! {},
+                quote! { abi_proxy::component::begin_work::<Io>(); },
                 quote! { let __call = abi_proxy::component::call::<Io>(#display_name, params); },
-                quote! { abi_proxy::component::ret::<Io>(&__call, __ret, __time) },
+                quote! { abi_proxy::component::ret::<Io>(&__call, __ret, __called_at, __returned_at) },
             )
         };
         let func: syn::Expr = match (resource.is_some(), &wit_func.kind) {
@@ -73,6 +73,21 @@ impl State {
         } else {
             quote! { mut }
         };
+        // The value conversions and the lines around the forwarded call are the recorder's work, and
+        // the call is not. A host's call begins the work in `open_export`, and ends it in `export`.
+        let (called, returned, ended) = if is_export {
+            (
+                quote! {},
+                quote! { proxy::recorder::export_record::begin_ret(); },
+                quote! {},
+            )
+        } else {
+            (
+                quote! { let __called_at = abi_proxy::component::end_work::<Io>(); },
+                quote! { let __returned_at = abi_proxy::component::begin_work::<Io>(); },
+                quote! { abi_proxy::component::end_work::<Io>(); },
+            )
+        };
         // An export's result is converted before its return is reported: the conversion hands
         // the result's ends to their relays, and the `ExportRet` meets them.
         let convert_ret = if is_export {
@@ -84,23 +99,25 @@ impl State {
         } else {
             quote! {
                 #close;
-                #ret
+                let __out = #ret;
+                #ended
+                __out
             }
         };
-        // Times the call alone, without the value conversions around it.
         let record_ret = if get_return_type(&sig.output).is_none() {
             quote! {
-                let __start = proxy::util::debug::now();
+                #called
                 #func(#(#call_args),*)#await_;
-                let __time = proxy::util::debug::now() - __start;
+                #returned
                 let __ret: Option<String> = None;
                 #close;
+                #ended
             }
         } else {
             quote! {
-               let __start = proxy::util::debug::now();
+               #called
                let res = #func(#(#call_args),*)#await_;
-               let __time = proxy::util::debug::now() - __start;
+               #returned
                let __ret = Some(wasm_wave::to_string(&Relate::synth(&res, #ret_sender, None)).unwrap());
                #convert_ret
             }
@@ -123,15 +140,18 @@ impl State {
     /// side holding it: the guest in the imports component, the host in the exports component.
     /// The host's runs the guest's destructor in a task of its own, which ends once it returns.
     pub fn generate_record_drop(&self) -> syn::ImplItemFn {
-        let (sender, report, dropped) = if self.proxy == Proxy::Exports {
+        let synth =
+            |sender| quote! { wasm_wave::to_string(&Relate::synth(&res, #sender, None)).unwrap() };
+        let (wave, report, dropped) = if self.proxy == Proxy::Exports {
             (
-                quote! { Sender::Host },
+                synth(quote! { Sender::Host }),
                 quote! { proxy::recorder::export_record::host_drop(&wave) },
                 quote! { proxy::recorder::export_record::host_dropped() },
             )
         } else {
+            let wave = synth(quote! { Sender::Guest });
             (
-                quote! { Sender::Guest },
+                quote! { abi_proxy::component::working::<Io, _>(|| #wave) },
                 quote! { abi_proxy::component::guest_drop::<Io>(&wave) },
                 quote! {},
             )
@@ -140,7 +160,7 @@ impl State {
             unsafe fn resource_from_raw_(handle: *mut Option<Self>) -> Option<Self> {
                 // `None` if `into_inner` moved the resource out, e.g. to pass it on: not a drop.
                 if let Some(res) = *unsafe { Box::from_raw(handle) } {
-                    let wave = wasm_wave::to_string(&Relate::synth(&res, #sender, None)).unwrap();
+                    let wave = #wave;
                     #report;
                     drop(res);
                     #dropped;

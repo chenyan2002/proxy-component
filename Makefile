@@ -112,7 +112,7 @@ test-fixture:
 	    $(FIXTURE_OUT)/trace.out > $(FIXTURE_OUT)/swapped.out
 	$(REPLAY_FAILS) $(FIXTURE_OUT)/swapped -q '#counter-4 is bound at test:host/types@0.1.0.counter (the host.s), used at test:guest/tally@0.1.0.counter (the guest.s)'
 	# A session moved back to the guest is no longer the host's to drop.
-	sed -e 's/"HostDrop":"#session-1"}/"HostDrop":"#session-3"}/' \
+	sed -e 's/"HostDrop":"#session-1"/"HostDrop":"#session-3"/' \
 	    $(FIXTURE_OUT)/trace.out > $(FIXTURE_OUT)/moved.out
 	$(REPLAY_FAILS) $(FIXTURE_OUT)/moved -q '#session-3 is not bound'
 	# The host lends a counter to `run`, which record can't produce: a trace by hand. `#c` is lent
@@ -143,26 +143,26 @@ test-p3-stream:
 	grep '^{' $(P3S_OUT)/record.out > $(P3S_OUT)/trace.out
 	# A stream the host makes: its relay's writes to the guest, which reads them, and its drop
 	grep -q '"Ret":{"subtask":"#subtask-1","ret":"#stream-1"' $(P3S_OUT)/trace.out
-	grep -q '{"side":{"Host":"#stream-1"},"HostWrite":{"items":"\[1, 2, 3\]"}}' $(P3S_OUT)/trace.out
+	grep -q '{"side":{"Host":"#stream-1"},"HostWrite":{"items":"\[1, 2, 3\]"}' $(P3S_OUT)/trace.out
 	grep -q '"WaitableSetWait":{"source":"@0:1","event":{"StreamRead":{"count":3,"result":"Completed"}}}' $(P3S_OUT)/trace.out
-	grep -q '{"side":{"Host":"#stream-1"},"HostDrop":null}' $(P3S_OUT)/trace.out
+	grep -q '{"side":{"Host":"#stream-1"},"HostDrop":null' $(P3S_OUT)/trace.out
 	# The second stream's end gets the first one's handle
-	grep -q '{"side":{"Host":"#stream-2"},"HostWrite":{"items":"\[1, 2, 3\]"}}' $(P3S_OUT)/trace.out
+	grep -q '{"side":{"Host":"#stream-2"},"HostWrite":{"items":"\[1, 2, 3\]"}' $(P3S_OUT)/trace.out
 	# A stream the guest makes and sends: its relay reads the guest's writes, then its drop
 	grep -q '"args":\["#stream-3"\]' $(P3S_OUT)/trace.out
-	grep -q '{"side":{"Host":"#stream-3"},"HostDone":{"count":4,"items":"\[1, 2, 3, 4\]","result":"Completed"}}' $(P3S_OUT)/trace.out
-	grep -q '{"side":{"Host":"#stream-3"},"HostDone":{"count":0,"items":"\[\]","result":"Dropped"}}' $(P3S_OUT)/trace.out
+	grep -q '{"side":{"Host":"#stream-3"},"HostDone":{"count":4,"items":"\[1, 2, 3, 4\]","result":"Completed"}' $(P3S_OUT)/trace.out
+	grep -q '{"side":{"Host":"#stream-3"},"HostDone":{"count":0,"items":"\[\]","result":"Dropped"}' $(P3S_OUT)/trace.out
 	# The guest's own write, which blocks until the relay reads it, meets the stream it sent,
 	# the one stream whose writable end is in the guest
-	grep -q '{"side":{"Guest":"#task-2"},"with":\["#stream-3"\],"Write":{"end":"@0:2","len":4,"result":"Blocked"}}' $(P3S_OUT)/trace.out
-	grep -q '{"side":{"Guest":"#task-2"},"with":\["#stream-3"\],"WaitableSetWait":{"source":"@0:2","event":{"StreamWrite":{"count":4,"result":"Completed"}}}}' $(P3S_OUT)/trace.out
+	grep -q '{"side":{"Guest":"#task-2"},"with":\["#stream-3"\],"Write":{"end":"@0:2","len":4,"result":"Blocked"}' $(P3S_OUT)/trace.out
+	grep -q '{"side":{"Guest":"#task-2"},"with":\["#stream-3"\],"WaitableSetWait":{"source":"@0:2","event":{"StreamWrite":{"count":4,"result":"Completed"}}}' $(P3S_OUT)/trace.out
 	# A read of a future meets the futures alone
-	grep -q '{"side":{"Guest":"#task-3"},"with":\["#future-1"\],"Read":{"end":"@0:1","len":null,"result":"Blocked"}}' $(P3S_OUT)/trace.out
+	grep -q '{"side":{"Guest":"#task-3"},"with":\["#future-1"\],"Read":{"end":"@0:1","len":null,"result":"Blocked"}' $(P3S_OUT)/trace.out
 	# A future the host resolves
-	grep -q '{"side":{"Host":"#future-1"},"HostWrite":{"items":"\[70\]"}}' $(P3S_OUT)/trace.out
+	grep -q '{"side":{"Host":"#future-1"},"HostWrite":{"items":"\[70\]"}' $(P3S_OUT)/trace.out
 	# A stream the caller passes to an export, which the exports proxy hands to a relay
 	grep -q '"Export":{"method":"test:p3s/api.count","args":\["#stream-4"\]}' $(P3S_OUT)/trace.out
-	grep -q '{"side":{"Host":"#stream-4"},"HostWrite":{"items":"\[1, 2, 3, 4, 5\]"}}' $(P3S_OUT)/trace.out
+	grep -q '{"side":{"Host":"#stream-4"},"HostWrite":{"items":"\[1, 2, 3, 4, 5\]"}' $(P3S_OUT)/trace.out
 	# A stream an export returns, which the guest writes after it returned: the return hands the
 	# host its end, so it meets the stream
 	grep -q '{"side":{"Host":"#task-5"},"with":\["#stream-5"\],"ExportRet":{"ret":"#stream-5"' $(P3S_OUT)/trace.out
@@ -171,7 +171,7 @@ test-p3-stream:
 	$(INSTRUMENT) -m replay $(P3S_OUT)/guest.wasm
 	$(REPLAY) < $(P3S_OUT)/trace.out
 	# The host's writes are the guest's input ...
-	sed -e 's/{"side":{"Host":"#stream-1"},"HostWrite":{"items":"\[1, 2, 3\]"}}/{"side":{"Host":"#stream-1"},"HostWrite":{"items":"[1, 2, 4]"}}/' $(P3S_OUT)/trace.out > $(P3S_OUT)/write.out
+	sed -e 's/{"side":{"Host":"#stream-1"},"HostWrite":{"items":"\[1, 2, 3\]"}/{"side":{"Host":"#stream-1"},"HostWrite":{"items":"[1, 2, 4]"}/' $(P3S_OUT)/trace.out > $(P3S_OUT)/write.out
 	$(REPLAY_FAILS) $(P3S_OUT)/write -qx 'expected 12, the guest sent 13'
 	# ... and what the host reads, and how many items the guest takes, are checked
 	sed -e 's/"items":"\[1, 2, 3, 4\]"/"items":"[1, 2, 3, 5]"/' $(P3S_OUT)/trace.out > $(P3S_OUT)/read.out
@@ -207,9 +207,9 @@ test-p3:
 	tail -1 $(P3_OUT)/record.out | grep -qx '(1020, 1040, 1050, 1030, 8, 1091, 10, 20, 30, 40, 50, 4, 1130)'
 	grep '^{' $(P3_OUT)/record.out > $(P3_OUT)/trace.out
 	# A result at once, one delivered by a wait, one the caller blocked for, and a poll that hits
-	grep -q '"Ret":{"subtask":"#subtask-1","ret":"10","time":[0-9a-z]*}' $(P3_OUT)/trace.out
-	grep -q '"WaitableSetWait":{"source":"#subtask-2","event":{"Subtask":{"ret":"1010","time":[0-9a-z]*}}}' $(P3_OUT)/trace.out
-	grep -q '"Ret":{"subtask":"#subtask-6","ret":"1030","time":[0-9a-z]*}' $(P3_OUT)/trace.out
+	grep -q '"Ret":{"subtask":"#subtask-1","ret":"10"},"at":[0-9]*,"overhead":[0-9]*}' $(P3_OUT)/trace.out
+	grep -q '"WaitableSetWait":{"source":"#subtask-2","event":{"Subtask":{"ret":"1010"}}}' $(P3_OUT)/trace.out
+	grep -q '"Ret":{"subtask":"#subtask-6","ret":"1030"}' $(P3_OUT)/trace.out
 	grep -q '"WaitableSetPoll":{"source":"#subtask-7"' $(P3_OUT)/trace.out
 	# A callback-lifted task's wait: its callback code, then the callback with the event
 	grep -q '"CallbackCode":"Wait"' $(P3_OUT)/trace.out
@@ -222,7 +222,7 @@ test-p3:
 	grep -q '"Ret":{"subtask":"#subtask-[0-9]*","ret":"#counter-4"' $(P3_OUT)/trace.out
 	# A cancel that ends a pending call, and one that comes after the call returned
 	grep -q '"SubtaskCancel":{"subtask":"#subtask-15","result":"CancelledBeforeReturned"}' $(P3_OUT)/trace.out
-	grep -q '"SubtaskCancel":{"subtask":"#subtask-16","result":{"Returned":{"ret":"1130",' $(P3_OUT)/trace.out
+	grep -q '"SubtaskCancel":{"subtask":"#subtask-16","result":{"Returned":{"ret":"1130"}}},"at":[0-9]*,"overhead":[0-9]*,"called_at":[0-9]*,"returned_at":[0-9]*}' $(P3_OUT)/trace.out
 	$(INSTRUMENT) -m replay $(P3_OUT)/guest.wasm
 	$(REPLAY) < $(P3_OUT)/trace.out
 	# A replay checks the guest's calls against the trace ...
@@ -233,7 +233,7 @@ test-p3:
 	$(REPLAY_FAILS) $(P3_OUT)/ret -qx 'expected 1020, the guest sent 1021'
 	# ... including whether a cancel came too late: then the replay delivers the call's result
 	# first, so the guest's cancel returns RETURNED, and abort returns 2
-	sed -e 's/"subtask":"#subtask-15","result":"CancelledBeforeReturned"/"subtask":"#subtask-15","result":{"Returned":{"ret":"1110","time":null}}/' $(P3_OUT)/trace.out > $(P3_OUT)/late.out
+	sed -e 's/"subtask":"#subtask-15","result":"CancelledBeforeReturned"/"subtask":"#subtask-15","result":{"Returned":{"ret":"1110"}}/' $(P3_OUT)/trace.out > $(P3_OUT)/late.out
 	$(REPLAY_FAILS) $(P3_OUT)/late -qx 'expected 4, the guest sent 2'
 	# A trace with a line the run never reaches fails
 	cp $(P3_OUT)/trace.out $(P3_OUT)/longer.out

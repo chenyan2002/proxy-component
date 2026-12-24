@@ -32,6 +32,19 @@ pub struct Line {
     pub with: Vec<String>,
     #[serde(flatten)]
     pub event: Event,
+    /// In a record, when the line was written, in nanoseconds on a monotonic clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<u64>,
+    /// In a record, how much of the time since the line before was the recorder's own work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overhead: Option<u64>,
+    /// In a record's line that gives the guest the result of an import outside the call,
+    /// or from a synchronous call that may block, when the host was called, on the same clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub called_at: Option<u64>,
+    /// With `called_at`, when the host returned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub returned_at: Option<u64>,
 }
 
 mod bindings {
@@ -70,15 +83,6 @@ impl Event {
             _ => None,
         }
     }
-
-    pub fn ready_mut(&mut self) -> Option<&mut Ready> {
-        match self {
-            Event::WaitableSetWait(ready)
-            | Event::WaitableSetPoll(Some(ready))
-            | Event::Callback(Some(ready)) => Some(ready),
-            _ => None,
-        }
-    }
 }
 
 impl Line {
@@ -89,6 +93,10 @@ impl Line {
             side: Side::Guest(thread.into()),
             with: vec![],
             event,
+            at: None,
+            overhead: None,
+            called_at: None,
+            returned_at: None,
         }
     }
 
@@ -98,6 +106,10 @@ impl Line {
             side: Side::Host(object.into()),
             with: vec![],
             event,
+            at: None,
+            overhead: None,
+            called_at: None,
+            returned_at: None,
         }
     }
 
@@ -145,14 +157,14 @@ mod tests {
     fn lines_round_trip_in_the_documented_shape() {
         let text = r##"{"side":{"Guest":"#task-1"},"Export":{"method":"m.run","args":["1"]}}
 {"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-1","method":"m.get","args":["1"]}}
-{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-1","ret":"2","time":7}}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-1","ret":"2"},"at":7,"overhead":2}
 {"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-2","method":null,"args":[]}}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Wait"}
 {"side":{"Guest":"#thread-1"},"ThreadYield":null}
-{"side":{"Guest":"#task-1"},"Callback":{"source":"#subtask-2","event":{"Subtask":{"ret":"3","time":5}}}}
+{"side":{"Guest":"#task-1"},"Callback":{"source":"#subtask-2","event":{"Subtask":{"ret":"3"}}},"at":9,"called_at":2,"returned_at":5}
 {"side":{"Guest":"#task-1"},"WaitableSetPoll":null}
 {"side":{"Guest":"#task-1"},"ThreadYield":null}
-{"side":{"Host":"#task-1"},"ExportRet":{"ret":"4","time":null}}
+{"side":{"Host":"#task-1"},"ExportRet":{"ret":"4"}}
 {"side":{"Guest":"#task-2"},"HostDrop":"#x-1"}
 {"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"@0:3","event":{"StreamRead":{"count":2,"result":"Completed"}}}}
 {"side":{"Guest":"#task-1"},"WaitableSetPoll":{"source":"@0:4","event":{"FutureWrite":"Dropped"}}}
@@ -165,7 +177,7 @@ mod tests {
 {"side":{"Guest":"#task-1"},"CancelRead":{"end":"@0:3","result":{"Copied":{"count":2,"result":"Cancelled"}}}}
 {"side":{"Guest":"#task-1"},"SubtaskCancel":{"subtask":"#subtask-3","result":"Blocked"}}
 {"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"#subtask-3","event":"SubtaskCancelled"}}
-{"side":{"Guest":"#task-1"},"SubtaskCancel":{"subtask":"#subtask-4","result":{"Returned":{"ret":"5","time":6}}}}
+{"side":{"Guest":"#task-1"},"SubtaskCancel":{"subtask":"#subtask-4","result":{"Returned":{"ret":"5"}}}}
 {"side":{"Guest":"#task-1"},"SubtaskCancel":{"subtask":"#subtask-5","result":"CancelledBeforeReturned"}}
 "##;
         let lines = parse(text);
@@ -197,7 +209,6 @@ mod tests {
             Event::Ret(Ret {
                 subtask: "#subtask-1".into(),
                 ret: None,
-                time: None,
             })
         );
     }

@@ -4,7 +4,8 @@
 //! answer from the trace.
 use abi_instrument::{INTERFACE, instrument};
 use abi_proxy::{
-    Context, Error, Export, ExportEvent, Mode, Op, Reader, Record, Replay, Runtime, Site, Writer,
+    Context, Error, Export, ExportEvent, Mode, Op, Reader, Record, Replay, Runtime, Site, Times,
+    Writer,
 };
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
@@ -279,7 +280,7 @@ fn record(
                         })
                         .map_err(err)?;
                     let (r,) = func.call_concurrent(a, (x,)).await?;
-                    a.with(|mut s| s.data_mut().rt.export_ret(&task, Some(r.to_string()), None))
+                    a.with(|mut s| s.data_mut().rt.export_ret(&task, Some(r.to_string())))
                         .map_err(err)?;
                     wasmtime::error::Ok(r)
                 });
@@ -437,13 +438,13 @@ fn overlapping_exports_record_their_own_turns() -> Result<()> {
             r#"{"Export":{"method":"run","args":["1"]}}"#,
             // At once: the result at the call site.
             r##"{"Call":{"subtask":"#subtask-1","method":"get","args":["1"]}}"##,
-            r##"{"Ret":{"subtask":"#subtask-1","ret":"10","time":null}}"##,
+            r##"{"Ret":{"subtask":"#subtask-1","ret":"10"}}"##,
             // Pending: a poll gets nothing, and a stackful wait gets it.
             r##"{"Call":{"subtask":"#subtask-2","method":"get","args":["101"]}}"##,
             r#"{"WaitableSetPoll":null}"#,
-            r##"{"WaitableSetWait":{"source":"#subtask-2","event":{"Subtask":{"ret":"1010","time":null}}}}"##,
+            r##"{"WaitableSetWait":{"source":"#subtask-2","event":{"Subtask":{"ret":"1010"}}}}"##,
             r#"{"CallbackCode":"Exit"}"#,
-            r#"{"ExportRet":{"ret":"1020","time":null}}"#,
+            r#"{"ExportRet":{"ret":"1020"}}"#,
         ]
     );
     assert_eq!(
@@ -454,7 +455,7 @@ fn overlapping_exports_record_their_own_turns() -> Result<()> {
             // The callback, with no event.
             r#"{"Callback":null}"#,
             r#"{"CallbackCode":"Exit"}"#,
-            r#"{"ExportRet":{"ret":"8","time":null}}"#,
+            r#"{"ExportRet":{"ret":"8"}}"#,
         ]
     );
     assert_eq!(
@@ -464,9 +465,9 @@ fn overlapping_exports_record_their_own_turns() -> Result<()> {
             r##"{"Call":{"subtask":"#subtask-5","method":"get","args":["105"]}}"##,
             r#"{"CallbackCode":"Wait"}"#,
             // The callback, with the subtask's return.
-            r##"{"Callback":{"source":"#subtask-5","event":{"Subtask":{"ret":"1050","time":null}}}}"##,
+            r##"{"Callback":{"source":"#subtask-5","event":{"Subtask":{"ret":"1050"}}}}"##,
             r#"{"CallbackCode":"Exit"}"#,
-            r#"{"ExportRet":{"ret":"1050","time":null}}"#,
+            r#"{"ExportRet":{"ret":"1050"}}"#,
         ]
     );
     assert_eq!(
@@ -475,9 +476,9 @@ fn overlapping_exports_record_their_own_turns() -> Result<()> {
             r#"{"Export":{"method":"block","args":["3"]}}"#,
             // A synchronous call: the result at the call site, after the caller blocked.
             r##"{"Call":{"subtask":"#subtask-6","method":"get","args":["103"]}}"##,
-            r##"{"Ret":{"subtask":"#subtask-6","ret":"1030","time":null}}"##,
+            r##"{"Ret":{"subtask":"#subtask-6","ret":"1030"}}"##,
             r#"{"CallbackCode":"Exit"}"#,
-            r#"{"ExportRet":{"ret":"1030","time":null}}"#,
+            r#"{"ExportRet":{"ret":"1030"}}"#,
         ]
     );
     // Results are in the trace where the guest got them: the task-2 turn ran while task-1 waited,
@@ -486,14 +487,12 @@ fn overlapping_exports_record_their_own_turns() -> Result<()> {
     assert!(
         at(r##"{"side":{"Guest":"#task-2"},"WaitableSetPoll":null}"##)
             < at(
-                r##"{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"#subtask-2","event":{"Subtask":{"ret":"1010","time":null}}}}"##
+                r##"{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"#subtask-2","event":{"Subtask":{"ret":"1010"}}}}"##
             )
     );
     assert!(
         at(r##"{"side":{"Guest":"#task-4"},"CallbackCode":"Wait"}"##)
-            < at(
-                r##"{"side":{"Guest":"#task-5"},"Ret":{"subtask":"#subtask-6","ret":"1030","time":null}}"##
-            )
+            < at(r##"{"side":{"Guest":"#task-5"},"Ret":{"subtask":"#subtask-6","ret":"1030"}}"##)
     );
     // The trace reads back as written.
     assert_eq!(trace::parse(&trace::print(&lines)), lines);
@@ -515,9 +514,9 @@ fn a_call_between_instances_has_no_method() -> Result<()> {
 {"side":{"Guest":"#task-2"},"CallbackCode":"Yield"}
 {"side":{"Guest":"#task-2"},"Callback":null}
 {"side":{"Guest":"#task-2"},"CallbackCode":"Exit"}
-{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"#subtask-1","event":{"Subtask":{"ret":null,"time":null}}}}
+{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"#subtask-1","event":{"Subtask":{"ret":null}}}}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Exit"}
-{"side":{"Host":"#task-1"},"ExportRet":{"ret":"42","time":null}}
+{"side":{"Host":"#task-1"},"ExportRet":{"ret":"42"}}
 "##
     );
     assert_eq!(replay(CALL, |_| Ok(()), &lines)?, results);
@@ -595,6 +594,12 @@ mod runtime {
 
     #[test]
     fn results_are_delivered_in_the_order_the_guest_observes_them() {
+        let times = |called_at, returned_at| {
+            Some(Times {
+                called_at,
+                returned_at,
+            })
+        };
         let mut r = recorder();
         let task = r.open_export().unwrap();
         r.export(&task, "run".into(), vec![]).unwrap();
@@ -605,22 +610,28 @@ mod runtime {
         r.after(LOWER, 1, 0, 0, 0, started(4)).unwrap();
         r.before(WAIT_SITE, 1, 9, 0, 0).unwrap();
         // The host answers b first, but the guest gets a first.
-        r.ret(&b, Some("20".into()), None).unwrap();
-        r.ret(&a, Some("10".into()), None).unwrap();
+        r.ret(&b, Some("20".into()), times(2, 5)).unwrap();
+        r.ret(&a, Some("10".into()), times(1, 6)).unwrap();
         r.event(WAIT_SITE, 1, 9, EVENT_SUBTASK, (3, RETURNED))
             .unwrap();
         r.before(WAIT_SITE, 1, 9, 0, 0).unwrap();
         r.event(WAIT_SITE, 1, 9, EVENT_SUBTASK, (4, RETURNED))
             .unwrap();
+        // This one the guest gets in the call, so the lines around it have its times.
+        let c = r.call("get".into(), vec!["3".into()]).unwrap();
+        r.ret(&c, Some("30".into()), times(8, 9)).unwrap();
+        r.after(LOWER, 1, 0, 0, 0, RETURNED as u64).unwrap();
         r.after(LIFT, 1, 0, 0, 0, EXIT).unwrap();
-        r.export_ret(&task, None, None).unwrap();
+        r.export_ret(&task, None).unwrap();
         assert_eq!(
             json(take_lines(&mut r))[3..],
             [
-                r##"{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"#subtask-1","event":{"Subtask":{"ret":"10","time":null}}}}"##,
-                r##"{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"#subtask-2","event":{"Subtask":{"ret":"20","time":null}}}}"##,
+                r##"{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"#subtask-1","event":{"Subtask":{"ret":"10"}}},"called_at":1,"returned_at":6}"##,
+                r##"{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"#subtask-2","event":{"Subtask":{"ret":"20"}}},"called_at":2,"returned_at":5}"##,
+                r##"{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-3","method":"get","args":["3"]}}"##,
+                r##"{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-3","ret":"30"}}"##,
                 r##"{"side":{"Guest":"#task-1"},"CallbackCode":"Exit"}"##,
-                r##"{"side":{"Host":"#task-1"},"ExportRet":{"ret":null,"time":null}}"##,
+                r##"{"side":{"Host":"#task-1"},"ExportRet":{"ret":null}}"##,
             ]
         );
         // Everything is closed, and the handles and the thread are free.
@@ -648,7 +659,6 @@ mod runtime {
                     source,
                     event: WaitableEvent::Subtask(Returned {
                         ret: Some(value.into()),
-                        time: None,
                     }),
                 })
             );
@@ -707,14 +717,14 @@ mod runtime {
             "the proxy called run in #task-1, which it did not open"
         );
         let task = r.open_export().unwrap();
-        let err = r.export_ret(&task, None, None).unwrap_err();
+        let err = r.export_ret(&task, None).unwrap_err();
         assert_eq!(
             err.to_string(),
             "#task-1 returned to the proxy, but it is no export call"
         );
         r.export(&task, "run".into(), vec![]).unwrap();
         assert!(r.export(&task, "run".into(), vec![]).is_err());
-        r.export_ret(&task, None, None).unwrap();
-        assert!(r.export_ret(&task, None, None).is_err());
+        r.export_ret(&task, None).unwrap();
+        assert!(r.export_ret(&task, None).is_err());
     }
 }

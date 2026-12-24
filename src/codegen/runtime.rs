@@ -75,8 +75,11 @@ impl State {
                 fn export(task: String, method: String, args: Vec<String>) {
                     abi_proxy::component::export::<Io>(&task, &method, args)
                 }
-                fn export_ret(task: String, ret: Option<String>, time: Option<u64>) {
-                    abi_proxy::component::export_ret::<Io>(&task, ret, time)
+                fn begin_ret() {
+                    abi_proxy::component::begin_ret::<Io>()
+                }
+                fn export_ret(task: String, ret: Option<String>) {
+                    abi_proxy::component::export_ret::<Io>(&task, ret)
                 }
                 fn host_drop(handle: String) {
                     abi_proxy::component::host_drop::<Io>(&handle)

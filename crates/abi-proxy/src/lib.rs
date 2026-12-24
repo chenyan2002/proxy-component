@@ -176,8 +176,16 @@ struct Call {
     state: State,
     /// The host's result, once given, until the guest observes it.
     result: Option<Option<String>>,
-    /// In a record, how long the host took, in nanoseconds.
-    time: Option<u64>,
+    /// In a record, when the host was called and when it returned, unless the call is `InCall`,
+    /// where the lines of the call and its result tell.
+    times: Option<Times>,
+}
+
+/// When a call of the host began and ended, in nanoseconds on the clock of the trace.
+#[derive(Clone, Copy, Debug)]
+pub struct Times {
+    pub called_at: u64,
+    pub returned_at: u64,
 }
 
 /// Follows a run of the guest in the mode `M`, a [`Record`] or a [`Replay`].
@@ -197,6 +205,8 @@ pub struct Runtime<C: Context, M: Mode<C>> {
     calls: HashMap<Subtask, Call>,
     /// The thread entering a synchronous lowering, until its call is opened.
     sync_caller: Option<Slot>,
+    /// The times of the guest's next line, which gives it a call's result.
+    times: Option<Times>,
 }
 
 impl<C: Context, M: Mode<C>> Runtime<C, M> {
@@ -212,6 +222,7 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
             dropping: None,
             calls: HashMap::new(),
             sync_caller: None,
+            times: None,
         }
     }
 
@@ -233,7 +244,16 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
         let Some(side) = at.side() else {
             fail!("the guest did {event} in no task");
         };
-        self.mode.push(Line { side, with, event })
+        let times = self.times.take();
+        self.mode.push(Line {
+            side,
+            with,
+            event,
+            at: None,
+            overhead: None,
+            called_at: times.map(|t| t.called_at),
+            returned_at: times.map(|t| t.returned_at),
+        })
     }
 
     /// The task and thread that the guest's thread `slot` runs.
@@ -290,7 +310,7 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
             external,
             state,
             result: None,
-            time: None,
+            times: None,
         };
         self.calls.insert(subtask.clone(), call);
         Ok(subtask)
@@ -313,8 +333,8 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
         let event = Event::Ret(Ret {
             subtask: subtask.to_string(),
             ret: call.result.flatten(),
-            time: call.time,
         });
+        self.times = call.times;
         self.push(&call.at, event)?;
         label::close(&mut self.ctx, subtask)?;
         Ok(())
@@ -335,7 +355,7 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
     }
 
     /// The export of `task`, an export call that has not returned, returned `ret` to the exports
-    /// proxy, after `time` nanoseconds. The task may still run, until it exits.
+    /// proxy. The task may still run, until it exits.
     ///
     /// The line meets the streams and futures `with`, which are in `ret`: the host gets their
     /// ends with it, so its lines on them follow it.
@@ -344,15 +364,13 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
         task: &str,
         with: Vec<String>,
         ret: Option<String>,
-        time: Option<u64>,
     ) -> Result<(), Error> {
         let Some(task) = self.exported.take(task) else {
             fail!("#{task} returned to the proxy, but it is no export call");
         };
         self.mode.push(Line {
-            side: Side::Host(task.to_string()),
             with,
-            event: Event::ExportRet(ExportRet { ret, time }),
+            ..Line::host(task.to_string(), Event::ExportRet(ExportRet { ret }))
         })?;
         // The guest has dropped the borrows the host lent it, as `task.return` requires (S8).
         self.ctx.end_scope(task.as_str());

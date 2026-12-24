@@ -300,10 +300,8 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
                     // No proxy sees a call between two instances of the guest.
                     (false, _) => None,
                 };
-                Some(Returned {
-                    ret,
-                    time: call.time,
-                })
+                self.times = call.times;
+                Some(Returned { ret })
             }
             CANCELLED_BEFORE_STARTED | CANCELLED_BEFORE_RETURNED => {
                 self.calls.remove(subtask);

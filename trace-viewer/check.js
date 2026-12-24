@@ -30,6 +30,19 @@ function invariants(name, m) {
     for (const s of o.pair.states) if (s.side === 'guest' && s.state === 'flight' && s.to != null)
       check(m.lines[s.to].side === 'host' || s.to === s.copy.seen, `${name}: ${o.label} guest flight ends at line ${s.to + 1}`);
   }
+  // The host was called after the call's line, and returned before the line of its result.
+  for (const s of m.subtasks) if (s.returnedAt != null) check(m.lines[s.call].at <= m.lines[s.end].calledAt && s.returnedAt <= m.lines[s.end].at, `${name}: ${s.label} is within its lines`);
+  for (const s of m.subtasks) if (s.time != null) check(s.time >= 0 && s.late >= 0, `${name}: ${s.label} took ${s.time}, then ${s.late}`);
+  for (const s of m.subtasks) if (s.lateWork) check(0 <= s.lateWork[0] && s.lateWork[0] <= s.lateWork[1] && s.lateWork[1] <= s.late, `${name}: the recorder worked ${s.lateWork} of the ${s.late} that ${s.label} was late`);
+  const t = m.timing;
+  if (!t) return;
+  check(t.gaps.reduce((a, g) => a + g.ns, 0) === t.total && t.idle + t.host + t.run + t.recorder === t.total, `${name}: the gaps add up`);
+  for (const g of t.gaps) {
+    check(g.overhead >= 0 && g.overhead <= g.ns, `${name}: the recorder worked ${g.overhead} of the ${g.ns} before line ${g.line + 1}`);
+    const w = t.pos[g.line] - t.pos[g.line - 1];
+    check(w >= 1 - 1e-9 && (w < 1 + 1e-9 || Math.abs(w - g.own * t.scale) < 1e-6), `${name}: the gap before line ${g.line + 1} is a column, or to scale`);
+  }
+  check(t.pos[m.lines.length - 1] < 2 * m.lines.length, `${name}: the time view is at most twice as wide`);
 }
 for (const id of ['ex-wait', 'ex-handler', 'ex-lend']) {
   const { lines, skipped } = M.parse(ex(id));
@@ -76,6 +89,12 @@ states('ex-wait', ex('ex-wait'), {
 });
 states('ex-handler', ex('ex-handler'), { '#stream-1': 'host:flight 8-9' });
 states('ex-lend', ex('ex-lend'), {});
+// A whole request, recorded: the guest slept 253.1 ms by its own clock, which it read around the wait.
+const wait = M.build(M.parse(ex('ex-timed')).lines), slept = wait.subtasks.find(s => s.label === '#subtask-4');
+invariants('ex-timed', wait);
+check(slept.time === 252507875 && slept.late === 120584, `ex-timed: the host took ${slept.time}, the guest was ${slept.late} late`);
+check(wait.subtasks.every(s => (s.returnedAt == null) === (s.end === s.call + 1)), 'ex-timed: only the result the guest got late has times');
+check(wait.timing.gaps.find(g => g.line === slept.end).by === 'idle', 'ex-timed: the guest is idle in the wait');
 states('host first', text([
   h('#stream-1', 'HostRead', { capacity: 8 }),
   g('Write', copy('@0:1', 0, copied(0)), '#stream-1'), // copies nothing, so completes nothing
@@ -169,6 +188,43 @@ states('starts after the copy did', text([
   g('WaitableSetWait', event('@0:1', 'StreamRead', 1), '#stream-1'),
 ]), { '#stream-1': 'guest:done 1-3 host:done 1-2' });
 
+// Times: a result at the call site, one a wait gave the guest late, and one a cancel did.
+const T = (at, l, called_at, returned_at) => ({ ...l, at, ...(returned_at == null ? {} : { called_at, returned_at }) });
+const timedLines = [
+  T(100, g('Export', { method: 'm.run', args: [] })),
+  T(110, g('Call', { subtask: '#subtask-1', method: 'm.f', args: [] })), { ...T(150, g('Ret', { subtask: '#subtask-1', ret: '1' })), overhead: 15 },
+  { ...T(160, g('Call', { subtask: '#subtask-2', method: 'm.f', args: [] })), overhead: 4 }, T(170, g('Call', { subtask: '#subtask-3', method: 'm.f', args: [] })),
+  T(180, g('CallbackCode', 'Wait')), T(1000, h('#stream-1', 'HostDrop')),
+  { ...T(1100, g('Callback', { source: '#subtask-2', event: { Subtask: { ret: '2' } } }), 165, 960), overhead: 50 },
+  T(1130, g('SubtaskCancel', { subtask: '#subtask-3', result: { Returned: { ret: '3' } } }), 175, 470),
+  T(1140, g('CallbackCode', 'Exit')), T(1150, h('#task-1', 'ExportRet', { ret: null })),
+];
+const timed = M.build(M.parse(text(timedLines)).lines);
+invariants('times', timed);
+const same = (got, want, what) => check(JSON.stringify(got) === JSON.stringify(want), `${what}\n  want ${JSON.stringify(want)}\n  got  ${JSON.stringify(got)}`);
+same(timed.subtasks.map(s => [s.time, s.late]), [[25, 0], [795, 140], [295, 660]], 'times: the host took, and the guest was late by');
+same(timed.timing.gaps.filter(x => x.by === 'idle').map(x => [x.line + 1, x.own]), [[7, 820], [8, 50], [11, 10]], 'times: the guest is idle');
+// The recorder's 15 of the call's 40, 4 of the guest's 10 and 50 of the idle 100 are left out.
+same(timed.timing.gaps.map(x => [x.by, x.own]).filter((x, i) => [1, 2, 6].includes(i)), [['host', 25], ['run', 6], ['idle', 50]], 'times: without the recorder');
+// The 50 is all after #subtask-2 and #subtask-3 returned, since the line before it is.
+same(timed.subtasks.map(s => s.lateWork), [null, [50, 50], [50, 50]], 'times: the recorder made them late by');
+// The host returned at 30, 20 after the line before: at least 20 of the 40 came after, if the work fits, and at most all.
+const late = (returned, overhead) => M.build(M.parse(text([
+  T(0, g('Call', { subtask: '#subtask-1', method: 'm.f', args: [] })), T(10, g('CallbackCode', 'Wait')),
+  { ...T(100, g('Callback', { source: '#subtask-1', event: { Subtask: { ret: '1' } } }), 5, returned), overhead },
+])).lines);
+const lateBy = (...a) => late(...a).subtasks[0].lateWork;
+same([lateBy(30, 40), lateBy(30, 15), lateBy(80, 40)], [[20, 40], [0, 15], [0, 20]], 'times: the recorder worked, before the return or after');
+// Of the 70 after 30, 30 without the recorder: 3/5 of the gap's own 50, which is 2.5 columns wide.
+same([late(30, 40).timing.place(30), late(80, 40).timing.place(80), timed.timing.place(1000), +timed.timing.place(960).toFixed(2)], [2, 3.5, timed.timing.pos[6], 13.75], 'times: where the host returned, in columns');
+same([timed.timing.total, timed.timing.idle, timed.timing.host, timed.timing.run, timed.timing.recorder], [1050, 880, 25, 76, 69], 'times: in all');
+same(timed.findings.timed.map(t => [t.label, t.time]), [['#task-1', 981], ['#subtask-2', 795], ['#subtask-3', 295], ['#subtask-1', 25]], 'times: slowest first');
+same(timed.findings.lateResults.map(s => s.label), ['#subtask-3', '#subtask-2'], 'times: latest first');
+// 11 lines in 981: a column is 89.2 of time, so the gap of 820 alone is wider.
+same(timed.timing.pos.map(x => +x.toFixed(2)), [0, 1, 2, 3, 4, 5, 14.19, 15.19, 16.19, 17.19, 18.19], 'times: columns');
+check(timed.lines.every(l => l.kind !== 'at') && !M.build(M.parse(text([...timedLines, g('ThreadYield', null)])).lines).timing, 'no time view if a line has no time');
+check(!M.build(M.parse(text([timedLines[1], timedLines[0]])).lines).timing, 'no time view if the times go back');
+
 // the trace crate's own round-trip text, to check every event shape parses
 const extra = process.argv.slice(3), rs = extra.find(f => f.endsWith('.rs'));
 if (rs) {
@@ -180,7 +236,8 @@ if (rs) {
 for (const f of extra.filter(f => f !== rs)) {
   const p = M.parse(fs.readFileSync(f, 'utf8')), m = M.build(p.lines);
   invariants(f, m);
-  console.log('==', f, 'lines', p.lines.length, 'skipped', p.skipped, 'ambiguous', m.findings.ambiguous.length, 'narrowed', m.findings.narrowed.length);
+  console.log('==', f, 'lines', p.lines.length, 'skipped', p.skipped, 'ambiguous', m.findings.ambiguous.length, 'narrowed', m.findings.narrowed.length,
+    ...(m.timing ? ['ns', m.timing.total, 'idle', m.timing.idle, 'host', m.timing.host, 'run', m.timing.run, 'recorder', m.timing.recorder, 'late results', m.findings.lateResults.length] : ['no times']));
   for (const o of m.objects) console.log('   states', o.label, show(o).join(' '));
 }
 console.log(M.parse('export call: m.run(1)\n{"ThreadYield":null}\n{"side":{"Guest":"#task-1"},"ThreadYield":null}').lines.length, 'of 3 kept');

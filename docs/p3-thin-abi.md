@@ -450,6 +450,31 @@ without a payload is `null` (`"ThreadYield":null`), a case with one value is tha
 (`"HostDrop":"#x-1"`), and a field with no value is `null`
 (`"ret":null`), which a trace may also leave out.
 
+A record gives each line its times, in nanoseconds on one monotonic clock:
+
+```jsonl
+{"side":{"Guest":"#task-1"},"Callback":{"source":"#subtask-2","event":{"Subtask":{"ret":"3"}}},"at":1480542,"overhead":5125,"called_at":1336500,"returned_at":1367208}
+```
+
+- **`at`**, on every line, is when the recorder wrote it.
+- **`overhead`**, on every line, is how much of the time since the line before was the recorder's
+  own work: the rest of that line's writing, and the hooks, the bookkeeping and the conversion of
+  values up to this line's `at`. Where the guest ran or was in a call of the host, it had to wait
+  for the recorder, and the time without it is the difference of the two `at`s less `overhead`.
+  Where it waited for a timer or the network, those went on meanwhile, so there is nothing to take
+  off. Not counted are the code the rewriter adds to the guest, the calls between the
+  components, and the relays' copying.
+- **`called_at`** and **`returned_at`** are when the imports proxy called the host and when the
+  host returned. They are on a line that gives the guest the result of an import only if other
+  lines may come between the call and it: that of a wait, a poll, a callback or a cancel, or the
+  `Ret` of a synchronous call of an async import, which may block. No line is written when the host returns, since the guest sees
+  nothing then. The host took `returned_at` − `called_at`, and the guest got the result
+  `at` − `returned_at` later. Any other `Ret` needs neither: the host took the time from the
+  `Call`'s `at` to the `Ret`'s, less the `overhead`.
+
+A replay ignores the times, and a trace by hand leaves them out. The `at` of a host's line on a
+stream or future is the relay's time, not that of the host behind it.
+
 Two kinds of label name Component Model objects:
 
 | Label | Component Model object | Bound at | Consumed at |
@@ -616,7 +641,7 @@ handle could be: those of the operation's kind whose end of that direction is in
 which Γ knows (`end-pair`). The handle stays in the event, as a value the replay checks. Extra
 labels are extra edges, so this is sound, and exact unless the guest holds two ends of one kind
 and direction at once, as two overlapping requests that each write a body do. A replay takes
-`with` from the trace and doesn't check it, as it doesn't `time`: Γ learns of the guest's drop
+`with` from the trace and doesn't check it, as it doesn't the times: Γ learns of the guest's drop
 of an end at the host's time, which a replay may place elsewhere, so Γ could answer otherwise.
 A hand-written trace may name the one end it means.
 
@@ -1215,7 +1240,7 @@ built-in, with what it returned:
 
 ```jsonl
 {"side":{"Guest":"#task-12"},"SubtaskCancel":{"subtask":"#subtask-15","result":"CancelledBeforeReturned"}}
-{"side":{"Guest":"#task-13"},"SubtaskCancel":{"subtask":"#subtask-16","result":{"Returned":{"ret":"1130","time":25583}}}}
+{"side":{"Guest":"#task-13"},"SubtaskCancel":{"subtask":"#subtask-16","result":{"Returned":{"ret":"1130"}}},"at":1480542,"overhead":5125,"called_at":1336500,"returned_at":1367208}
 ```
 
 - **The result** is `Blocked`, `CancelledBeforeStarted`, `CancelledBeforeReturned`, or

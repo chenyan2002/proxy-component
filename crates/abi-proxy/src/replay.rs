@@ -431,10 +431,10 @@ impl<C: Context, R: Reader> Runtime<C, Replay<R>> {
     /// trace's, from [`Export::expected_ret`]. The check made the mocks of the ends in it, so the
     /// host's lines on them may run now.
     pub fn export_ret(&mut self, task: &str) -> Result<(), Error> {
-        let Some(ExportRet { ret, .. }) = self.mode.trace_ret(task)? else {
+        let Some(ExportRet { ret }) = self.mode.trace_ret(task)? else {
             fail!("#{task} returned, but the trace has no more of it");
         };
-        self.exported(task, vec![], ret, None)?;
+        self.exported(task, vec![], ret)?;
         self.publish()
     }
 }

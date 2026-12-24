@@ -82,7 +82,7 @@ pub trait Host {
     fn fail(message: &str) -> !;
     /// `thread.yield`: lets the instance's other tasks run.
     fn yield_now();
-    /// A monotonic clock, in nanoseconds, to time calls with.
+    /// A monotonic clock, in nanoseconds: a record's lines have their times by it.
     fn now() -> u64;
     /// Ends the run with `code`: a replayed `wasi:cli/exit`.
     fn exit(code: i32) -> !;

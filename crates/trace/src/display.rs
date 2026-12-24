@@ -6,13 +6,8 @@ fn display_call(method: &str, args: &[String]) -> String {
     format!("{method}({})", args.join(", "))
 }
 
-/// A result and its time, e.g. `ok (1.459708ms)`.
-fn ret(f: &mut fmt::Formatter<'_>, ret: &Option<String>, time: &Option<u64>) -> fmt::Result {
-    f.write_str(ret.as_deref().unwrap_or("()"))?;
-    match time {
-        Some(ns) => write!(f, " ({:?})", std::time::Duration::from_nanos(*ns)),
-        None => Ok(()),
-    }
+fn ret(f: &mut fmt::Formatter<'_>, ret: &Option<String>) -> fmt::Result {
+    f.write_str(ret.as_deref().unwrap_or("()"))
 }
 
 fn copy_result(f: &mut fmt::Formatter<'_>, result: &CopyResult) -> fmt::Result {
@@ -27,9 +22,9 @@ fn copy_result(f: &mut fmt::Formatter<'_>, result: &CopyResult) -> fmt::Result {
 fn display_ready(f: &mut fmt::Formatter<'_>, ready: &Ready) -> fmt::Result {
     write!(f, "{} ", ready.source)?;
     let (op, count, result) = match &ready.event {
-        WaitableEvent::Subtask(Returned { ret: r, time }) => {
+        WaitableEvent::Subtask(Returned { ret: r }) => {
             f.write_str("-> ")?;
-            return ret(f, r, time);
+            return ret(f, r);
         }
         WaitableEvent::SubtaskCancelled => return f.write_str("cancelled"),
         WaitableEvent::StreamRead(StreamCopy { count, result }) => ("read", Some(count), result),
@@ -68,14 +63,10 @@ impl fmt::Display for Event {
                 "{subtask} = {}",
                 display_call(method.as_deref().unwrap_or("<internal>"), args)
             ),
-            Event::ExportRet(ExportRet { ret: r, time }) => ret(f, r, time),
-            Event::Ret(Ret {
-                subtask,
-                ret: r,
-                time,
-            }) => {
+            Event::ExportRet(ExportRet { ret: r }) => ret(f, r),
+            Event::Ret(Ret { subtask, ret: r }) => {
                 write!(f, "{subtask} -> ")?;
-                ret(f, r, time)
+                ret(f, r)
             }
             // The built-ins, by their canonical names, e.g. `waitable-set.wait -> #subtask-1 -> 3`.
             Event::WaitableSetWait(ready) => {
@@ -128,7 +119,7 @@ impl fmt::Display for Event {
                 write!(f, "subtask.cancel {subtask} -> ")?;
                 match result {
                     CancelReturn::Blocked => f.write_str("blocked"),
-                    CancelReturn::Returned(Returned { ret: r, time }) => ret(f, r, time),
+                    CancelReturn::Returned(Returned { ret: r }) => ret(f, r),
                     CancelReturn::CancelledBeforeStarted => f.write_str("cancelled before started"),
                     CancelReturn::CancelledBeforeReturned => {
                         f.write_str("cancelled before returned")
