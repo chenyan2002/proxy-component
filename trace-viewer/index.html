@@ -32,7 +32,6 @@ button,select,textarea,input{font:inherit;color:inherit}
 </style>
 <header class="top">
   <h1>P3 trace viewer</h1>
-  <p>Lanes, joins and timing windows for proxy-component traces</p>
 </header>
 
 <style>
@@ -51,13 +50,11 @@ select,.btn{background:var(--panel);border:1px solid var(--rule);border-radius:6
 .seg input:checked+label{background:var(--guest-soft);color:var(--ink);font-weight:500}
 .seg input:disabled+label{color:var(--muted);opacity:.55;cursor:not-allowed}
 .seg input:focus-visible+label{outline:2px solid var(--sel);outline-offset:-2px}
-.check{display:inline-flex;gap:6px;align-items:center;cursor:pointer}
 #pastebox{flex-basis:100%;display:none;flex-direction:column;gap:8px}
 #pastebox.open{display:flex}
 #paste{width:100%;min-height:120px;font:12px/1.5 var(--mono);background:var(--bg);border:1px solid var(--rule);border-radius:6px;padding:8px;resize:vertical}
 #msg{flex-basis:100%;font-size:13px;color:var(--warn);min-height:0}
 #msg:empty{display:none}
-#source{font-size:13px}
 </style>
 <section class="panel controls" aria-label="Trace and view controls">
   <div class="ctl">
@@ -87,14 +84,6 @@ select,.btn{background:var(--panel);border:1px solid var(--rule);border-radius:6
     </div>
   </div>
   <div class="ctl">
-    <span>Show</span>
-    <div class="row">
-      <label class="check"><input type="checkbox" id="show-win" checked> Windows</label>
-      <label class="check"><input type="checkbox" id="show-joins" checked> Joins</label>
-      <label class="check"><input type="checkbox" id="show-spans" checked> Subtasks</label>
-    </div>
-  </div>
-  <div class="ctl">
     <label for="zoom">Column width</label>
     <input type="range" id="zoom" min="10" max="80" step="2" value="40">
   </div>
@@ -107,16 +96,8 @@ select,.btn{background:var(--panel);border:1px solid var(--rule);border-radius:6
 </section>
 
 <style>
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:8px;margin:12px 0}
-.tile{padding:7px 12px}
-.tile b{display:block;font:500 18px/1.3 var(--mono);font-variant-numeric:tabular-nums}
-.tile span{font-size:12px;color:var(--muted)}
-.tile.flag b{color:var(--warn)}
-</style>
-<section class="tiles" id="tiles" aria-label="Trace summary"></section>
-
-<style>
-.dia{padding:10px 0 4px}
+.dia{padding:10px 0 4px;margin-top:12px}
+#summary{font-size:13px}
 .dia-head{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:baseline;padding:0 14px 8px}
 .legend{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:3px 14px;font-size:12px;color:var(--muted);padding:10px 14px 8px;border-top:1px solid var(--rule)}
 .legend b{font-weight:500;color:var(--ink);line-height:20px}
@@ -157,9 +138,6 @@ svg text.in{font:11px var(--ui);pointer-events:none}
 .span.late{fill:var(--warn);opacity:.7}
 .gap{stroke:var(--muted);stroke-width:1}
 .gap.run{stroke:var(--guest)}
-.pend{fill:var(--muted)}
-.pend.hot{fill:var(--warn);font-weight:500}
-.pendbg{fill:var(--warn-soft)}
 .hit{fill:transparent;cursor:pointer}
 .ln:hover .hit{fill:var(--rule);opacity:.5}
 .selring{fill:var(--sel);fill-opacity:.16;stroke:var(--sel);stroke-width:2.5}
@@ -167,8 +145,8 @@ svg text.in{font:11px var(--ui);pointer-events:none}
 </style>
 <section class="panel dia" aria-label="Lane diagram">
   <div class="dia-head">
-    <h2>Lanes</h2>
-    <span id="source" class="muted"></span>
+    <h2 id="source"></h2>
+    <span id="summary" class="muted"></span>
   </div>
   <div class="wrap">
     <div id="labels"></div>
@@ -182,11 +160,15 @@ svg text.in{font:11px var(--ui);pointer-events:none}
 @media (max-width:760px){.lower{grid-template-columns:minmax(0,1fr)}}
 .box{padding:12px 14px;min-width:0}
 .box h2{margin-bottom:8px}
-#detail pre{margin:8px 0;padding:8px;background:var(--bg);border-radius:6px;font:12px/1.5 var(--mono);overflow-x:auto;white-space:pre-wrap;word-break:break-word}
+#detail .event{font:500 15px/1.5 var(--mono);padding:10px 12px;margin:0 0 10px;background:var(--guest-soft);border-left:3px solid var(--guest);border-radius:4px;max-height:14em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+#detail .event.host{background:var(--host-soft);border-color:var(--host)}
+#detail pre{margin:6px 0 0;padding:8px;background:var(--bg);border-radius:6px;font:12px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+#detail details{margin-top:10px;font-size:13px}
+#detail summary{cursor:pointer;color:var(--muted)}
 #detail dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 12px;margin:8px 0 0;font-size:13px}
 #detail dt{color:var(--muted)}
 #detail dd{margin:0;min-width:0}
-.chip{display:inline-block;font:12px var(--mono);border:1px solid var(--rule);border-radius:10px;padding:0 7px;margin:1px 2px 1px 0;background:var(--panel);cursor:pointer}
+.chip{display:inline-block;font:12px var(--mono);border:1px solid var(--rule);border-radius:10px;padding:0 7px;margin:1px 0;background:var(--panel);cursor:pointer}
 .chip:hover{border-color:var(--sel)}
 .find{padding:8px 0;border-top:1px solid var(--rule)}
 .find:first-of-type{border-top:0;padding-top:0}
@@ -200,28 +182,6 @@ svg text.in{font:11px var(--ui);pointer-events:none}
 <section class="lower">
   <div class="panel box" id="detail" aria-live="polite"></div>
   <div class="panel box"><h2>Worth checking</h2><div id="findings"></div></div>
-</section>
-
-<style>
-.notes{margin-top:12px;padding:12px 14px;font-size:13px}
-.notes h2{margin-bottom:6px}
-.notes ul{margin:0;padding-left:18px;max-width:86ch}
-.notes li{margin:3px 0}
-</style>
-<section class="panel notes">
-  <h2>How the picture is built</h2>
-  <ul>
-    <li>Ordering follows the trace crate's cursor: the guest's lines are one chain, a host's lines are the chain of their object, and a line with <span class="mono">with</span> is also in the chain of each end it names. A host's drop of a guest resource follows every earlier <span class="mono">ExportRet</span>.</li>
-    <li>A timing window runs from the last guest line a group of host lines follows to the first guest line that follows it. The amber part is where the group's event would already be pending at an earlier wait, poll or callback, so the same behavior needs the runtime to make the same pick. That part is a conservative estimate.</li>
-    <li>A stream or future lane has the guest's operations on its upper edge and the host's on its lower one, and each half is coloured by that side's copy: in flight, completed but not yet seen by that side, or idle (blank). Both sides can have a copy at once. A change is drawn at the line that makes it.</li>
-    <li>What completed a copy is read off the order: the guest's by the first host read, write or drop after it blocked, the host's as it starts if a guest's copy was waiting, else by the guest's next copy. A drop of the guest's end is on no line, so a host's copy it ends shows as in flight until the host sees it.</li>
-    <li>A guest's copy is paired with its outcome by handle. Its <span class="mono">with</span> names every end the handle could be; an end is left out of the lanes if the host did nothing to it, while the copy was blocked, that could have given that outcome. The ordering keeps every end, as the trace crate's cursor does.</li>
-    <li>Three things are this viewer's assumptions, not the format's: a host line never comes before the first line that names its stream or future (dotted link); an <span class="mono">ExportRet</span> keeps its recorded place among the guest's lines; and the first read, write or drop in a group is taken as the line that makes the event pending.</li>
-    <li>Columns are positions in an order, except in "By time": there every line still has a column, and a gap wider than one is to scale. The guest counts as idle while the host runs or nothing does, along with what it computed just before.</li>
-    <li>The recorder's own work, <span class="mono">overhead</span>, is left out of every gap in "By time", and of the times on it. An idle gap can so be a little short, since what the guest waits for goes on while the recorder works. Some of the work is not counted: the hooks added to the guest, the calls between components, and the relays' copying. So a gap of a few microseconds may still be nothing else.</li>
-    <li>How long the host took is from <span class="mono">called_at</span> to <span class="mono">returned_at</span> if the trace has them, as for a result the guest got after it left the call, else what the recorder's work leaves of the time from the call to its result. A stream's or future's host lines have the time of the recorder's relay, not of the host behind it.</li>
-    <li>The time on a stream's or future's strip is how long that side waited for the other (in flight), or how long the outcome was ready before the guest looked (done, not seen), without the recorder's work. The relay runs only while the guest is suspended, so a guest's wait includes what the guest itself still did before that, and tens of microseconds may be the relay alone. The host's "done, not seen" has no time: it is only how soon the relay ran again.</li>
-  </ul>
 </section>
 
 <script type="text/plain" id="ex-wait">
@@ -331,15 +291,11 @@ svg text.in{font:11px var(--ui);pointer-events:none}
 
 <script id="model">
 // The trace model: no DOM. parse() reads JSON Lines, build() derives chains, orders,
-// turns, subtask spans, timing windows and findings.
+// turns, subtask spans, timing windows and findings, and display() prints a line.
 const TraceModel = (() => {
   'use strict';
   const TURN_START = new Set(['Export', 'Callback', 'WaitableSetWait', 'ThreadYield']);
 
-  // Beside its event, a line has its side, the ends it may be on, and, in a record, when it was
-  // written, how much of the time since the line before the recorder worked and, if it gives the guest an import's result other than right
-  // in the call, when the host was called and returned.
-  const FIELDS = new Set(['side', 'with', 'at', 'overhead', 'called_at', 'returned_at']);
   const time = t => typeof t === 'number' ? t : null;
 
   function parse(text) {
@@ -352,14 +308,15 @@ const TraceModel = (() => {
       try { o = JSON.parse(s); } catch (e) { skipped++; return; }
       if (!o || typeof o !== 'object' || !o.side || typeof o.side !== 'object') { skipped++; return; }
       const host = typeof o.side.Host === 'string', guest = typeof o.side.Guest === 'string';
-      const keys = Object.keys(o).filter(k => !FIELDS.has(k));
-      if (host === guest || keys.length !== 1) { skipped++; return; }
+      // As the crate, it skips a line with no event it knows, and ignores a field it doesn't.
+      const kind = Object.keys(o).find(k => Object.hasOwn(EVENTS, k));
+      if (host === guest || !kind) { skipped++; return; }
       lines.push({
         i: lines.length, src: n + 1,
         side: host ? 'host' : 'guest',
         who: host ? o.side.Host : o.side.Guest,
         with: Array.isArray(o.with) ? o.with.filter(w => typeof w === 'string') : [],
-        kind: keys[0], data: o[keys[0]], at: time(o.at), overhead: time(o.overhead), calledAt: time(o.called_at), returnedAt: time(o.returned_at), raw: s,
+        kind, data: o[kind], at: time(o.at), overhead: time(o.overhead), calledAt: time(o.called_at), returnedAt: time(o.returned_at), raw: s,
       });
     });
     return { lines, skipped };
@@ -374,6 +331,46 @@ const TraceModel = (() => {
   function eventKind(r) {
     const e = r && r.event;
     return e == null ? null : typeof e === 'string' ? e : Object.keys(e)[0];
+  }
+  // Each event as the replay prints it, and so the events there are: `Display` of `Event`, in
+  // crates/trace/src/display.rs. crates/trace/samples has what that prints, for check.js.
+  const ret = v => v == null ? '()' : v, call = (m, a) => `${m}(${a.join(', ')})`;
+  const ended = r => r === 'Dropped' ? ', dropped' : r === 'Cancelled' ? ', cancelled' : '';
+  const returned = r => r === 'Blocked' ? ' -> blocked' : ` -> ${r.Copied.count}${ended(r.Copied.result)}`;
+  const copy = (op, d) => `${d.len == null ? 'future' : 'stream'}.${op} ${d.end}${d.len == null ? '' : ' ' + d.len}${returned(d.result)}`;
+  const delivered = e => {
+    const k = eventKind(e), v = e.event[k];
+    if (k === 'Subtask') return `${e.source} -> ${ret(v.ret)}`;
+    if (k === 'SubtaskCancelled') return `${e.source} cancelled`;
+    const op = k.endsWith('Read') ? 'read' : 'write';
+    return `${e.source} ` + (k.startsWith('Stream') ? `${op} ${v.count}${ended(v.result)}` : op + ended(v));
+  };
+  const EVENTS = {
+    Export: d => call(d.method, d.args),
+    ExportRet: d => ret(d.ret),
+    HostDrop: d => d == null ? 'drop' : `drop ${d}`,
+    Call: d => `${d.subtask} = ${call(d.method == null ? '<internal>' : d.method, d.args)}`,
+    Ret: d => `${d.subtask} -> ${ret(d.ret)}`,
+    GuestDrop: d => `drop ${d}`,
+    WaitableSetWait: d => `waitable-set.wait -> ${delivered(d)}`,
+    WaitableSetPoll: d => `waitable-set.poll -> ${d == null ? 'none' : delivered(d)}`,
+    ThreadYield: () => 'thread.yield',
+    Read: d => copy('read', d),
+    Write: d => copy('write', d),
+    CancelRead: d => `cancel-read ${d.end}${returned(d.result)}`,
+    CancelWrite: d => `cancel-write ${d.end}${returned(d.result)}`,
+    SubtaskCancel: d => `subtask.cancel ${d.subtask} -> ` + (typeof d.result === 'object' ? ret(d.result.Returned.ret)
+      : { Blocked: 'blocked', CancelledBeforeStarted: 'cancelled before started', CancelledBeforeReturned: 'cancelled before returned' }[d.result]),
+    CallbackCode: d => `-> CallbackCode::${d}`,
+    Callback: d => d == null ? 'resume' : `callback ${delivered(d)}`,
+    HostWrite: d => `write ${d.items}`,
+    HostRead: d => `read ${d.capacity}`,
+    HostDone: d => `done ${d.items == null ? d.count : d.items}${ended(d.result)}`,
+  };
+  function display(l) {
+    let text;
+    try { text = EVENTS[l.kind](l.data); } catch (e) { text = `${l.kind} ${JSON.stringify(l.data)}`; } // the crate would skip it
+    return `${l.side === 'host' ? 'host ' : ''}${l.who}: ${text}`;
   }
   const isGuestHostDrop = l => l.side === 'guest' && l.kind === 'HostDrop';
   // Lines that keep their file order in every layout: the guest's, and export returns.
@@ -602,7 +599,10 @@ const TraceModel = (() => {
       if (tokens) for (const t of tokens) if (!firstMention.has(t)) firstMention.set(t, l.i);
     }
 
-    // 3. Soft predecessors: the viewer's two extra bounds (see the page's notes).
+    // 3. Soft predecessors: `preds`, and two bounds that are the viewer's, not the format's. A host
+    // line on an end follows the first line that names the end (its `birth`), and an ExportRet
+    // follows its task's last line before it: `task.return` is not hooked, so where the guest
+    // returned is unknown.
     const soft = preds.map(p => p.slice());
     for (const o of objects) {
       const first = o.chain[0];
@@ -630,7 +630,9 @@ const TraceModel = (() => {
     for (let i = 0; i < n; i++) for (const p of soft[i]) anc[i] = Math.max(anc[i], pinned(lines[p]) ? sidx[p] : anc[p]);
     for (let i = n - 1; i >= 0; i--) for (const s of succs[i]) des[i] = Math.min(des[i], pinned(lines[s]) ? sidx[s] : des[s]);
 
-    // 5. Three linearizations.
+    // 5. Three linearizations of `soft`. `recorded` is the file's order. `latest` has each host line
+    // just before the first spine line that depends on it, as a replay does it, and `earliest` as
+    // soon as its predecessors are out.
     const toCol = order => { const c = new Array(n); order.forEach((i, k) => { c[i] = k; }); return c; };
     const latest = (() => {
       const done = new Uint8Array(n), order = [];
@@ -729,7 +731,11 @@ const TraceModel = (() => {
       }
     }
 
-    // 8. Runs of host lines between joins, with their windows.
+    // 8. Runs of an object's host lines between two joins. A run can be anywhere between the spine
+    // lines `lo` and `hi`. If the join that ends it delivers its event, `producer` is taken as the
+    // line that made the event, and `pf` as the last wait before the delivery: with the run before
+    // `pf`, that wait could have delivered this event instead. It may be another task's wait, as
+    // no line says which ends are in a set.
     const runs = [];
     for (const o of objects) {
       let cur = null;
@@ -749,13 +755,6 @@ const TraceModel = (() => {
             if (isWaitPoint(lines[spine[s]])) { cur.pf = s; break; }
           }
         }
-        // Where the record put the producer, as "after spine line k".
-        let k = -1;
-        for (let i = cur.producer - 1; i >= 0; i--) if (sidx[i] >= 0) { k = sidx[i]; break; }
-        cur.recordedAfter = k;
-        cur.needsPick = cur.delivery && k < cur.pf;
-        cur.lag = 0;
-        if (cur.delivery) for (const t of turns) if (t.lines[0] > cur.producer && t.lines[0] < closing) cur.lag++;
         o.runs.push(cur); runs.push(cur);
         cur = null;
       };
@@ -787,24 +786,11 @@ const TraceModel = (() => {
       }
     }
 
-    // 9. Host-made stream and future events pending at each wait, per layout.
+    // 9. The waits, and the groups of host lines that made an event one of the guest's lines delivered.
     const waits = lines.filter(isWaitPoint).map(l => l.i);
     const deliveries = runs.filter(r => r.delivery);
-    const pending = {};
-    for (const key of Object.keys(col)) {
-      const c = col[key], m = new Map();
-      for (const w of waits) {
-        let k = 0;
-        for (const r of deliveries) if (c[r.producer] < c[w] && c[r.closing] >= c[w]) k++;
-        m.set(w, k);
-      }
-      pending[key] = m;
-    }
 
     // 10. Findings: what a reader of the trace may want to act on.
-    const guestLines = lines.filter(l => l.side === 'guest');
-    const copies = guestLines.filter(l => l.kind === 'Read' || l.kind === 'Write');
-    const blocked = copies.filter(l => l.data && l.data.result === 'Blocked');
     // What the trace ends before: an export's return, a call's result, a copy's outcome.
     const unfinished = threads.filter(t => t.exportLine != null && t.exportRet == null).map(t => ({ line: t.exportLine, label: t.label, what: 'export' }))
       .concat(subtasks.filter(s => s.end == null).map(s => ({ line: s.call, label: s.label, what: 'call' })))
@@ -833,27 +819,18 @@ const TraceModel = (() => {
       }
     }
     const worth = (list, least) => list.filter(x => x.time >= Math.max(share, least)).sort((a, b) => b.time - a.time);
-    const maxPending = key => waits.reduce((m, w) => Math.max(m, pending[key].get(w)), 0);
-
     return {
       lines, preds, soft, succs, spine, sidx, anc, des, col,
-      threads, objects, turns, turnOf, subtasks, runs, runOf, waits, pending, copyAt, timing: times,
-      stats: {
-        lines: n, guest: guestLines.length, host: n - guestLines.length,
-        threads: threads.length, objects: objects.length, turns: turns.length,
-        copies: copies.length, blocked: blocked.length,
-        maxPendingRecorded: maxPending('recorded'), maxPendingLatest: maxPending('latest'),
-      },
+      threads, objects, turns, turnOf, subtasks, runs, runOf, waits, copyAt, timing: times, share,
       findings: {
         unfinished, races, idleTurns: turns.filter(t => t.idle), slow: worth(slow, 0), late: worth(late, 50e3),
-        needsPick: runs.filter(r => r.needsPick),
         ambiguous: lines.filter(l => l.meets.length > 1).map(l => l.i),
         narrowed: lines.filter(l => l.meets.length < l.with.length).map(l => l.i),
       },
     };
   }
 
-  return { parse, build, ready, eventKind };
+  return { parse, build, ready, display };
 })();
 if (typeof module !== 'undefined') module.exports = TraceModel;
 </script>
@@ -869,7 +846,7 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
     timed: 'Example: a whole /wait?ms=250 request to tests/wasi_http_p3.wasm',
     lend: 'Example: three overlapping exports, tests/fixtures/p3/lend.trace',
   };
-  const state = { layout: 'recorded', zoom: 0, win: true, joins: true, spans: true, sel: null };
+  const state = { layout: 'recorded', zoom: 0, sel: null, json: false };
   let model = null, geo = null;
 
   // ---------- naming ----------
@@ -888,44 +865,19 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
     const [least, most] = s.lateWork, work = least === most ? ns(most) : least ? `${ns(least)} to ${ns(most)}` : `up to ${ns(most)}`;
     return `${ns(s.late)} ${after}` + (most ? `, ${work} of it the recorder's work` : '');
   };
-  const lineName = i => '#' + (i + 1);
-  function describe(l) {
-    const d = l.data, r = TraceModel.ready(l);
-    if (r) {
-      const k = TraceModel.eventKind(r), e = r.event && r.event[k];
-      const tail = e && typeof e === 'object' ? (e.result ? ' ' + e.result : '') + (e.count != null ? ' ×' + e.count : '') : typeof e === 'string' ? ' ' + e : '';
-      return l.kind + ': ' + k + tail + ' from ' + r.source;
-    }
-    if (l.kind === 'Export' || l.kind === 'Call') return l.kind + ' ' + (d.method || '(guest to guest)') + (d.subtask ? ' as ' + d.subtask : '');
-    if (l.kind === 'Ret') return 'Ret of ' + d.subtask + (d.ret != null ? ' = ' + d.ret : '');
-    if (l.kind === 'ExportRet') return 'ExportRet' + (d && d.ret != null ? ' = ' + d.ret : '');
-    if (l.kind === 'Read' || l.kind === 'Write' || l.kind === 'CancelRead' || l.kind === 'CancelWrite') {
-      const res = d.result === 'Blocked' ? 'Blocked' : d.result && d.result.Copied ? 'Copied ×' + d.result.Copied.count + ' ' + d.result.Copied.result : '';
-      return l.kind + ' on ' + d.end + (d.len != null ? ' len ' + d.len : '') + ': ' + res;
-    }
-    if (l.kind === 'HostRead') return 'HostRead, capacity ' + d.capacity;
-    if (l.kind === 'HostWrite') return 'HostWrite ' + d.items;
-    if (l.kind === 'HostDone') return 'HostDone ×' + d.count + ' ' + d.result;
-    if (l.kind === 'CallbackCode') return 'CallbackCode ' + d;
-    if (l.kind === 'Callback') return 'Callback with no event';
-    if (l.kind === 'WaitableSetPoll') return 'WaitableSetPoll found nothing pending';
-    return l.kind + (typeof d === 'string' ? ' ' + d : '');
-  }
-
   // Why no line shows what completed a copy, if none does.
   const noDone = c => c.done != null || c.seen == null ? '' :
     c.result === 'Cancelled' ? 'the cancel ended it' :
-    c.result === 'Dropped' ? 'the other side dropped its end, on no line' : 'no line shows what completed it';
-  // What the time of a state means, to one who reads the trace.
-  const timeText = s => s.time == null ? '' : s.state === 'done' ? `ready ${ns(s.time)} before the guest saw it`
-    : s.copy.done == null ? `lasted ${ns(s.time)}` : `waited ${ns(s.time)} for the ${s.side === 'guest' ? 'host' : 'guest'}`;
+    c.result === 'Dropped' ? `the ${c.side === 'guest' ? 'host' : 'guest'} dropped its end, which the trace does not show` : 'the trace does not show what completed it';
+  // A strip in words, for its tooltip.
   function stateText(s, o) {
-    const c = s.copy, who = `${o.label}, ${s.side}'s ${c.op}`;
-    const seen = c.seen == null ? 'the trace ends before its outcome' : `seen at line ${c.seen + 1}`;
-    const took = s.time == null ? '' : '; ' + timeText(s);
-    return s.state === 'done' ? `${who}: completed by line ${s.from + 1}, ${seen}${took}`
-      : `${who}: in flight from line ${s.from + 1}, ${c.done == null ? seen + (noDone(c) ? '; ' + noDone(c) : '') : 'completed by line ' + (c.done + 1)}${took}` +
-        (s.amb ? ' (it could be on another end)' : '');
+    const c = s.copy, took = s.time == null ? '' : ns(s.time), other = s.side === 'guest' ? 'host' : 'guest';
+    const what = `${o.label}: the ${s.side}'s ${c.op.replace('Host', '').toLowerCase()}`, from = `line ${s.from + 1}`;
+    const maybe = s.amb ? ' (it could be on another end)' : '';
+    if (s.state === 'done') return `${what} was done at ${from}, ` +
+      (s.to == null ? `and the ${s.side} never saw it` : `and the ${s.side} saw it at line ${s.to + 1}${took && `, ${took} later`}`) + maybe;
+    if (s.to == null) return `${what} waits from ${from} to the end of the trace` + maybe;
+    return `${what} waited ${took && took + ' '}for the ${other}, from ${from} to line ${s.to + 1}` + (noDone(c) ? `; ${noDone(c)}` : '') + maybe;
   }
 
   // ---------- glyphs ----------
@@ -950,6 +902,7 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
     if (l.kind === 'ExportRet') return di('h-out');
     return ci('h-fill');
   }
+  // The marks on the screen, and no others.
   function legend() {
     const sample = (l, w = 16) => `<svg width="${w}" height="20" aria-hidden="true">${glyph(l, w / 2, 10)}</svg>`;
     const g = (kind, data) => ({ side: 'guest', kind, data }), h = kind => ({ side: 'host', kind });
@@ -957,32 +910,37 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
     const bar = c => `<svg width="22" height="12" aria-hidden="true"><rect y="4" width="22" height="${BAR}" class="${c}"/></svg>`;
     const ln = c => `<svg width="22" height="12" aria-hidden="true"><line x1="1" y1="6" x2="21" y2="6" class="${c}"/></svg>`;
     const ring = (c, r) => `<svg width="20" height="20" aria-hidden="true"><circle cx="10" cy="10" r="${r}" class="${c}"/></svg>`;
-    const row = (name, items) => `<b>${name}</b><div>${items.map(([mark, text]) => `<span>${mark}${text}</span>`).join('')}</div>`;
+    const ends = `<svg width="26" height="20" aria-hidden="true">${[2, 24].map(x => `<line x1="${x}" y1="5" x2="${x}" y2="15" class="reach"/>`).join('')}</svg>`;
+    const row = (name, items) => (items = items.filter(i => i[2])).length ? `<b>${name}</b><div>${items.map(([mark, text]) => `<span>${mark}${text}</span>`).join('')}</div>` : '';
+    const { lines, objects, subtasks } = model, states = objects.flatMap(o => o.pair.states);
+    const has = (side, ...kinds) => lines.some(l => l.side === side && kinds.includes(l.kind));
+    const copies = lines.filter(l => l.side === 'guest' && /^(Cancel)?(Read|Write)$/.test(l.kind)), stuck = l => l.data && l.data.result === 'Blocked';
+    const sel = state.sel, run = sel == null ? null : model.runOf[sel];
     $('legend').innerHTML = row('Guest', [
-      [sample(g('Export')), 'export starts'], [sample(g('Call')), 'call'], [sample(g('Ret')), 'result at call site'],
-      [sample(g('Write', { result: 'Blocked' })), 'read or write, blocked'], [sample(g('Write', { result: {} })), 'done at once'],
-      [sample(g('Callback', { source: '' })), 'event delivered'], [sample(g('CallbackCode')), 'control'],
-      [bar('span'), 'call open'], [bar('span late'), 'result ready, not received (by time)'],
+      [sample(g('Export')), 'export starts', has('guest', 'Export')], [sample(g('Call')), 'call', has('guest', 'Call')], [sample(g('Ret')), 'result', has('guest', 'Ret')],
+      [sample(g('Write', { result: 'Blocked' })), 'read or write, blocked', copies.some(stuck)], [sample(g('Write', { result: {} })), 'read or write, done at once', copies.some(l => !stuck(l))],
+      [sample(g('Callback', { source: '' })), 'event arrives', lines.some(TraceModel.ready)], [sample(g('CallbackCode')), 'yield, wait, resume or exit', has('guest', 'CallbackCode', 'ThreadYield')],
+      [bar('span'), 'call open', subtasks.length], [bar('span late'), 'result ready, guest not there yet', state.layout === 'time' && subtasks.some(s => s.late)],
     ]) + row('Host', [
-      [sample(h('HostRead')), 'read or write'], [sample(h('HostDone')), 'saw completion'],
-      [sample(h('HostDrop')), 'drops its end'], [sample(h('ExportRet')), 'export returned'],
-      [bar('win'), 'where its lines can fall'], [bar('win pick'), 'only if the runtime picks the same event'],
+      [sample(h('HostRead')), 'read or write', has('host', 'HostRead', 'HostWrite')], [sample(h('HostDone')), 'read or write done', has('host', 'HostDone')],
+      [sample(h('HostDrop')), 'drop', has('host', 'HostDrop')], [sample(h('ExportRet')), 'export returned', has('host', 'ExportRet')],
     ]) + row('Streams', [
-      [sw('st guest'), "guest's copy in flight"], [sw('st host'), "host's copy in flight"], [sw('st done'), 'completed, not seen by that side yet'],
-      [ln('join'), 'guest line meets the end'], [ln('join amb'), 'end is ambiguous'], [ln('birth'), 'end handed over'],
-    ]) + row('Selection', [
-      [ring('selring', 7), 'selected line'], [ring('nearring', 7), 'line it directly follows, or that directly follows it'],
-      [`<svg width="26" height="20" aria-hidden="true">${[2, 24].map(x => `<line x1="${x}" y1="5" x2="${x}" y2="15" class="reach"/>`).join('')}</svg>`, 'how far a selected host line could move without the guest noticing'],
-    ]);
+      [sw('st guest'), 'guest waits for the host', states.some(s => s.state === 'flight' && s.side === 'guest')], [sw('st host'), 'host waits for the guest', states.some(s => s.state === 'flight' && s.side === 'host')],
+      [sw('st done'), 'done, not seen by that side yet', states.some(s => s.state === 'done')],
+      [ln('birth'), 'handed over', objects.some(o => o.birth != null)], [ln('join amb'), 'one of these', lines.some(l => l.meets.length > 1)],
+    ]) + (sel == null ? '' : row('Selection', [
+      [ring('selring', 7), 'selected', true], [ring('nearring', 7), 'directly before or after it', true],
+      [ends, 'how far it could move without the guest noticing', run], [bar('win pick'), 'only if the runtime delivers the same event first', run && run.pf !== run.lo],
+    ]));
   }
 
   // ---------- diagram ----------
-  const AX = 22, PD = 24, TH = 50, SPAN = 8, PR = 74, PADL = 10, PADR = 18;
+  const AX = 22, TH = 50, SPAN = 8, PR = 74, PADL = 10, PADR = 18;
   // A pair lane: the guest's edge and the host's, from the top of its row, and the window bar.
   const TOP = 10, BOT = 46, BAR = 3;
   function layoutRows() {
     const rows = [];
-    let y = AX + PD;
+    let y = AX;
     // Subtask span rows per thread: greedy interval packing, in guest order.
     const spanRows = new Map();
     for (const t of model.threads) spanRows.set(t.label, []);
@@ -1004,7 +962,7 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
     const yThread = new Map(), yObj = new Map(), ySpan = new Map();
     for (const t of model.threads) {
       if (rows.length) y += 10;
-      const nSpan = state.spans ? Math.min(spanRows.get(t.label).length, 6) : 0;
+      const nSpan = Math.min(spanRows.get(t.label).length, 6);
       const h = TH + (nSpan ? nSpan * SPAN + 6 : 0);
       rows.push({ type: 'thread', label: t.label, title: t.method || '', y, h });
       yThread.set(t.label, y + 32);
@@ -1059,7 +1017,7 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
       out.push(`<line x1="${Math.min(...xs)}" y1="${y}" x2="${Math.max(...xs)}" y2="${y}" class="life"/>`);
     }
     // hand-overs and joins, which pass behind the lanes
-    if (state.joins) {
+    {
       for (const o of model.objects) {
         if (o.birth == null) continue;
         const b = model.lines[o.birth], yb = laneY(b, g), yo = top(o.label);
@@ -1087,7 +1045,7 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
       for (const s of p.states) {
         // The upper half is the guest's side of the pair, the lower half the host's.
         const a = X(s.from), b = s.to == null ? xEnd : X(s.to), y0 = s.side === 'guest' ? yt : ym + 0.75;
-        const text = s.state === 'done' ? 'done, not seen' : s.copy.op.replace('Host', '').toLowerCase() + ' in flight';
+        const text = s.state === 'done' ? 'done, not seen' : s.copy.op.replace('Host', '').toLowerCase() + ' waiting';
         out.push(`<rect x="${a + 0.75}" y="${y0}" width="${Math.max(b - a - 1.5, 1)}" height="${ym - yt - 0.75}" rx="3" class="st ${s.state === 'done' ? 'done' : s.side}${s.amb ? ' amb' : ''}"><title>${esc(stateText(s, o))}</title></rect>`);
         // The time is the record's, so it is left out where the lines are placed another way.
         const timed = s.time != null && order() === 'recorded' ? `${text}, ${ns(s.time)}` : text;
@@ -1096,20 +1054,18 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
       }
     }
 
-    // timing windows
-    if (state.win) {
-      for (const r of model.runs) {
-        const y = g.yObj.get(r.obj);
-        const [x1, x2] = winX(r);
-        const xp = r.pf === r.lo ? x1 : X(model.spine[r.pf]) + cw / 2;
-        if (xp > x1) out.push(`<rect x="${x1}" y="${y + 8}" width="${xp - x1}" height="${BAR}" rx="1.5" class="win pick"/>`);
-        if (x2 > xp) out.push(`<rect x="${xp}" y="${y + 8}" width="${x2 - xp}" height="${BAR}" rx="1.5" class="win"/>`);
-      }
+    // where the selected line's group of host lines could be
+    const group = state.sel == null ? null : model.runOf[state.sel];
+    if (group) {
+      const y = g.yObj.get(group.obj), [x1, x2] = winX(group);
+      const xp = group.pf === group.lo ? x1 : X(model.spine[group.pf]) + cw / 2;
+      if (xp > x1) out.push(`<rect x="${x1}" y="${y + 8}" width="${xp - x1}" height="${BAR}" rx="1.5" class="win pick"/>`);
+      if (x2 > xp) out.push(`<rect x="${xp}" y="${y + 8}" width="${x2 - xp}" height="${BAR}" rx="1.5" class="win"/>`);
     }
 
     // where a line meets an end without a copy there: a return that hands it over, or an end
     // the handle could be but is not
-    if (state.joins) for (const l of model.lines) for (const w of l.meets) {
+    for (const l of model.lines) for (const w of l.meets) {
       const c = model.copyAt[l.i];
       if (g.yObj.has(w) && !(c && c.ends.includes(w)) && !(l.side === 'host' && l.who === w)) out.push(`<circle cx="${X(l.i)}" cy="${top(w)}" r="2.5" class="dot"/>`);
     }
@@ -1122,7 +1078,7 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
     }
 
     // subtask spans
-    if (state.spans) {
+    {
       for (const s of model.subtasks) {
         if (s.row == null || s.row >= 6) continue;
         const y = g.ySpan.get(s.thread) + s.row * SPAN;
@@ -1136,16 +1092,6 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
           out.push(`<rect x="${xr}" y="${y}" width="${Math.max(x2 - xr, 1)}" height="5" rx="2.5" class="span late"><title>${esc(tip)}</title></rect>`);
         }
       }
-    }
-
-    // pending strip
-    const pend = model.pending[order()];
-    for (const w of model.waits) {
-      const k = pend.get(w), l = model.lines[w];
-      if (k === 0 && TraceModel.ready(l)) continue;
-      const hot = k > 1 || (k > 0 && !TraceModel.ready(l));
-      if (hot) out.push(`<rect x="${X(w) - 9}" y="${AX + 3}" width="18" height="17" rx="8.5" class="pendbg"/>`);
-      out.push(`<text x="${X(w)}" y="${AX + 15.5}" text-anchor="middle" class="pend${hot ? ' hot' : ''}">${k}<title>${k} host-made stream or future event${k === 1 ? '' : 's'} pending when line ${w + 1} ${TraceModel.ready(l) ? 'was delivered' : 'found nothing'}</title></text>`);
     }
 
     // axis: the file line number of the line in each column
@@ -1169,7 +1115,7 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
       if (y == null) continue;
       out.push(`<g class="ln" data-i="${l.i}"><rect x="${x - cw / 2}" y="${y - 15}" width="${cw}" height="30" class="hit"/>${glyph(l, x, y)}` +
         (showLab ? `<text x="${x}" y="${l.side === 'host' && l.kind !== 'ExportRet' ? y + 22 : y - 19}" text-anchor="middle" class="lab">${esc(short(l))}</text>` : '') +
-        `<title>Line ${l.i + 1}, ${esc(l.who)}: ${esc(describe(l))}</title></g>`);
+        `<title>Line ${l.i + 1}: ${esc(TraceModel.display(l))}</title></g>`);
     }
 
     // the guest's copies again, on the guest's edge of the lanes they can be on
@@ -1180,7 +1126,7 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
         if (!g.yObj.has(w)) continue;
         const x = X(l.i), y = top(w);
         out.push(`<g class="ln" data-i="${l.i}"${c.ends.length > 1 ? ' opacity=".55"' : ''}><rect x="${x - cw / 2}" y="${y - 9}" width="${cw}" height="18" class="hit"/>${glyph(l, x, y)}` +
-          `<title>Line ${l.i + 1}, ${esc(l.who)}, on ${esc(w)}${c.ends.length > 1 ? ' or another end' : ''}: ${esc(describe(l))}</title></g>`);
+          `<title>Line ${l.i + 1}, on ${esc(w)}${c.ends.length > 1 ? ' or another end' : ''}: ${esc(TraceModel.display(l))}</title></g>`);
         if (l.i === state.sel) out.push(`<circle cx="${x}" cy="${y}" r="10" class="selring"/>`);
       }
     }
@@ -1192,7 +1138,7 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
         const o = model.lines[j], yo = laneY(o, g);
         if (yo != null) out.push(`<circle cx="${X(j)}" cy="${yo}" r="9.5" class="nearring"/>`);
       };
-      if (model.runOf[s.i] && state.win) {
+      if (group) {
         const [a, b] = reach(s.i);
         for (const x of [a, b]) out.push(`<line x1="${x}" y1="${ys + 5}" x2="${x}" y2="${ys + 14}" class="reach"><title>Line ${s.i + 1} can fall between these two marks</title></line>`);
       }
@@ -1203,7 +1149,7 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
 
     $('scroll').innerHTML = `<svg width="${W}" height="${g.height}" role="img" aria-label="Lane diagram of ${n} trace lines">${out.join('')}</svg>`;
 
-    const lab = [`<text x="14" y="15" class="dim">line</text>`, `<text x="14" y="${AX + 15.5}" class="dim">pending</text>`];
+    const lab = [`<text x="14" y="15" class="dim">line</text>`];
     for (const r of g.rows) {
       const mid = r.y + (TOP + BOT) / 2;
       if (r.type === 'thread') lab.push((r === g.rows[0] ? '' : `<line x1="0" y1="${r.y - 5}" x2="132" y2="${r.y - 5}" class="sep"/>`) +
@@ -1212,75 +1158,59 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
     }
     $('labels').innerHTML = `<svg width="132" height="${g.height}" aria-hidden="true">${lab.join('')}</svg>`;
     geo = { X, cw };
+    legend();
   }
 
   // ---------- summary, details, findings ----------
-  function tiles() {
-    const s = model.stats;
-    const t = (v, label, flag) => `<div class="panel tile${flag ? ' flag' : ''}"><b>${v}</b><span>${label}</span></div>`;
-    $('tiles').innerHTML = [
-      t(s.lines, `lines (${s.guest} guest, ${s.host} host)`),
-      t(s.threads, 'tasks and threads'),
-      t(s.objects, 'streams and futures'),
-      t(s.turns, 'guest turns'),
-      t(`${s.blocked}/${s.copies}`, 'guest copies that blocked'),
-      t(s.maxPendingRecorded, 'max pending, recorded', s.maxPendingRecorded > 1),
-      t(s.maxPendingLatest, 'max pending, latest', s.maxPendingLatest > 1),
-    ].concat(model.timing ? [
-      t(ns(model.timing.total), 'first line to last'),
-      t(ns(model.timing.idle), 'of it, guest idle'),
-      t(ns(model.timing.run + model.timing.host), 'guest running, or in a call'),
-      t(ns(model.timing.recorder), 'the recorder\'s own work'),
-    ] : []).join('');
+  function summary() {
+    const t = model.timing, many = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
+    $('summary').textContent = many(model.lines.length, 'line') + (t
+      ? ` in ${ns(t.total)}: the guest was idle for ${ns(t.idle)} and busy for ${ns(t.run + t.host)}, and recording took ${ns(t.recorder)}` : '');
   }
-  const chip = i => `<button type="button" class="chip" data-go="${i}">${lineName(i)}</button>`;
-  const chips = (list, max = 12) => list.slice(0, max).map(chip).join('') + (list.length > max ? ` <span class="muted">and ${list.length - max} more</span>` : '');
+  const chip = i => `<button type="button" class="chip" data-go="${i}">#${i + 1}</button>`;
+  const chips = (list, max = 12) => list.slice(0, max).map(chip).join(' ') + (list.length > max ? ` <span class="muted">and ${list.length - max} more</span>` : '');
 
   function detail() {
     const box = $('detail');
     if (state.sel == null || !model.lines[state.sel]) {
-      box.innerHTML = '<h2>Selected line</h2><p class="muted">Click a mark in the diagram, or focus the diagram and use the left and right arrow keys.</p>';
+      box.innerHTML = '<h2>Selected line</h2><p class="muted">Click a mark, or use the left and right arrow keys in the diagram.</p>';
       return;
     }
     const l = model.lines[state.sel], rows = [];
-    const sp = k => k < 0 ? 'the start' : k === Infinity ? 'the end' : `line ${chip(model.spine[k])}`;
-    rows.push(['Side', `${l.side === 'host' ? 'Host, on' : 'Guest, in'} <span class="mono">${esc(l.who)}</span>`]);
-    if (l.meets.length) rows.push(['Meets', l.meets.map(w => `<span class="mono">${esc(w)}</span>`).join(', ') + (l.meets.length > 1 ? ' <span class="muted">(the handle could be any of these)</span>' : '')]);
-    const out = l.with.filter(w => !l.meets.includes(w));
-    if (out.length) rows.push(['Ruled out', out.map(w => `<span class="mono">${esc(w)}</span>`).join(', ') + ' <span class="muted">(in the line\'s with, but the host did nothing there that fits; the order keeps the edge)</span>']);
-    if (model.preds[l.i].length) rows.push(['Follows', chips(model.preds[l.i])]);
-    const next = model.succs[l.i].filter(j => model.preds[j].includes(l.i));
-    if (next.length) rows.push(['Followed by', chips(next)]);
-    if (l.side === 'guest') rows.push(['Turn', `${model.turnOf[l.i] + 1} of ${model.turns.length}${model.turns[model.turnOf[l.i]].idle ? ' (no work in this turn)' : ''}`]);
-    if (l.at != null) rows.push(['Written', `${ns(l.at - model.lines[0].at)} into the trace` + (l.i ? `, ${ns(l.at - model.lines[l.i - 1].at)} after line ${l.i}` : '')]);
-    const gap = model.timing && model.timing.gaps[l.i - 1];
-    if (gap) rows.push(['Time before it', `${ns(gap.own)}, the guest ${GAP[gap.by][1]}` + (gap.overhead ? `; the recorder worked ${ns(gap.overhead)} more` : '')]);
+    const name = w => `<span class="mono">${esc(w)}</span>`;
+    // A guest's line has a handle: which stream or future that is.
+    const end = l.data && (l.data.end || l.data.source);
+    if (end && l.meets.length) rows.push([name(end), 'is ' + l.meets.map(name).join(' or ')]);
+    if (l.at != null) {
+      const gap = model.timing && model.timing.gaps[l.i - 1];
+      rows.push(['Time', ns(l.at - model.lines[0].at) + (gap && gap.by !== 'host' && gap.own >= model.share ? `, after the guest ${gap.by === 'idle' ? 'was idle' : 'ran'} for ${ns(gap.own)}` : '')]);
+    }
     const sub = model.subtasks.find(s => s.time != null && (s.call === l.i || s.end === l.i));
     if (sub) rows.push(['Host took', ns(sub.time) + (sub.late ? `; the guest got the result ${lateText(sub, 'after it returned')}` : '')]);
-    const at = i => i == null ? null : chip(i);
     for (const o of model.objects) for (const c of o.pair.guest.concat(o.pair.host)) {
-      if (![c.start, c.cancel, c.seen].includes(l.i)) continue;
-      const parts = c.start != null && c.start === c.seen ? ['done at once'] : [
-        c.start == null ? 'started before the trace' : `starts at ${at(c.start)}`,
-        c.done == null ? noDone(c) : `completed by ${at(c.done)}`,
-        c.cancel == null ? '' : `cancelled at ${at(c.cancel)}`,
-        c.seen == null ? 'outcome never seen' : `seen at ${at(c.seen)}`,
-        ...o.pair.states.filter(s => s.copy === c).map(timeText)];
-      rows.push([`Copy, ${c.side}'s`, `<span class="mono">${esc(o.label)}</span>${c.amb ? ' <span class="muted">(or another end)</span>' : ''}: ${parts.filter(Boolean).join(', ')}`]);
+      if (![c.start, c.cancel, c.seen].includes(l.i) || (c.start != null && c.start === c.seen)) continue;
+      const other = c.side === 'guest' ? 'host' : 'guest';
+      const took = state => { const s = o.pair.states.find(s => s.copy === c && s.state === state); return s && s.time != null ? ns(s.time) : ''; };
+      const wait = took('flight'), late = took('done');
+      const parts = [
+        c.start == null ? 'started before the trace' : `started at ${chip(c.start)}`,
+        c.cancel == null ? '' : `cancelled at ${chip(c.cancel)}`,
+        c.done == null ? noDone(c) : c.done === c.start ? `the ${other} was there already` : `the ${other} came at ${chip(c.done)}` + (wait ? ` after ${wait}` : ''),
+        c.seen == null ? 'never finished' : `the ${c.side} saw it at ${chip(c.seen)}` + (late ? `, ${late} later` : ''),
+      ];
+      rows.push([c.op.replace('Host', ''), parts.filter(Boolean).join('; ') + (c.amb ? ` <span class="muted">(if on ${esc(o.label)})</span>` : '')]);
     }
     const r = model.runOf[l.i];
     if (r) {
-      rows.push(['Can fall', `after ${sp(r.lo)} and before ${sp(r.hi)}`]);
-      if (r.pf !== r.lo) rows.push(['Without a pick', `only after ${sp(r.pf)}`]);
-      if (r.needsPick) rows.push(['As recorded', 'in the part that relied on the runtime\'s pick']);
-      if (r.delivery && r.lag) rows.push(['Delivery', `${r.lag} other turn${r.lag === 1 ? '' : 's'} started before the guest saw this event`]);
+      const at = k => chip(model.spine[k]), lo = r.lo < 0, hi = r.hi === Infinity;
+      rows.push(['Could move', (lo && hi ? 'anywhere' : lo ? `anywhere before ${at(r.hi)}` : hi ? `anywhere after ${at(r.lo)}` : `anywhere between ${at(r.lo)} and ${at(r.hi)}`) +
+        (r.pf === r.lo ? '' : `; before ${at(r.pf)}, only if the runtime delivers the same event first`)]);
     }
-    if (model.pending[order()].has(l.i)) rows.push(['Pending here', `${model.pending[order()].get(l.i)} host-made event(s) in this placement`]);
-    rows.push(['Column', `recorded ${model.col.recorded[l.i] + 1}, earliest ${model.col.earliest[l.i] + 1}, latest ${model.col.latest[l.i] + 1}`]);
     let pretty = l.raw;
     try { pretty = JSON.stringify(JSON.parse(l.raw), null, 2); } catch (e) { /* keep raw */ }
-    box.innerHTML = `<h2>Line ${l.i + 1} <span class="muted" style="font-weight:400">${esc(describe(l))}</span></h2>` +
-      `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl><pre>${esc(pretty)}</pre>`;
+    box.innerHTML = `<h2>Line ${l.i + 1}</h2><div class="event ${l.side}">${esc(TraceModel.display(l))}</div>` +
+      `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>` +
+      `<details${state.json ? ' open' : ''}><summary>JSON</summary><pre>${esc(pretty)}</pre></details>`;
   }
 
   function findings() {
@@ -1294,22 +1224,22 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
     // `wasi:http/types/fields@0.3.2.from-list` without its package.
     const method = m => esc(m ? m.replace(/^.*?\//, '').replace(/@[\d.]+?(?=\.[a-z[])/, '') : 'guest to guest');
     item(f.unfinished.length, 'Never finished',
-      'The trace ends before these did. If the guest hangs, start here. Otherwise it may have ignored them.',
+      'The trace ends before these did. If the guest hangs, start here.',
       rows(f.unfinished, x => `${x.what} ${name(x.label)}`), true);
     item(f.races.length, 'The order could have been different',
-      'The guest got one event while others were ready too. The runtime may deliver them in another order next time, so check that the guest does not rely on this one.',
+      'More than one event was ready. The runtime may deliver them the other way round next time.',
       rows(f.races, x => `got ${name(x.got)} while ${[...new Set(x.others)].map(name).join(', ')} ${new Set(x.others).size > 1 ? 'were' : 'was'} ready`), true);
     item(f.slow.length, 'Where the time went',
-      'The slowest calls and exports. An export\'s time includes the calls it waited for.',
+      'The slowest calls and exports. An export includes the calls it waited for.',
       rows(f.slow, x => time(x.time) + `<span title="${esc(x.label)} ${esc(x.method || '')}">${method(x.method)}</span>`));
     item(f.late.length, 'Ready, but the guest was slow to pick it up',
-      'The host had finished, and the guest was busy or not run yet. Work the guest does between two waits delays these.',
+      'The host was done, but the guest was busy or had not run yet.',
       rows(f.late, x => time(x.time) + `${x.what} ${name(x.label)}`));
     item(f.idleTurns.length, 'Woken with nothing to do',
-      'The guest ran, but got no event and made no call. A few are normal. Many mean it polls or yields in a loop where it could wait.',
+      'A few are normal. Many mean the guest polls or yields in a loop.',
       chips(f.idleTurns.map(t => t.lines[0])));
     item(f.ambiguous.length, 'Stream or future not known',
-      'The trace does not say which of several these lines used, so the lanes show them faint on each. This is a limit of the trace, not a problem in the guest.',
+      'The trace does not say which one these lines used, so they are drawn faint on each. It is not a problem in the guest.',
       chips(f.ambiguous));
     $('findings').innerHTML = out.join('') || '<p class="muted">Nothing stands out: all that started has finished, and no order was left to the runtime.</p>';
   }
@@ -1335,9 +1265,9 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
     }
     $('msg').textContent = skipped ? `Skipped ${skipped} line${skipped === 1 ? '' : 's'} that are not trace lines.` : '';
     model = TraceModel.build(lines);
-    // Open on a line worth reading: the first host line that relied on the runtime's pick.
-    const f = model.findings.needsPick;
-    state.sel = f.length ? f[0].producer : null;
+    // Open on a line worth reading: the first one worth checking.
+    const first = model.findings.unfinished[0] || model.findings.races[0];
+    state.sel = first ? first.line : null;
     state.zoom = autoZoom(lines.length);
     $('zoom').value = state.zoom;
     $('source').textContent = name;
@@ -1346,7 +1276,7 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
     $('lay-time').nextElementSibling.title = model.timing ? 'As recorded, with long gaps to scale'
       : lines.every(l => l.at != null) ? 'The times of this trace go back, so it is of more than one run' : 'The lines of this trace have no times';
     if (state.layout === 'time' && !model.timing) { state.layout = 'recorded'; $('lay-recorded').checked = true; }
-    tiles(); render(); detail(); findings();
+    summary(); render(); detail(); findings();
     return true;
   }
   function loadExample(key) {
@@ -1380,9 +1310,8 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
   document.querySelectorAll('input[name="layout"]').forEach(r => r.addEventListener('change', () => {
     state.layout = r.value; render(); detail();
   }));
-  for (const [id, key] of [['show-win', 'win'], ['show-joins', 'joins'], ['show-spans', 'spans']]) {
-    $(id).addEventListener('change', e => { state[key] = e.target.checked; render(); });
-  }
+  // The JSON stays open, or closed, from line to line. The event doesn't bubble.
+  $('detail').addEventListener('toggle', e => { state.json = e.target.open; }, true);
   $('zoom').addEventListener('input', e => { state.zoom = +e.target.value; render(); });
   $('scroll').addEventListener('click', e => {
     const g = e.target.closest('.ln');
@@ -1404,8 +1333,6 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
   // ---------- boot ----------
   // A browser may restore the controls of the page as it was.
   $('lay-' + state.layout).checked = true;
-  $('show-win').checked = state.win; $('show-joins').checked = state.joins; $('show-spans').checked = state.spans;
-  legend();
   loadExample('wait');
 })();
 </script>

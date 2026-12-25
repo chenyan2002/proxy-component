@@ -1,0 +1,37 @@
+{"side":{"Guest":"#task-1"},"Export":{"method":"m.run","args":["1"]}}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-1","method":"m.get","args":["1"]}}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-1","ret":"2"},"at":7,"overhead":2}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-2","method":null,"args":[]}}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Wait"}
+{"side":{"Guest":"#thread-1"},"ThreadYield":null}
+{"side":{"Guest":"#task-1"},"Callback":{"source":"#subtask-2","event":{"Subtask":{"ret":"3"}}},"at":9,"called_at":2,"returned_at":5}
+{"side":{"Guest":"#task-1"},"WaitableSetPoll":null}
+{"side":{"Guest":"#task-1"},"ThreadYield":null}
+{"side":{"Host":"#task-1"},"ExportRet":{"ret":"4"}}
+{"side":{"Guest":"#task-2"},"HostDrop":"#x-1"}
+{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"@0:3","event":{"StreamRead":{"count":2,"result":"Completed"}}}}
+{"side":{"Guest":"#task-1"},"WaitableSetPoll":{"source":"@0:4","event":{"FutureWrite":"Dropped"}}}
+{"side":{"Host":"#stream-1"},"HostWrite":{"items":"[1, 2]"}}
+{"side":{"Host":"#stream-2"},"HostRead":{"capacity":64}}
+{"side":{"Host":"#stream-2"},"HostDone":{"count":2,"items":"[1, 2]","result":"Dropped"}}
+{"side":{"Host":"#stream-2"},"HostDrop":null}
+{"side":{"Guest":"#task-1"},"with":["#stream-1","#stream-3"],"Read":{"end":"@0:3","len":64,"result":"Blocked"}}
+{"side":{"Guest":"#task-1"},"Write":{"end":"@0:4","len":null,"result":{"Copied":{"count":0,"result":"Completed"}}}}
+{"side":{"Guest":"#task-1"},"CancelRead":{"end":"@0:3","result":{"Copied":{"count":2,"result":"Cancelled"}}}}
+{"side":{"Guest":"#task-1"},"SubtaskCancel":{"subtask":"#subtask-3","result":"Blocked"}}
+{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"#subtask-3","event":"SubtaskCancelled"}}
+{"side":{"Guest":"#task-1"},"SubtaskCancel":{"subtask":"#subtask-4","result":{"Returned":{"ret":"5"}}}}
+{"side":{"Guest":"#task-1"},"SubtaskCancel":{"subtask":"#subtask-5","result":"CancelledBeforeReturned"}}
+{"side":{"Guest":"#task-1"},"SubtaskCancel":{"subtask":"#subtask-5","result":"CancelledBeforeStarted"}}
+{"side":{"Guest":"#task-1"},"Callback":{"source":"@0:4","event":{"FutureRead":"Cancelled"}}}
+{"side":{"Guest":"#task-1"},"Callback":{"source":"@0:4","event":{"StreamWrite":{"count":0,"result":"Dropped"}}}}
+{"side":{"Guest":"#task-1"},"GuestDrop":"#x-1"}
+{"side":{"Guest":"#task-1"},"Write":{"end":"@0:3","len":0,"result":{"Copied":{"count":0,"result":"Dropped"}}}}
+{"side":{"Guest":"#task-1"},"Read":{"end":"@0:4","len":null,"result":"Blocked"}}
+{"side":{"Guest":"#task-1"},"CancelWrite":{"end":"@0:3","result":"Blocked"}}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Exit"}
+{"side":{"Host":"#task-1"},"ExportRet":{"ret":null}}
+{"side":{"Guest":"#task-1"},"SubtaskCancel":{"subtask":"#subtask-5","result":{"Returned":{"ret":null}}}}
+{"side":{"Host":"#stream-2"},"HostDone":{"count":2,"items":null,"result":"Cancelled"}}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-1","ret":""}}
+{"side":{"Host":"#stream-2"},"HostDone":{"count":0,"items":"","result":"Completed"}}

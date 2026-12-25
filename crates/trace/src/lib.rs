@@ -18,6 +18,8 @@ mod cursor;
 mod display;
 #[cfg(feature = "logic")]
 pub use cursor::Cursor;
+#[cfg(all(test, feature = "logic"))]
+mod samples;
 
 /// A line: whose it is, the host's (on an object) or the guest's (in a task), the ends it
 /// meets, and its event, whose key is at the top level, e.g.

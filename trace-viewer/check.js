@@ -1,7 +1,7 @@
-// Usage: node check.js index.html [path/to/crates/trace/src/lib.rs] [trace files...]
-// Prints the model of the embedded examples. Exits with 1 if a check fails.
-const fs = require('fs'), vm = require('vm');
-const html = fs.readFileSync((process.argv[2] || 'index.html'), 'utf8');
+// Usage: node check.js [index.html [trace files...]]
+// Prints the model of the embedded examples, and checks the viewer against the trace crate's samples. Exits with 1 if a check fails.
+const fs = require('fs'), vm = require('vm'), path = require('path');
+const html = fs.readFileSync(process.argv[2] || path.join(__dirname, 'index.html'), 'utf8');
 const src = html.match(/<script id="model">([\s\S]*?)<\/script>/)[1];
 const ctx = { module: { exports: {} } }; vm.createContext(ctx); vm.runInContext(src, ctx);
 const M = ctx.module.exports;
@@ -48,7 +48,7 @@ for (const id of ['ex-wait', 'ex-handler', 'ex-lend']) {
   const { lines, skipped } = M.parse(ex(id));
   const m = M.build(lines);
   invariants(id, m);
-  console.log('==', id, 'lines', lines.length, 'skipped', skipped, JSON.stringify(m.stats));
+  console.log('==', id, 'lines', lines.length, 'skipped', skipped);
   for (const k of ['recorded', 'earliest', 'latest']) {
     const perm = new Set(m.col[k]).size === lines.length;
     console.log('  ', k, 'topological:', topo(m, m.col[k]), 'permutation:', perm,
@@ -57,8 +57,7 @@ for (const id of ['ex-wait', 'ex-handler', 'ex-lend']) {
   console.log('   turns:', m.turns.map(t => `${t.who}[${t.lines.map(i => i + 1)}]${t.idle ? 'idle' : ''}`).join(' '));
   for (const r of m.runs) console.log('   run', r.obj, 'lines', r.lines.map(i => i + 1).join(','),
     'after', r.lo < 0 ? 'start' : m.spine[r.lo] + 1, 'before', r.hi === Infinity ? 'end' : m.spine[r.hi] + 1,
-    'pickfree after', r.pf < 0 ? 'start' : m.spine[r.pf] + 1, 'delivery', r.delivery, 'needsPick', r.needsPick, 'lag', r.lag);
-  for (const k of ['recorded', 'latest']) console.log('   pending', k, [...m.pending[k]].map(([w, c]) => `${w + 1}:${c}`).join(' '));
+    'pickfree after', r.pf < 0 ? 'start' : m.spine[r.pf] + 1, 'delivery', r.delivery);
   console.log('   subtasks', m.subtasks.map(s => `${s.label}:${s.call + 1}-${s.end == null ? '?' : s.end + 1}`).join(' '));
   console.log('   objects', m.objects.map(o => `${o.label} owner=${o.owner} birth=${o.birth == null ? '-' : o.birth + 1}`).join(' | '));
   for (const o of m.objects) console.log('   states', o.label, show(o).join(' '));
@@ -254,21 +253,27 @@ same(timed.timing.pos.map(x => +x.toFixed(2)), [0, 1, 2, 3, 4, 5, 14.19, 15.19, 
 check(timed.lines.every(l => l.kind !== 'at') && !M.build(M.parse(text([...timedLines, g('ThreadYield', null)])).lines).timing, 'no time view if a line has no time');
 check(!M.build(M.parse(text([timedLines[1], timedLines[0]])).lines).timing, 'no time view if the times go back');
 
-// the trace crate's own round-trip text, to check every event shape parses
-const extra = process.argv.slice(3), rs = extra.find(f => f.endsWith('.rs'));
-if (rs) {
-  const rt = fs.readFileSync(rs, 'utf8').match(/let text = r##"([\s\S]*?)"##;/)[1];
-  const p = M.parse(rt), m = M.build(p.lines);
-  invariants('crate test text', m);
-  console.log('== crate test text', p.lines.length, 'skipped', p.skipped, 'topo', topo(m, m.col.earliest), topo(m, m.col.latest), 'unfinished', m.findings.unfinished.length, 'slow', m.findings.slow.length);
+// The viewer keeps the lines the trace crate keeps, orders them the same and prints them the same.
+// The .txt files are the crate's (crates/trace/src/samples.rs): `<line> [<predecessors>] <text>`.
+const samples = path.join(__dirname, '../crates/trace/samples'), names = fs.readdirSync(samples).filter(f => f.endsWith('.trace'));
+check(names.length > 0, `no samples in ${samples}`);
+for (const f of names) {
+  const p = M.parse(fs.readFileSync(path.join(samples, f), 'utf8')), m = M.build(p.lines);
+  invariants(f, m);
+  const got = m.lines.map(l => `${l.i + 1} [${[...m.preds[l.i]].sort((a, b) => a - b).map(j => j + 1).join(' ')}] ${M.display(l)}`);
+  const want = fs.readFileSync(path.join(samples, f.replace(/trace$/, 'txt')), 'utf8').split('\n').slice(0, -1);
+  check(got.length === want.length, `${f}: the viewer keeps ${got.length} lines, the crate ${want.length}`);
+  const i = got.findIndex((l, i) => l !== want[i]);
+  check(i < 0 || i >= want.length, `${f}: the viewer and the crate differ\n  crate   ${want[i]}\n  viewer  ${got[i]}`);
+  console.log('== sample', f, 'lines', got.length, 'skipped', p.skipped);
 }
-for (const f of extra.filter(f => f !== rs)) {
+
+for (const f of process.argv.slice(3)) {
   const p = M.parse(fs.readFileSync(f, 'utf8')), m = M.build(p.lines);
   invariants(f, m);
   console.log('==', f, 'lines', p.lines.length, 'skipped', p.skipped, 'ambiguous', m.findings.ambiguous.length, 'narrowed', m.findings.narrowed.length, 'races', m.findings.races.length, 'unfinished', m.findings.unfinished.length,
     ...(m.timing ? ['ns', m.timing.total, 'idle', m.timing.idle, 'host', m.timing.host, 'run', m.timing.run, 'recorder', m.timing.recorder, 'late', m.findings.late.length] : ['no times']));
   for (const o of m.objects) console.log('   states', o.label, show(o).join(' '));
 }
-console.log(M.parse('export call: m.run(1)\n{"ThreadYield":null}\n{"side":{"Guest":"#task-1"},"ThreadYield":null}').lines.length, 'of 3 kept');
 console.log(failed ? `${failed} checks failed` : 'all checks passed');
 process.exitCode = failed ? 1 : 0;

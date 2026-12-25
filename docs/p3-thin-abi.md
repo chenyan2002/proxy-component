@@ -811,6 +811,35 @@ What this changes elsewhere:
   It cannot steer the guest's own picks without the gate or the private set of
   [Limits](#limits).
 
+## Trace viewer
+
+[`trace-viewer/index.html`](../trace-viewer/index.html) draws a trace: open it in a browser and load
+a `.jsonl` file. It is one file with no build step. Its first script, `TraceModel`, turns the text
+into a model, and the second draws the model. Comments in the first explain each part of the model.
+
+To change it:
+
+- **Keep `TraceModel` free of the DOM.** [`check.js`](../trace-viewer/check.js) runs it in Node
+  (`make test-viewer`, in `make test`). It checks what holds for any trace, and cases worked out by
+  hand: add one for new behavior. `node trace-viewer/check.js trace-viewer/index.html X.out` also
+  checks the trace `X.out`. It doesn't test the drawing: look at the page, in the light and the
+  dark theme.
+- **Keep it the same as the `trace` crate** in the lines it keeps (`parse`), their predecessors
+  (`preds`) and their text (`display`). Both are tested against
+  [`crates/trace/samples`](../crates/trace/samples). After a change in the crate, run
+  `BLESS=1 cargo test -p trace`, then change the viewer until `make test-viewer` passes. A new event
+  needs a line in `shapes.trace`.
+- **Show what helps someone debug a guest**, in their words, and only when there is something to
+  show. How the model works belongs in comments, not on the page.
+- **Don't read more into a time than it says.** The viewer leaves the recorder's `overhead` out, but
+  tens of microseconds may still be work that isn't counted. A host's line on a stream or future has
+  the relay's time, and the relay runs only while the guest is suspended.
+- **`TODO(pair-id)`** marks the code that guesses which end a guest's handle is, to remove once a
+  line names it (see [Pair identity](#pair-identity)).
+
+Not handled: a trace of several instances in one file, whose labels clash. Not tested: lines of
+`#thread-N`, and traces of thousands of lines, each of which is several SVG elements.
+
 ## Limits
 
 - **Several ready continuations.** When a guest turn ends and several things are ready,

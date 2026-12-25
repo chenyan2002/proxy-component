@@ -1,4 +1,4 @@
-.PHONY: all build-components build-cli test test-cargo test-http test-fixture test-p3 test-p3-stream test-fuzz test-dialog run-fuzz run-dialog
+.PHONY: all build-components build-cli test test-cargo test-viewer test-http test-fixture test-p3 test-p3-stream test-fuzz test-dialog run-fuzz run-dialog
 
 # `start` of replay, fuzz and dialog is async (`proxy:recorder/start`), P3 guests may lift stackful
 # exports, and hooked ones read thread.index. `make test ONE_BYTE_PAGE=1` tests with 1-byte-page
@@ -37,12 +37,17 @@ build-components:
 	cp target/fastly/wasm32-wasip2/release/recorder.wasm assets/recorder.fastly.one_byte_page.wasm
 
 # test-fuzz and test-dialog are not in the list until fuzz and dialog run on the runtime.
-test: test-cargo test-fixture test-p3 test-p3-stream test-http
+test: test-cargo test-viewer test-fixture test-p3 test-p3-stream test-http
 
 # Snapshot tests of the generated sources, then the tests of the crates
 test-cargo:
 	cargo test
 	cargo test -p gamma -p trace -p abi-instrument -p abi-proxy
+
+# The trace viewer's model, and that it reads traces as the trace crate does: test-cargo checks the
+# crate against crates/trace/samples, and this the viewer against the same files.
+test-viewer:
+	node trace-viewer/check.js
 
 test-fuzz:
 	$(MAKE) run-fuzz WASM=tests/calculator.wasm

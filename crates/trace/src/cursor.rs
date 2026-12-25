@@ -14,7 +14,7 @@ use std::collections::HashMap;
 pub struct Cursor {
     lines: Vec<Line>,
     /// Each line's predecessors.
-    preds: Vec<Vec<usize>>,
+    pub(crate) preds: Vec<Vec<usize>>,
     consumed: Vec<bool>,
 }
 
