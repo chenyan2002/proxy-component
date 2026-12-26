@@ -1,6 +1,9 @@
 use crate::Mode;
+use abi_instrument::HookSite;
 use anyhow::Result;
-use quote::quote;
+use conversion::Conversion;
+use gamma::Sender;
+use quote::{format_ident, quote};
 use std::collections::{BTreeMap, BTreeSet};
 use syn::{
     File, Ident, Item, ItemEnum, ItemStruct, ItemTrait, Signature, TraitItem, Type, parse_quote,
@@ -8,22 +11,26 @@ use syn::{
 };
 use util::{
     FullTypePath, ResourceFuncKind, extract_arg_info, get_owned_type, get_proxy_path,
-    get_resource_from_trait_name, get_return_type, is_imported, is_tool_module, make_path,
+    get_resource_from_trait_name, get_return_type, is_imported, is_tool_module, make_path, pass_as,
 };
 use wit_parser::{InterfaceId, Resolve, TypeId, WorldId};
 
+pub mod conversion;
 mod dialog;
 mod fuzz;
+mod mock;
 mod parse;
 mod record;
+mod relay;
 mod replay;
+mod runtime;
 pub mod util;
 pub mod wit;
 
 /// The two generated components, on either side of the main component.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Proxy {
-    /// Implements the main component's imports.
+    /// Implements the main component's imports. In a record or replay, it holds the runtime.
     Imports,
     /// Implements the main component's exports, or in the modes that mock the host, calls them.
     Exports,
@@ -48,6 +55,13 @@ impl Proxy {
 pub struct State {
     pub mode: Mode,
     pub proxy: Proxy,
+    /// The rewritten guest's hook sites, in id order, for the runtime that the imports component
+    /// of a record or replay holds. Empty for a guest the rewriter found nothing to hook in.
+    pub sites: Vec<HookSite>,
+    /// The payload types of the streams, and of the futures, that cross the proxy: those
+    /// wit-bindgen made a vtable for.
+    pub stream_payloads: Vec<Type>,
+    pub future_payloads: Vec<Type>,
     /// The WIT the bindings were generated from
     pub resolve: Resolve,
     /// The interface of each Rust module of the bindings
@@ -90,6 +104,8 @@ struct ExportFunc {
     display_name: String,
     /// Rust path to the function
     func: syn::Path,
+    /// Whether the function is `async`
+    is_async: bool,
     arg_names: Vec<Ident>,
     /// WIT argument types, e.g. `list<u8>`
     arg_wit_tys: Vec<String>,
@@ -106,7 +122,12 @@ struct ExportFunc {
 /// Interface for converting resources between the generated components.
 const CONVERSION_MODULE: &str = "exports::proxy::conversion::conversion";
 /// Interface whose `start` function drives the main component's exports in virtualized modes.
-const START_REPLAY_MODULE: &str = "exports::proxy::recorder::start_replay";
+const START_MODULE: &str = "exports::proxy::recorder::start";
+/// What the imports component of a record or replay exports from its runtime: the hooks of a
+/// rewritten guest, and in a record or a replay what the exports component asks of it.
+const HOOKS_MODULE: &str = "exports::proxy::abi::hooks";
+const EXPORT_RECORD_MODULE: &str = "exports::proxy::recorder::export_record";
+const EXPORT_REPLAY_MODULE: &str = "exports::proxy::recorder::export_replay";
 
 /// Generates the `lib.rs` implementing the traits of `bindings`, which wit-bindgen generated
 /// from `world` of `resolve`.
@@ -117,14 +138,18 @@ pub fn generate(
     world: WorldId,
     bindings: &str,
     use_custom_allocator: bool,
+    sites: &[HookSite],
 ) -> Result<String> {
     let ast = syn::parse_file(bindings)?;
     let mut state = State::new(mode.clone(), proxy, resolve, world);
+    state.sites = sites.to_vec();
     state.generate_preamble();
     state.find_all_items(&ast.items, vec![]);
     state.generate_stubs();
     let traits = crate::traits::TraitGenerator::new(&state).generate();
     state.output.extend(traits);
+    let relays = state.relay_items();
+    state.output.extend(relays);
     if mode.mocks_host() {
         let defs = state.replay_defs();
         state.output.extend(defs);
@@ -150,6 +175,9 @@ impl State {
         State {
             mode,
             proxy,
+            sites: Vec::new(),
+            stream_payloads: Vec::new(),
+            future_payloads: Vec::new(),
             interfaces: wit::interface_modules(&resolve, world),
             conversions: wit::conversion_funcs(&resolve),
             host_interfaces: wit::host_interfaces(&resolve, world),
@@ -167,12 +195,22 @@ impl State {
         }
     }
     fn generate_stubs(&mut self) {
+        let mut items = Vec::new();
+        // `__gamma` is Γ for the generated code: the recorder's, or the gamma component's.
+        items.push(parse_quote! { use proxy::util::gamma as __gamma; });
         for (module_path, traits) in &self.traits {
-            for trait_item in traits {
-                let impl_item = self.generate_impl_with_methods(trait_item, module_path);
-                self.output.push(impl_item);
+            match module_path.join("::").as_str() {
+                HOOKS_MODULE => items.extend(self.generate_hooks()),
+                EXPORT_RECORD_MODULE => items.push(self.generate_export_record()),
+                EXPORT_REPLAY_MODULE => items.push(self.generate_export_replay()),
+                _ => {
+                    for trait_item in traits {
+                        items.push(self.generate_impl_with_methods(trait_item, module_path));
+                    }
+                }
             }
         }
+        self.output.extend(items);
     }
     fn generate_preamble(&mut self) {
         let file: File = parse_quote! {
@@ -180,6 +218,14 @@ impl State {
           use bindings::*;
           struct Stub;
           bindings::export!(Stub with_types_in bindings);
+          /// A Γ result, or the trap of its error.
+          #[allow(dead_code)]
+          fn __expect<T>(result: Result<T, String>) -> T {
+              result.unwrap_or_else(|e| {
+                  __gamma::fail(&e);
+                  unreachable!()
+              })
+          }
         };
         self.output = file.items;
     }
@@ -218,7 +264,7 @@ impl State {
                     FullTypePath { module_path }.visit_signature_mut(&mut sig);
                     let func = match module_path.join("::").as_str() {
                         CONVERSION_MODULE => self.generate_conversion_func(&sig),
-                        START_REPLAY_MODULE => self.generate_start_func(&sig),
+                        START_MODULE => self.generate_start_func(&sig),
                         _ => self.generate_func(module_path, &sig, resource.as_deref()),
                     };
                     methods.push(syn::ImplItem::Fn(func));
@@ -266,17 +312,39 @@ impl State {
     }
 
     fn generate_conversion_func(&self, sig: &Signature) -> syn::ImplItemFn {
-        let name = sig.ident.to_string();
-        let body = match (name.starts_with("get_id_"), self.mode.mocks_host()) {
-            (true, true) => quote! { x.get::<MockedResource>().id },
-            // The host handle the imports component holds, which a wrapper wraps.
-            (true, false) => quote! { x.to_proxy().handle() },
-            (false, true) => {
-                assert!(name.starts_with("get_mock_"));
+        let body = match Conversion::of(&sig.ident.to_string()) {
+            Conversion::Id if self.mode.mocks_host() => {
+                quote! { x.get::<MockedResource>().id }
+            }
+            // The host handle the imports component holds, which a wrapper wraps: what the
+            // wrapper is to the host when the guest sends it.
+            Conversion::Id => quote! { x.to_proxy(Sender::Guest).handle() },
+            Conversion::Mock => {
                 let resource = get_return_type(&sig.output).unwrap();
                 quote! { #resource::new(MockedResource::new()) }
             }
-            (false, false) => quote! { x.to_proxy() },
+            Conversion::Wrap(Sender::Host) => quote! { x.to_proxy(Sender::Host) },
+            Conversion::Wrap(Sender::Guest) => quote! { x.to_proxy(Sender::Guest) },
+            // The ends of the exports component, which the relays or the mocks here hold.
+            Conversion::Relay(end, sender) => {
+                let relay = format_ident!("{}_for", end.name());
+                match sender {
+                    Sender::Host => quote! { relay::#relay(end, label, Sender::Host) },
+                    Sender::Guest => quote! {
+                        let (end, label) = relay::#relay(end, label, Sender::Guest);
+                        abi_proxy::component::handed::<Io>(&label);
+                        (end, label)
+                    },
+                }
+            }
+            Conversion::GetMockEnd(end) => {
+                let mock = format_ident!("{}", end.name());
+                quote! { mock::#mock(&label) }
+            }
+            Conversion::SendMockEnd(end) => {
+                let take = format_ident!("take_{}", end.name());
+                quote! { mock::#take(&end, &label) }
+            }
         };
         parse_quote! {
             #sig {
@@ -345,7 +413,7 @@ impl State {
                 if *borrows {
                     parse_quote! { #ident }
                 } else {
-                    arg.call_param()
+                    pass_as(ident, &arg.ty)
                 }
             })
             .collect();
@@ -355,7 +423,10 @@ impl State {
             let id = self.wit_type_id(path, resource).unwrap();
             let path = make_path(path, resource);
             arg_names.insert(0, parse_quote! { self_ });
-            arg_wit_tys.insert(0, format!("borrow<{}>", self.resolve.types[id].name.as_ref().unwrap()));
+            arg_wit_tys.insert(
+                0,
+                format!("borrow<{}>", self.resolve.types[id].name.as_ref().unwrap()),
+            );
             arg_tys.insert(0, parse_quote! { &#path });
             call_params.insert(0, parse_quote! { self_ });
         }
@@ -367,6 +438,7 @@ impl State {
             display_name: wit_func.display_name,
             arg_wit_tys,
             func: make_path(path, &func_name),
+            is_async: sig.asyncness.is_some(),
             arg_names,
             arg_tys,
             call_params,

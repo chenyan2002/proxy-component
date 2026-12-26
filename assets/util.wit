@@ -1,9 +1,17 @@
 package proxy:util;
 
+/// The host's stdio, clock, randomness and exit, for the generated components, which have no WASI.
+/// In a record, the imports proxy times the trace's lines with `now`. In a record or a replay, it
+/// reports an error with `eprint` before it traps. A fuzzer draws its values from `get-random`.
 interface debug {
   print: func(x: string);
   eprint: func(x: string);
   get-random: func() -> list<u8>;
+  /// A monotonic clock, in nanoseconds since some moment in the run: its first reading, or with
+  /// --use-host-recorder the start of the run.
+  now: func() -> u64;
+  /// Ends the run with `code`: a replayed `wasi:cli/exit`.
+  exit: func(code: s32);
 }
 
 interface dialog {
@@ -27,50 +35,108 @@ interface dialog {
   read-char: func(dep: u32) -> string;
 }
 
-/// Γ, the context that binds trace labels to resources (see docs/replay-labels.md). Each
-/// function traps if its premises don't hold.
-interface gamma {
+/// Γ's types. The `gamma` crate generates them (world `crate-gamma-types`), and every other
+/// binding of them is the crate's (wit-bindgen's `with`). They are an interface of their own,
+/// which no component exports: an exported interface's types are always generated.
+interface gamma-types {
   /// Whose resource it is: `host` for a type in an interface the guest imports, `guest` for
   /// one in an interface it exports.
   enum owner { host, guest }
-  /// τ: a resource type of the guest's world, e.g. { host, "test:host/types@0.1.0.counter" }.
+  /// A resource type of the guest's world, e.g. { host, "test:host/types@0.1.0.counter" }.
   record resource-type { owner: owner, name: string }
-
-  /// Bind (scoped = false) or Lend (scoped = true): Γ, L : τ = id or Γ, L : &τ = id. The second
-  /// half of Elab's `new`, once the resource is made. Move and Borrow are applied by `relate`
-  /// and `elab`.
-  bind: func(label: string, ty: resource-type, id: u32, scoped: bool);
-  /// The host's drop of the own handle value `handle`, e.g. "session-2": a Move whose type is
-  /// known only from Γ, and must be the guest's. Removes L : τ = id and returns τ and id.
-  take: func(handle: string) -> tuple<resource-type, u32>;
-  /// Ends the current export call: removes its lent bindings.
-  end-scope: func();
-  /// Γ⁻¹: the label bound to (τ, id).
-  label-of: func(ty: resource-type, id: u32) -> option<string>;
-
+  /// τ: what a label is bound to. A task is the callee's side of an export call, a subtask the
+  /// caller's side of an import call, a thread one a task spawned. A stream or future is the
+  /// one the guest is a party to, whichever side made it; a relay's own stream to the host is
+  /// not bound. Its payload type is the caller's to know, at every site, so it is not here.
+  variant kind { %resource(resource-type), task, subtask, thread, %stream, %future }
+  /// An index in one of a guest instance's tables.
+  record slot { instance: u32, index: u32 }
+  /// Which of the two ends of a stream or future.
+  enum end-kind { readable, writable }
+  /// Where an end is: in the guest, or out of it, held by a relay or a replay's mock, or in a
+  /// value in flight. Γ doesn't keep the guest's handle for an end: no hook sees an end cross, and the
+  /// guest will name one by its pair's identity instead (`docs/p3-thin-abi.md`, "Pair
+  /// identity").
+  enum place { guest, out }
+  /// Where each of a stream's or future's two ends is, while it exists: none once dropped.
+  record end-pair { readable: option<place>, writable: option<place> }
+  /// ι, where a bound thing is in the run: a resource at the proxy's handle for it, a subtask
+  /// at its handle, a task or thread at its thread index, a stream or future at its two ends.
+  /// Only a stream's or future's moves while it is bound, with its ends.
+  variant location { proxy-handle(u32), guest-handle(slot), thread(slot), pair(end-pair) }
   /// The side that sends a value: the guest for import arguments, export results and its
   /// drops, the host for import results, export arguments and its drops.
   enum sender { host, guest }
-  /// Check (`expected` = the trace's handle value, e.g. "borrow-c") or Synth (none) of an
-  /// occurrence that `sender` sends: the resource `id` of τ, own or a borrow (`is-borrow`).
-  /// Applies the rule that the owner, own or borrow, and the sender pick (Bind, Lend, Move or
-  /// Borrow), and returns the occurrence's handle value. Synth takes the label from Γ: a fresh
-  /// one for Bind and Lend (τ's short name and a counter, e.g. "counter-3"), the resource's
-  /// own for Move and Borrow.
-  relate: func(ty: resource-type, id: u32, is-borrow: bool, sender: sender, expected: option<string>) -> string;
-
-  /// A label for a resource still to be made: Bind (scoped = false) or Lend (scoped = true).
-  record pending { label: string, scoped: bool }
   /// What Elab makes of an occurrence the host sends.
   variant elaborated {
-    /// Bind or Lend: the label is free. The caller makes the resource, then `bind`s it.
-    new(pending),
-    /// Move or Borrow: the identity bound to the label, which Move unbinds.
+    /// Bind or Lend: the label, now bound with no location. The caller makes the resource, then
+    /// `attach`es it.
+    new(string),
+    /// Move or Borrow: the location bound to the label, which Move unbinds.
     existing(u32),
   }
-  /// Elab of an occurrence the host sends under the handle value `handle`, e.g. "c" or
-  /// "borrow-c", from the trace or chosen: of τ, own or a borrow (`is-borrow`).
-  elab: func(handle: string, ty: resource-type, is-borrow: bool) -> elaborated;
+}
+
+/// Γ, the context that binds trace labels (see docs/replay-labels.md): to resources, and to the
+/// guest's Component Model objects, which the runtime in the imports proxy binds
+/// (crates/abi-proxy). The functions that return a `result` return the error of a premise that
+/// doesn't hold; the others trap.
+interface gamma {
+  use gamma-types.{owner, resource-type, kind, slot, end-kind, location, sender, elaborated};
+
+  // Bindings of every kind.
+
+  /// Binds a new label of an object `kind`, with no location yet: a fresh one, or the trace's
+  /// `label`, which must be free. A subtask or thread runs in the task `scope`. Returns the
+  /// label. A resource is bound by its rules instead: `relate` and `elab`.
+  open: func(kind: kind, label: option<string>, scope: option<string>) -> result<string, string>;
+  /// Gives `label` its location, once: an object's once a hook sees it, a resource's once it is
+  /// made after `elab`'s `new`.
+  attach: func(label: string, kind: kind, location: location) -> result<_, string>;
+  /// Consumes the object `label`, which must be live at `kind`. A resource's rules consume it
+  /// instead, by Move.
+  close: func(label: string, kind: kind) -> result<_, string>;
+  /// Γ⁻¹: the live label of `kind` at `location`.
+  label-of: func(kind: kind, location: location) -> option<string>;
+  /// Ends the lends to `task`: removes the resources lent to it. The runtime calls it when the
+  /// task returns.
+  end-scope: func(task: string);
+
+  // Stream and future ends. The stream or future the guest is a party to is bound when an end
+  // crosses, by the proxy in a record and by the end's mock in a replay: `open` binds it, in no
+  // task, with both ends out of the guest, and `attach-end` puts in the guest the end the guest
+  // has. The label closes when the relay or the mock has seen both ends dropped.
+
+  /// Puts `end` of the stream or future `label`, at `kind`, in the guest: the end was out of
+  /// it.
+  attach-end: func(label: string, kind: kind, end: end-kind) -> result<_, string>;
+  /// Drops `end` of the stream or future `label`, wherever it is: the host's, which the
+  /// relay or the mock holds, or the guest's, once that sees it dropped. Returns whether it was the last, which consumes
+  /// the label.
+  drop-end: func(label: string, end: end-kind) -> result<bool, string>;
+  /// The live streams or futures, by `kind`, whose `end` is in the guest, in label order: the
+  /// ones a guest's handle for such an end can be, until the guest can name an end's pair
+  /// (`docs/p3-thin-abi.md`, "Pair identity").
+  ///
+  /// A stopgap: once the canonical ABI has `stream.pair-id` / `future.pair-id`, the runtime
+  /// gets the one label of the guest's handle from its pair's identity, and this goes.
+  ends-in-guest: func(kind: kind, end: end-kind) -> list<string>;
+
+  // The resource rules (Bind, Lend, Move, Borrow), each picked by the owner, own or borrow, and
+  // the sender. A Lend lasts for the task `scope`, the export call the host lends to.
+
+  /// Check (`expected` = the trace's handle value, e.g. "borrow-c") or Synth (none) of an
+  /// occurrence that `sender` sends in the task `scope`: the resource `id` of τ, own or a
+  /// borrow (`is-borrow`). Applies its rule, and returns the occurrence's handle value. Synth
+  /// takes the label from Γ: a fresh one for Bind and Lend (τ's short name and a counter, e.g.
+  /// "counter-3"), the resource's own for Move and Borrow.
+  relate: func(ty: resource-type, id: u32, is-borrow: bool, sender: sender, expected: option<string>, scope: option<string>) -> string;
+  /// Elab of an occurrence the host sends in the task `scope` under the handle value `handle`,
+  /// e.g. "c" or "borrow-c", from the trace or chosen: of τ, own or a borrow (`is-borrow`).
+  elab: func(handle: string, ty: resource-type, is-borrow: bool, scope: option<string>) -> elaborated;
+  /// The host's drop of the own handle value `handle`, e.g. "session-2": a Move whose type is
+  /// known only from Γ, and must be the guest's. Removes L : τ = id and returns τ and id.
+  take: func(handle: string) -> tuple<resource-type, u32>;
   /// Elab with the label chosen (fuzz, dialog): the handle values the host may send for an
   /// occurrence of τ, own or a borrow (`is-borrow`). Bind and Lend: one fresh label. Move and
   /// Borrow: the labels bound, not lent, at τ, except those in `used`, the handle values the
@@ -79,10 +145,22 @@ interface gamma {
   /// Traps with `message`: the run diverged from the trace. The generated components report
   /// divergences through this, because their own panics have no message.
   fail: func(message: string);
+
+  // The runtime's.
+
+  /// The task, and the spawned thread if it is one, that the guest's thread `thread` runs.
+  running: func(thread: slot) -> option<tuple<string, option<string>>>;
+  /// Whether a task is live.
+  has-task: func() -> bool;
 }
 
 world crate-debug {
   export debug;
+}
+
+/// What `proxy-component run` implements for a record or replay, with --use-host-recorder.
+world host-debug {
+  import debug;
 }
 
 world host-dialog {
@@ -91,4 +169,9 @@ world host-dialog {
 
 world crate-gamma {
   export gamma;
+}
+
+/// The `gamma` crate's types.
+world crate-gamma-types {
+  import gamma-types;
 }

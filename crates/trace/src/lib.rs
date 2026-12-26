@@ -1,324 +1,231 @@
-use std::collections::VecDeque;
+//! The trace: JSON Lines, one observation per line, in guest observation order (see
+//! `docs/p3-thin-abi.md`, "Trace format"). Values are WAVE strings whose resources are labels,
+//! e.g. `#x-1` or `#borrow-x-1` (see `docs/replay-labels.md`).
+//!
+//! A guest's line names the task or thread it runs in, and a host's the object it acts on (see
+//! [`Line`]). A task, `#task-N`, is bound by its `Export`. An import call gets a subtask,
+//! `#subtask-N`, bound by its `Call` and consumed by the line that gives the guest its result:
+//! its `Ret`, the event of a wait, a poll or a callback, or its `SubtaskCancel`. Labels are names
+//! bound in the trace, never runtime handle numbers, so a trace whose labels are renamed
+//! consistently replays the same.
 
 use serde::{Deserialize, Serialize};
 
-/// A trace entry. Values are WAVE strings, whose resources are handle values, e.g. `#x-1` or
-/// `#borrow-x-1` (see `docs/replay-labels.md`).
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub enum FuncCall {
-    ExportArgs {
-        method: String,
-        args: Vec<String>,
-    },
-    ExportRet {
-        method: Option<String>,
-        ret: Option<String>,
-        /// In record mode, how long the export took, in nanoseconds, with the imports it called.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        time: Option<u64>,
-    },
-    ImportArgs {
-        method: Option<String>,
-        args: Vec<String>,
-    },
-    ImportRet {
-        method: Option<String>,
-        ret: Option<String>,
-        /// In record mode, how long the host took, in nanoseconds.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        time: Option<u64>,
-    },
-    /// The host drops a guest resource it holds. `handle` is an own handle value, e.g. `#x-1`.
-    ExportDrop { handle: String },
-    /// The guest drops a host resource it holds.
-    ImportDrop { handle: String },
+/// A replay's cursor: only the recorder, which holds the trace, needs it. A crate that only
+/// passes lines around, like the proxy runtime, leaves it out.
+#[cfg(feature = "logic")]
+mod cursor;
+mod display;
+#[cfg(feature = "logic")]
+pub use cursor::{Cursor, predecessors};
+#[cfg(all(test, feature = "logic"))]
+mod samples;
+
+/// A line: whose it is, the host's (on an object) or the guest's (in a task), the ends it
+/// meets, and its event, whose key is at the top level, e.g.
+/// `{"side":{"Host":"#stream-1"},"HostRead":{"capacity":64}}` or
+/// `{"side":{"Guest":"#task-1"},"ThreadYield":null}`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct Line {
+    pub side: Side,
+    /// The streams and futures whose host's end the line meets, e.g. `#stream-1`: what a
+    /// guest's handle can be. Left out when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub with: Vec<String>,
+    #[serde(flatten)]
+    pub event: Event,
+    /// In a record, when the line was written, in nanoseconds on a monotonic clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<u64>,
+    /// In a record, how much of the time since the line before was the recorder's own work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overhead: Option<u64>,
+    /// In a record's line that gives the guest the result of an import outside the call,
+    /// or from a synchronous call that may block, when the host was called, on the same clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub called_at: Option<u64>,
+    /// With `called_at`, when the host returned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub returned_at: Option<u64>,
 }
 
-/// The next export entry of a trace.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ExportEvent {
-    /// The host calls an export.
-    Call { method: String, args: Vec<String> },
-    /// The host drops a guest resource: the dropped handle value.
-    Drop { handle: String },
+mod bindings {
+    wit_bindgen::generate!({
+        path: ["wit/util.wit", "wit/recorder.wit"],
+        world: "proxy:recorder/trace",
+        additional_derives: [serde::Serialize, serde::Deserialize, PartialEq, Eq],
+        // No function of the world uses them.
+        generate_unused_types: true,
+        // Its event's key is at the top level, e.g. `{"side":…,"ThreadYield":null}`.
+        with: {
+            "proxy:recorder/types@0.1.0/line": crate::Line,
+        },
+    });
 }
 
-/// What the host returns from an import.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ImportRet {
-    Ret(Option<String>),
-    /// The guest called `wasi:cli/exit`, which doesn't return: the exit code.
-    Exit(i32),
+/// The types of `proxy:recorder/types`, for the `with` of the other bindings of it, e.g.
+/// `"proxy:recorder/types@0.1.0": trace::types`.
+pub mod types {
+    pub use crate::Line;
+    pub use crate::bindings::proxy::recorder::types::*;
 }
+pub use types::{
+    Call, CallbackCode, CancelReturn, CopyResult, CopyReturn, Event, ExportCall, ExportRet,
+    GuestCancel, GuestCopy, HostDone, HostRead, HostWrite, Ready, Ret, Returned, Side, StreamCopy,
+    SubtaskCancel, WaitableEvent,
+};
 
-pub struct Logger {
-    trace: VecDeque<FuncCall>,
-    /// The method of the last `import_args`, and the exit code if it was `wasi:cli/exit`.
-    last_import: Option<(Option<String>, Option<i32>)>,
-}
-
-impl Default for Logger {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Logger {
-    pub fn new() -> Self {
-        Self {
-            trace: VecDeque::new(),
-            last_import: None,
-        }
-    }
-    pub fn load_trace(&mut self, text: &str) {
-        self.trace.clear();
-        for line in text.lines() {
-            match serde_json::from_str::<FuncCall>(line) {
-                Ok(item) => self.trace.push_back(item),
-                // Ignore non-JSON lines.
-                Err(_) => continue,
-            }
-        }
-    }
-    pub fn dump_trace(&self) -> String {
-        self.trace
-            .iter()
-            .map(|call| serde_json::to_string(call).unwrap())
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-    pub fn record_args(
-        &mut self,
-        method: Option<String>,
-        args: Vec<String>,
-        is_export: bool,
-    ) -> FuncCall {
-        let call = if is_export {
-            FuncCall::ExportArgs {
-                method: method.unwrap(),
-                args,
-            }
-        } else {
-            FuncCall::ImportArgs { method, args }
-        };
-        self.trace.push_back(call.clone());
-        call
-    }
-    pub fn record_ret(
-        &mut self,
-        method: Option<String>,
-        ret: Option<String>,
-        is_export: bool,
-        time: Option<u64>,
-    ) -> FuncCall {
-        let call = if is_export {
-            FuncCall::ExportRet { method, ret, time }
-        } else {
-            FuncCall::ImportRet { method, ret, time }
-        };
-        self.trace.push_back(call.clone());
-        call
-    }
-    /// Records a drop by the host (`is_export`) or by the guest.
-    pub fn record_drop(&mut self, handle: String, is_export: bool) -> FuncCall {
-        let call = if is_export {
-            FuncCall::ExportDrop { handle }
-        } else {
-            FuncCall::ImportDrop { handle }
-        };
-        self.trace.push_back(call.clone());
-        call
-    }
-
-    fn next(&mut self, expected: &str) -> FuncCall {
-        self.trace
-            .pop_front()
-            .unwrap_or_else(|| panic!("the trace ended, the guest expected {expected}"))
-    }
-    /// Takes the next export entry; `None` at the end of the trace.
-    pub fn replay_export(&mut self) -> Option<ExportEvent> {
-        let call = self.trace.pop_front()?;
-        match call {
-            FuncCall::ExportArgs { method, args } => {
-                println!("export call: {}", display_call(&method, &args));
-                Some(ExportEvent::Call { method, args })
-            }
-            FuncCall::ExportDrop { handle } => {
-                println!("export call: drop {handle}");
-                Some(ExportEvent::Drop { handle })
-            }
-            call => panic!("the trace has {call}, which the guest didn't do"),
-        }
-    }
-    /// Takes the `ExportRet` of `method`.
-    pub fn export_ret(&mut self, method: &str) -> Option<String> {
-        let call = self.next(&format!("{method} to return"));
-        let FuncCall::ExportRet { method: m, ret, .. } = &call else {
-            panic!("{method} returned, but the trace has {call}")
-        };
-        if let Some(m) = m {
-            assert_eq!(m, method, "{method} returned, but the trace has the return of {m}");
-        }
-        println!("export ret: {call}");
-        ret.clone()
-    }
-    /// Takes the `ImportArgs` of `method`.
-    pub fn import_args(&mut self, method: &str) -> Vec<String> {
-        let call = self.next(&format!("a call of {method}"));
-        let FuncCall::ImportArgs { method: m, args } = call else {
-            panic!("the guest called {method}, but the trace has {call}")
-        };
-        if let Some(m) = &m {
-            assert_eq!(m, method, "the guest called {method}, but the trace has a call of {m}");
-        }
-        println!("import call: {}", display_call(method, &args));
-        let exit = method.starts_with("wasi:cli/exit").then(|| {
-            // `exit: func(status: result)`, or `exit-with-code: func(status-code: u8)`.
-            match args.first() {
-                Some(arg) if arg.starts_with("err") => 1,
-                Some(arg) => arg.parse::<i32>().unwrap_or(0),
-                None => 0,
-            }
-        });
-        self.last_import = Some((m, exit));
-        args
-    }
-    /// Takes the `ImportRet` of the last `import_args`.
-    pub fn import_ret(&mut self) -> ImportRet {
-        let (method, exit) = self
-            .last_import
-            .take()
-            .expect("import_ret without import_args");
-        if let Some(code) = exit {
-            return ImportRet::Exit(code);
-        }
-        let name = method.as_deref().unwrap_or("an import");
-        let call = self.next(&format!("{name} to return"));
-        let FuncCall::ImportRet { ret, .. } = &call else {
-            panic!("{name} returned, but the trace has {call}")
-        };
-        println!("import ret: {call}");
-        ImportRet::Ret(ret.clone())
-    }
-    /// Takes the next `ImportDrop`, and returns its handle value.
-    pub fn import_drop(&mut self) -> String {
-        let call = self.next("a drop by the guest");
-        let FuncCall::ImportDrop { handle } = call else {
-            panic!("the guest dropped a resource, but the trace has {call}")
-        };
-        println!("import call: drop {handle}");
-        handle
-    }
-}
-
-fn display_call(method: &str, args: &[String]) -> String {
-    format!("{method}({})", args.join(", "))
-}
-
-impl std::fmt::Display for FuncCall {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Event {
+    /// The event a wait, a poll or a callback delivered to the guest, if this is one that did.
+    pub fn ready(&self) -> Option<&Ready> {
         match self {
-            // As component-ui writes drops, e.g. `drop #x-1`
-            FuncCall::ExportDrop { handle } | FuncCall::ImportDrop { handle } => {
-                write!(f, "drop {handle}")
-            }
-            FuncCall::ExportArgs { method, args } => f.write_str(&display_call(method, args)),
-            FuncCall::ImportArgs { method, args } => f.write_str(&display_call(
-                method.as_deref().unwrap_or("<unknown>"),
-                args,
-            )),
-            FuncCall::ExportRet { ret, time, .. } | FuncCall::ImportRet { ret, time, .. } => {
-                f.write_str(ret.as_deref().unwrap_or("()"))?;
-                match time {
-                    // e.g. `ok (1.459708ms)`
-                    Some(ns) => write!(f, " ({:?})", std::time::Duration::from_nanos(*ns)),
-                    None => Ok(()),
-                }
-            }
+            Event::WaitableSetWait(ready)
+            | Event::WaitableSetPoll(Some(ready))
+            | Event::Callback(Some(ready)) => Some(ready),
+            _ => None,
         }
     }
+}
+
+impl Line {
+    /// A guest's line on `thread`: a task's label for its implicit thread, e.g. `#task-1`, or a
+    /// spawned thread's.
+    pub fn guest(thread: impl Into<String>, event: Event) -> Self {
+        Line {
+            side: Side::Guest(thread.into()),
+            with: vec![],
+            event,
+            at: None,
+            overhead: None,
+            called_at: None,
+            returned_at: None,
+        }
+    }
+
+    /// A host's line on `object`, e.g. `#stream-1`, or the task whose `ExportRet` it saw.
+    pub fn host(object: impl Into<String>, event: Event) -> Self {
+        Line {
+            side: Side::Host(object.into()),
+            with: vec![],
+            event,
+            at: None,
+            overhead: None,
+            called_at: None,
+            returned_at: None,
+        }
+    }
+
+    /// The object of a host's line.
+    pub fn host_object(&self) -> Option<&str> {
+        match &self.side {
+            Side::Host(object) => Some(object),
+            Side::Guest(_) => None,
+        }
+    }
+
+    /// The thread of a guest's line: a task's label for its implicit thread.
+    pub fn thread(&self) -> Option<&str> {
+        match &self.side {
+            Side::Guest(thread) => Some(thread),
+            Side::Host(_) => None,
+        }
+    }
+}
+
+/// Parses a trace, skipping lines that are not trace lines, e.g. a guest's own output.
+pub fn parse(text: &str) -> Vec<Line> {
+    text.lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect()
+}
+
+/// Prints a trace, one JSON line per entry.
+pub fn print(lines: &[Line]) -> String {
+    lines
+        .iter()
+        .map(|line| format!("{}\n", json(line)))
+        .collect()
+}
+
+pub fn json(line: &Line) -> String {
+    serde_json::to_string(line).unwrap()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn logger(entries: &[FuncCall]) -> Logger {
-        let mut logger = Logger::new();
-        let text: Vec<_> = entries
-            .iter()
-            .map(|e| serde_json::to_string(e).unwrap())
-            .collect();
-        logger.load_trace(&text.join("\n"));
-        logger
-    }
-
     #[test]
-    fn drop_nodes_round_trip() {
-        let mut l = Logger::new();
-        l.record_drop("#session-2".into(), true);
-        l.record_drop("#counter-1".into(), false);
-        let text = l.dump_trace();
+    fn lines_round_trip_in_the_documented_shape() {
+        let text = r##"{"side":{"Guest":"#task-1"},"Export":{"method":"m.run","args":["1"]}}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-1","method":"m.get","args":["1"]}}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-1","ret":"2"},"at":7,"overhead":2}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-2","method":null,"args":[]}}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Wait"}
+{"side":{"Guest":"#thread-1"},"ThreadYield":null}
+{"side":{"Guest":"#task-1"},"Callback":{"source":"#subtask-2","event":{"Subtask":{"ret":"3"}}},"at":9,"called_at":2,"returned_at":5}
+{"side":{"Guest":"#task-1"},"WaitableSetPoll":null}
+{"side":{"Guest":"#task-1"},"ThreadYield":null}
+{"side":{"Host":"#task-1"},"ExportRet":{"ret":"4"}}
+{"side":{"Guest":"#task-2"},"HostDrop":"#x-1"}
+{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"@0:3","event":{"StreamRead":{"count":2,"result":"Completed"}}}}
+{"side":{"Guest":"#task-1"},"WaitableSetPoll":{"source":"@0:4","event":{"FutureWrite":"Dropped"}}}
+{"side":{"Host":"#stream-1"},"HostWrite":{"items":"[1, 2]"}}
+{"side":{"Host":"#stream-2"},"HostRead":{"capacity":64}}
+{"side":{"Host":"#stream-2"},"HostDone":{"count":2,"items":"[1, 2]","result":"Dropped"}}
+{"side":{"Host":"#stream-2"},"HostDrop":null}
+{"side":{"Guest":"#task-1"},"with":["#stream-1","#stream-3"],"Read":{"end":"@0:3","len":64,"result":"Blocked"}}
+{"side":{"Guest":"#task-1"},"Write":{"end":"@0:4","len":null,"result":{"Copied":{"count":0,"result":"Completed"}}}}
+{"side":{"Guest":"#task-1"},"CancelRead":{"end":"@0:3","result":{"Copied":{"count":2,"result":"Cancelled"}}}}
+{"side":{"Guest":"#task-1"},"SubtaskCancel":{"subtask":"#subtask-3","result":"Blocked"}}
+{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"#subtask-3","event":"SubtaskCancelled"}}
+{"side":{"Guest":"#task-1"},"SubtaskCancel":{"subtask":"#subtask-4","result":{"Returned":{"ret":"5"}}}}
+{"side":{"Guest":"#task-1"},"SubtaskCancel":{"subtask":"#subtask-5","result":"CancelledBeforeReturned"}}
+"##;
+        let lines = parse(text);
+        assert_eq!(lines.len(), 24);
+        assert_eq!(lines[9].host_object(), Some("#task-1"));
+        assert_eq!(lines[10].thread(), Some("#task-2"));
+        assert_eq!(lines[16].event, Event::HostDrop(None));
+        assert_eq!(lines[4].event, Event::CallbackCode(CallbackCode::Wait));
+        assert_eq!(lines[6].event.ready().unwrap().source, "#subtask-2");
         assert_eq!(
-            text,
-            "{\"ExportDrop\":{\"handle\":\"#session-2\"}}\n{\"ImportDrop\":{\"handle\":\"#counter-1\"}}"
-        );
-        let mut l = Logger::new();
-        l.load_trace(&text);
-        assert_eq!(
-            l.replay_export(),
-            Some(ExportEvent::Drop {
-                handle: "#session-2".into()
+            lines[1].event,
+            Event::Call(Call {
+                subtask: "#subtask-1".into(),
+                method: Some("m.get".into()),
+                args: vec!["1".into()],
             })
         );
-        assert_eq!(l.import_drop(), "#counter-1");
-        assert_eq!(l.replay_export(), None);
+        assert_eq!(lines[5].side, Side::Guest("#thread-1".into()));
+        assert_eq!(lines[17].with, ["#stream-1", "#stream-3"]);
+        assert!(lines[15].with.is_empty());
+        assert_eq!(print(&lines), text);
     }
 
     #[test]
-    fn import_call() {
-        let mut l = logger(&[
-            FuncCall::ImportArgs {
-                method: Some("m".into()),
-                args: vec!["1".into()],
-            },
-            FuncCall::ImportRet {
-                method: Some("m".into()),
-                ret: Some("2".into()),
-                time: None,
-            },
-        ]);
-        assert_eq!(l.import_args("m"), vec!["1".to_string()]);
-        assert_eq!(l.import_ret(), ImportRet::Ret(Some("2".into())));
+    fn a_missing_option_is_none() {
+        let lines = parse(r##"{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-1"}}"##);
+        assert_eq!(
+            lines[0].event,
+            Event::Ret(Ret {
+                subtask: "#subtask-1".into(),
+                ret: None,
+            })
+        );
     }
 
     #[test]
-    fn exit_does_not_return() {
-        let mut l = logger(&[FuncCall::ImportArgs {
-            method: Some("wasi:cli/exit@0.2.6.exit".into()),
-            args: vec!["err".into()],
-        }]);
-        l.import_args("wasi:cli/exit@0.2.6.exit");
-        assert_eq!(l.import_ret(), ImportRet::Exit(1));
+    fn a_line_has_a_side() {
+        assert_eq!(parse(r##"{"ThreadYield":null}"##), []);
     }
 
     #[test]
-    #[should_panic(expected = "the guest called b, but the trace has a call of a")]
-    fn wrong_import() {
-        let mut l = logger(&[FuncCall::ImportArgs {
-            method: Some("a".into()),
-            args: vec![],
-        }]);
-        l.import_args("b");
-    }
-
-    #[test]
-    #[should_panic(expected = "f returned, but the trace has")]
-    fn missing_export_ret() {
-        let mut l = logger(&[FuncCall::ImportArgs {
-            method: Some("a".into()),
-            args: vec![],
-        }]);
-        l.export_ret("f");
+    fn non_trace_lines_are_skipped() {
+        let lines = parse(concat!(
+            "export call: m.run(1)\n",
+            r##"{"side":{"Guest":"#task-1"},"ThreadYield":null}"##,
+        ));
+        assert_eq!(lines, [Line::guest("#task-1", Event::ThreadYield)]);
     }
 }

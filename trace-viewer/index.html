@@ -1,0 +1,1340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>P3 trace viewer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: a tool page. Controls on top, one wide lane diagram, details and what is worth checking under it. */
+:root{--bg:#f5f5f9;--panel:#fff;--ink:#1b1c2a;--muted:#62667c;--rule:#d8d9e4;--guest:#4650c4;--guest-soft:#e5e7fb;--host:#00856f;--host-soft:#d5efe9;--warn:#a86200;--warn-soft:#fbe6bf;--sel:#cf1867;--near:#1b1c2a;--f-guest:#d5d9fb;--f-host:#bfe7de;--f-done:#fbdf9f;--track:#f0f0f5;--ui:'IBM Plex Sans',system-ui,sans-serif;--mono:'IBM Plex Mono',ui-monospace,Menlo,monospace}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#13141b;--panel:#1b1d27;--ink:#e6e7f1;--muted:#9a9db3;--rule:#33364b;--guest:#8089ea;--guest-soft:#2a2e5e;--host:#1fa892;--host-soft:#123e39;--warn:#c68a2e;--warn-soft:#4b3711;--sel:#ff72b0;--near:#e6e7f1;--f-guest:#383e80;--f-host:#17564c;--f-done:#674c14;--track:#242733}}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 var(--ui);padding:20px clamp(16px,3vw,32px) 48px}
+h1,h2{margin:0;font-weight:600;text-wrap:balance}
+h1{font-size:22px}
+h2{font-size:15px}
+.panel{background:var(--panel);border:1px solid var(--rule);border-radius:8px}
+.mono{font-family:var(--mono)}
+.muted{color:var(--muted)}
+button,select,textarea,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--sel);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;margin-bottom:14px}
+.top p{margin:0;color:var(--muted)}
+</style>
+<header class="top">
+  <h1>P3 trace viewer</h1>
+</header>
+
+<style>
+.controls{display:flex;flex-wrap:wrap;gap:12px 22px;font-size:14px;padding:12px 14px;align-items:flex-end}
+.ctl{display:flex;flex-direction:column;gap:4px;min-width:0}
+.ctl>span,.ctl>label{font-size:12px;color:var(--muted)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#example{width:190px;text-overflow:ellipsis}
+#zoom{width:84px}
+select,.btn{background:var(--panel);border:1px solid var(--rule);border-radius:6px;padding:5px 10px;cursor:pointer}
+.btn:hover,select:hover{border-color:var(--muted)}
+.seg{display:inline-flex;border:1px solid var(--rule);border-radius:6px;overflow:hidden}
+.seg label{padding:5px 12px;cursor:pointer;border-left:1px solid var(--rule)}
+.seg label:first-of-type{border-left:0}
+.seg input{position:absolute;opacity:0;pointer-events:none}
+.seg input:checked+label{background:var(--guest-soft);color:var(--ink);font-weight:500}
+.seg input:disabled+label{color:var(--muted);opacity:.55;cursor:not-allowed}
+.seg input:focus-visible+label{outline:2px solid var(--sel);outline-offset:-2px}
+#pastebox{flex-basis:100%;display:none;flex-direction:column;gap:8px}
+#pastebox.open{display:flex}
+#paste{width:100%;min-height:120px;font:12px/1.5 var(--mono);background:var(--bg);border:1px solid var(--rule);border-radius:6px;padding:8px;resize:vertical}
+#msg{flex-basis:100%;font-size:13px;color:var(--warn);min-height:0}
+#msg:empty{display:none}
+</style>
+<section class="panel controls" aria-label="Trace and view controls">
+  <div class="ctl">
+    <label for="example">Example trace</label>
+    <select id="example">
+      <option value="wait">HTTP response with body and trailers (design doc)</option>
+      <option value="handler">HTTP handler reading a request body (design doc)</option>
+      <option value="timed">HTTP request that waits 250 ms, with times (recorded)</option>
+      <option value="lend">Three overlapping exports (test fixture)</option>
+    </select>
+  </div>
+  <div class="ctl">
+    <span>Your trace</span>
+    <div class="row">
+      <button class="btn" id="pick" type="button" title="A .jsonl file; you can also drop one on the page">Open file</button>
+      <input id="file" type="file" accept=".jsonl,.trace,.json,.txt,text/plain" hidden>
+      <button class="btn" id="paste-toggle" type="button" aria-expanded="false" aria-controls="pastebox">Paste text</button>
+    </div>
+  </div>
+  <div class="ctl">
+    <span id="lay-label">Where lines are placed</span>
+    <div class="seg" role="radiogroup" aria-labelledby="lay-label">
+      <input type="radio" name="layout" id="lay-recorded" value="recorded" checked><label for="lay-recorded">As recorded</label>
+      <input type="radio" name="layout" id="lay-time" value="time"><label for="lay-time" title="As recorded, with long gaps to scale">By time</label>
+      <input type="radio" name="layout" id="lay-earliest" value="earliest"><label for="lay-earliest">Earliest</label>
+      <input type="radio" name="layout" id="lay-latest" value="latest"><label for="lay-latest">Latest (replay)</label>
+    </div>
+  </div>
+  <div class="ctl">
+    <label for="zoom">Column width</label>
+    <input type="range" id="zoom" min="10" max="80" step="2" value="40">
+  </div>
+  <div id="pastebox">
+    <label for="paste" class="muted" style="font-size:12px">One JSON object per line. Lines that are not trace lines are skipped.</label>
+    <textarea id="paste" spellcheck="false" placeholder='{"side":{"Guest":"#task-1"},"Export":{"method":"m.run","args":[]}}'></textarea>
+    <div class="row"><button class="btn" id="paste-go" type="button">Show this trace</button></div>
+  </div>
+  <div id="msg" role="status" aria-live="polite"></div>
+</section>
+
+<style>
+.dia{padding:10px 0 4px;margin-top:12px}
+#summary{font-size:13px}
+.dia-head{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:baseline;padding:0 14px 8px}
+.legend{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:3px 14px;font-size:12px;color:var(--muted);padding:10px 14px 8px;border-top:1px solid var(--rule)}
+.legend b{font-weight:500;color:var(--ink);line-height:20px}
+.legend div{display:flex;flex-wrap:wrap;gap:0 16px}
+.legend span{display:inline-flex;align-items:center;gap:5px}
+.legend svg{flex:none}
+.wrap{display:flex;border-top:1px solid var(--rule)}
+#labels{flex:none;width:132px;border-right:1px solid var(--rule)}
+#scroll{flex:1;min-width:0;overflow-x:auto;overflow-y:hidden}
+svg text{font-family:var(--mono);font-size:11px;fill:var(--ink)}
+svg text.dim{fill:var(--muted)}
+svg text.lab{font-size:10px;fill:var(--muted)}
+.g-fill{fill:var(--guest);stroke:var(--guest)}
+.g-out{fill:var(--panel);stroke:var(--guest);stroke-width:1.6}
+.g-ctl{fill:var(--muted)}
+.h-fill{fill:var(--host);stroke:var(--host)}
+.h-out{fill:var(--panel);stroke:var(--host);stroke-width:1.6}
+.h-x{stroke:var(--host);stroke-width:2;stroke-linecap:round}
+.turn{fill:var(--guest-soft);stroke:var(--guest);stroke-width:.6}
+.turn.idle{stroke-dasharray:3 3;fill:none}
+.life{stroke:var(--rule);stroke-width:1.2}
+.win{fill:var(--host);opacity:.4}
+.win.pick{fill:var(--warn);opacity:.55}
+.reach{stroke:var(--sel);stroke-width:2;stroke-linecap:round}
+.lane{fill:var(--track)}
+.sep{stroke:var(--rule);stroke-width:1}
+.st.guest{fill:var(--f-guest)}
+.st.host{fill:var(--f-host)}
+.st.done{fill:var(--f-done)}
+.st.amb{opacity:.45}
+svg text.in{font:11px var(--ui);pointer-events:none}
+.join{stroke:var(--muted);stroke-width:1;opacity:.7}
+.join.amb{stroke-dasharray:4 3}
+.birth{stroke:var(--muted);stroke-width:1;stroke-dasharray:1 3}
+.dot{fill:var(--muted)}
+.span{fill:var(--guest);opacity:.45}
+.span.open{opacity:.2}
+.span.late{fill:var(--warn);opacity:.7}
+.gap{stroke:var(--muted);stroke-width:1}
+.gap.run{stroke:var(--guest)}
+.hit{fill:transparent;cursor:pointer}
+.ln:hover .hit{fill:var(--rule);opacity:.5}
+.selring{fill:var(--sel);fill-opacity:.16;stroke:var(--sel);stroke-width:2.5}
+.nearring{fill:none;stroke:var(--near);stroke-width:1.3;stroke-dasharray:3 2.2}
+</style>
+<section class="panel dia" aria-label="Lane diagram">
+  <div class="dia-head">
+    <h2 id="source"></h2>
+    <span id="summary" class="muted"></span>
+  </div>
+  <div class="wrap">
+    <div id="labels"></div>
+    <div id="scroll" tabindex="0" aria-label="Lane diagram. Click a mark to select a line. Left and right arrow keys move the selection."></div>
+  </div>
+  <div class="legend" id="legend"></div>
+</section>
+
+<style>
+.lower{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:12px}
+@media (max-width:760px){.lower{grid-template-columns:minmax(0,1fr)}}
+.box{padding:12px 14px;min-width:0}
+.box h2{margin-bottom:8px}
+#detail .event{font:500 15px/1.5 var(--mono);padding:10px 12px;margin:0 0 10px;background:var(--guest-soft);border-left:3px solid var(--guest);border-radius:4px;max-height:14em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+#detail .event.host{background:var(--host-soft);border-color:var(--host)}
+#detail pre{margin:6px 0 0;padding:8px;background:var(--bg);border-radius:6px;font:12px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+#detail details{margin-top:10px;font-size:13px}
+#detail summary{cursor:pointer;color:var(--muted)}
+#detail dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 12px;margin:8px 0 0;font-size:13px}
+#detail dt{color:var(--muted)}
+#detail dd{margin:0;min-width:0}
+.chip{display:inline-block;font:12px var(--mono);border:1px solid var(--rule);border-radius:10px;padding:0 7px;margin:1px 0;background:var(--panel);cursor:pointer}
+.chip:hover{border-color:var(--sel)}
+.find{padding:8px 0;border-top:1px solid var(--rule)}
+.find:first-of-type{border-top:0;padding-top:0}
+.find b{font-weight:500}
+.find .n{font:500 13px var(--mono);border-radius:10px;padding:0 7px;margin-right:6px;background:var(--bg)}
+.find.flag .n{background:var(--warn-soft);color:var(--warn)}
+.find p{margin:2px 0 4px;font-size:13px;color:var(--muted)}
+.frows{list-style:none;margin:0;padding:0;font-size:13px}
+.frows li{margin:2px 0;overflow-wrap:anywhere}
+</style>
+<section class="lower">
+  <div class="panel box" id="detail" aria-live="polite"></div>
+  <div class="panel box"><h2>Worth checking</h2><div id="findings"></div></div>
+</section>
+
+<script type="text/plain" id="ex-wait">
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-7","method":"wasi:http/types/response@0.3.2.new","args":["#fields-1","some(#stream-1)","#future-1"]}}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-7","ret":"(#response-1, #future-2)"}}
+{"side":{"Guest":"#task-1"},"with":["#stream-1"],"Write":{"end":"@0:5","len":33,"result":"Blocked"}}
+{"side":{"Guest":"#task-1"},"with":["#future-1"],"Write":{"end":"@0:7","len":null,"result":"Blocked"}}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Yield"}
+{"side":{"Host":"#task-1"},"ExportRet":{"ret":"ok(#response-1)"}}
+{"side":{"Host":"#stream-1"},"HostRead":{"capacity":64}}
+{"side":{"Host":"#stream-1"},"HostDone":{"count":33,"items":"[97, …]","result":"Completed"}}
+{"side":{"Host":"#stream-1"},"HostRead":{"capacity":64}}
+{"side":{"Host":"#future-1"},"HostRead":{"capacity":1}}
+{"side":{"Host":"#future-1"},"HostDone":{"count":1,"items":"[ok(none)]","result":"Completed"}}
+{"side":{"Host":"#future-1"},"HostDrop":null}
+{"side":{"Host":"#future-2"},"HostWrite":{"items":"[ok]"}}
+{"side":{"Host":"#future-2"},"HostDone":{"count":0,"items":null,"result":"Dropped"}}
+{"side":{"Host":"#future-2"},"HostDrop":null}
+{"side":{"Guest":"#task-1"},"Callback":null}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Wait"}
+{"side":{"Guest":"#task-1"},"with":["#stream-1"],"Callback":{"source":"@0:5","event":{"StreamWrite":{"count":33,"result":"Completed"}}}}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Wait"}
+{"side":{"Host":"#stream-1"},"HostDone":{"count":0,"items":"[]","result":"Dropped"}}
+{"side":{"Host":"#stream-1"},"HostDrop":null}
+{"side":{"Guest":"#task-1"},"with":["#future-1"],"Callback":{"source":"@0:7","event":{"FutureWrite":"Completed"}}}
+</script>
+<script type="text/plain" id="ex-handler">
+{"side":{"Guest":"#task-1"},"Export":{"method":"wasi:http/handler.handle","args":["#request-1"]}}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-1","method":"wasi:clocks/monotonic-clock.wait-for","args":["250000000"]}}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-2","method":"wasi:http/types/request.consume-body","args":["#request-1","#future-1"]}}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-2","ret":"(#stream-1, #future-2)"}}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Wait"}
+{"side":{"Guest":"#task-2"},"Export":{"method":"wasi:http/handler.handle","args":["#request-2"]}}
+{"side":{"Guest":"#task-2"},"CallbackCode":"Wait"}
+{"side":{"Host":"#stream-1"},"HostWrite":{"items":"[104, 105]"}}
+{"side":{"Host":"#stream-1"},"HostDone":{"count":2,"items":null,"result":"Completed"}}
+{"side":{"Guest":"#task-1"},"Callback":{"source":"@0:3","event":{"StreamRead":{"count":2,"result":"Completed"}}}}
+{"side":{"Guest":"#task-1"},"WaitableSetPoll":null}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Wait"}
+{"side":{"Guest":"#task-1"},"Callback":{"source":"#subtask-1","event":{"Subtask":{"ret":"()"}}}}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Exit"}
+{"side":{"Host":"#task-1"},"ExportRet":{"ret":"ok(#response-1)"}}
+</script>
+<script type="text/plain" id="ex-timed">
+{"side":{"Guest":"#task-1"},"Export":{"method":"wasi:http/handler@0.3.2.handle","args":["#request-1"]},"at":231666,"overhead":226166}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-1","method":"wasi:http/types/request@0.3.2.get-method","args":["#borrow-request-1"]},"at":520250,"overhead":217251}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-1","ret":"get"},"at":576583,"overhead":36541}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-2","method":"wasi:http/types/request@0.3.2.get-path-with-query","args":["#borrow-request-1"]},"at":604916,"overhead":26167}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-2","ret":"some(\"/wait?ms=250\")"},"at":643791,"overhead":25583}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-3","method":"wasi:clocks/monotonic-clock@0.3.2.now","args":[]},"at":675541,"overhead":17375}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-3","ret":"1294750"},"at":696000,"overhead":15834}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-4","method":"wasi:clocks/monotonic-clock@0.3.2.wait-for","args":["250000000"]},"at":735250,"overhead":16291}
+{"side":{"Guest":"#task-1"},"WaitableSetPoll":null,"at":805458,"overhead":17874}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Yield","at":819750,"overhead":12959}
+{"side":{"Guest":"#task-1"},"Callback":null,"at":882750,"overhead":15125}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Wait","at":895083,"overhead":10999}
+{"side":{"Guest":"#task-1"},"Callback":{"source":"#subtask-4","event":{"Subtask":{"ret":null}}},"at":253375750,"overhead":49084,"called_at":747291,"returned_at":253255166}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-5","method":"wasi:clocks/monotonic-clock@0.3.2.now","args":[]},"at":253688875,"overhead":217833}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-5","ret":"254421750"},"at":253832625,"overhead":139292}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-6","method":"wasi:http/types/fields@0.3.2.from-list","args":["[(\"content-type\", b\"text/plain\")]"]},"at":254063041,"overhead":154832}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-6","ret":"ok(#fields-1)"},"at":254276250,"overhead":147875}
+{"side":{"Guest":"#task-1"},"Write":{"end":"@0:7","len":null,"result":"Blocked"},"at":254454708,"overhead":123791}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-7","method":"wasi:http/types/response@0.3.2.new","args":["#fields-1","some(#stream-1)","#future-1"]},"at":254662875,"overhead":186167}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-7","ret":"(#response-1, #future-2)"},"at":254874833,"overhead":121291}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-8","method":"wasi:http/types/response@0.3.2.set-status-code","args":["#borrow-response-1","200"]},"at":255032750,"overhead":148751}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-8","ret":"ok"},"at":255162958,"overhead":95958}
+{"side":{"Guest":"#task-1"},"GuestDrop":"#request-1","at":255256416,"overhead":81375}
+{"side":{"Guest":"#task-1"},"with":["#stream-1"],"Write":{"end":"@0:5","len":33,"result":"Blocked"},"at":255407125,"overhead":80709}
+{"side":{"Guest":"#task-1"},"WaitableSetPoll":null,"at":255520916,"overhead":98625}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Yield","at":255574375,"overhead":50584}
+{"side":{"Host":"#task-1"},"ExportRet":{"ret":"ok(#response-1)"},"at":255722208,"overhead":113833}
+{"side":{"Host":"#stream-1"},"HostRead":{"capacity":64},"at":255968791,"overhead":66041}
+{"side":{"Host":"#stream-1"},"HostDone":{"count":33,"items":"b\"asked for 250ms, slept 253.127ms\\n\"","result":"Completed"},"at":256124583,"overhead":132126}
+{"side":{"Host":"#stream-1"},"HostRead":{"capacity":64},"at":256262500,"overhead":90125}
+{"side":{"Host":"#future-1"},"HostRead":{"capacity":1},"at":256431958,"overhead":77791}
+{"side":{"Host":"#future-1"},"HostDone":{"count":1,"items":"[ok(none)]","result":"Completed"},"at":256578750,"overhead":88959}
+{"side":{"Host":"#future-1"},"HostDrop":null,"at":256712541,"overhead":87083}
+{"side":{"Host":"#future-2"},"HostWrite":{"items":"[ok]"},"at":256929000,"overhead":73959}
+{"side":{"Host":"#future-2"},"HostDone":{"count":0,"items":null,"result":"Dropped"},"at":257029916,"overhead":98166}
+{"side":{"Host":"#future-2"},"HostDrop":null,"at":257085625,"overhead":47917}
+{"side":{"Guest":"#task-1"},"Callback":null,"at":257144791,"overhead":33541}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Wait","at":257185000,"overhead":36334}
+{"side":{"Guest":"#task-1"},"with":["#stream-1"],"Callback":{"source":"@0:5","event":{"StreamWrite":{"count":33,"result":"Completed"}}},"at":257225583,"overhead":33958}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Wait","at":257278250,"overhead":35626}
+{"side":{"Host":"#stream-1"},"HostDone":{"count":0,"items":"[]","result":"Dropped"},"at":257316083,"overhead":28875}
+{"side":{"Host":"#stream-1"},"HostDrop":null,"at":257374458,"overhead":30709}
+{"side":{"Guest":"#task-1"},"with":["#future-1"],"Callback":{"source":"@0:7","event":{"FutureWrite":"Completed"}},"at":257421208,"overhead":32916}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Exit","at":257464958,"overhead":32041}
+</script>
+<script type="text/plain" id="ex-lend">
+{"side":{"Guest":"#task-1"},"Export":{"method":"test:p3/api.peek","args":["#borrow-c"]}}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-1","method":"test:p3/host.read","args":["#borrow-c"]}}
+{"side":{"Guest":"#task-2"},"Export":{"method":"test:p3/api.peek","args":["#borrow-d"]}}
+{"side":{"Guest":"#task-2"},"Call":{"subtask":"#subtask-2","method":"test:p3/host.read","args":["#borrow-d"]}}
+{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"#subtask-1","event":{"Subtask":{"ret":"10"}}}}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Exit"}
+{"side":{"Host":"#task-1"},"ExportRet":{"ret":"10"}}
+{"side":{"Guest":"#task-3"},"Export":{"method":"test:p3/api.peek","args":["#borrow-c"]}}
+{"side":{"Guest":"#task-3"},"Call":{"subtask":"#subtask-3","method":"test:p3/host.read","args":["#borrow-c"]}}
+{"side":{"Guest":"#task-2"},"WaitableSetWait":{"source":"#subtask-2","event":{"Subtask":{"ret":"20"}}}}
+{"side":{"Guest":"#task-2"},"CallbackCode":"Exit"}
+{"side":{"Host":"#task-2"},"ExportRet":{"ret":"20"}}
+{"side":{"Guest":"#task-3"},"WaitableSetWait":{"source":"#subtask-3","event":{"Subtask":{"ret":"30"}}}}
+{"side":{"Guest":"#task-3"},"CallbackCode":"Exit"}
+{"side":{"Host":"#task-3"},"ExportRet":{"ret":"30"}}
+</script>
+
+<script id="model">
+// The trace model: no DOM. parse() reads JSON Lines, build() derives chains, orders,
+// turns, subtask spans, timing windows and findings, and display() prints a line.
+const TraceModel = (() => {
+  'use strict';
+  const TURN_START = new Set(['Export', 'Callback', 'WaitableSetWait', 'ThreadYield']);
+
+  const time = t => typeof t === 'number' ? t : null;
+
+  function parse(text) {
+    const lines = [];
+    let skipped = 0;
+    String(text).split(/\r?\n/).forEach((raw, n) => {
+      const s = raw.trim();
+      if (!s) return;
+      let o;
+      try { o = JSON.parse(s); } catch (e) { skipped++; return; }
+      if (!o || typeof o !== 'object' || !o.side || typeof o.side !== 'object') { skipped++; return; }
+      const host = typeof o.side.Host === 'string', guest = typeof o.side.Guest === 'string';
+      // As the crate, it skips a line with no event it knows, and ignores a field it doesn't.
+      const kind = Object.keys(o).find(k => Object.hasOwn(EVENTS, k));
+      if (host === guest || !kind) { skipped++; return; }
+      lines.push({
+        i: lines.length, src: n + 1,
+        side: host ? 'host' : 'guest',
+        who: host ? o.side.Host : o.side.Guest,
+        with: Array.isArray(o.with) ? o.with.filter(w => typeof w === 'string') : [],
+        kind, data: o[kind], at: time(o.at), overhead: time(o.overhead), calledAt: time(o.called_at), returnedAt: time(o.returned_at), raw: s,
+      });
+    });
+    return { lines, skipped };
+  }
+
+  // The event a wait, a poll or a callback delivered, if the line delivered one.
+  function ready(l) {
+    if (l.side !== 'guest') return null;
+    if (l.kind !== 'WaitableSetWait' && l.kind !== 'WaitableSetPoll' && l.kind !== 'Callback') return null;
+    return l.data && typeof l.data === 'object' && 'source' in l.data ? l.data : null;
+  }
+  function eventKind(r) {
+    const e = r && r.event;
+    return e == null ? null : typeof e === 'string' ? e : Object.keys(e)[0];
+  }
+  // Each event as the replay prints it, and so the events there are: `Display` of `Event`, in
+  // crates/trace/src/display.rs. crates/trace/samples has what that prints, for check.js.
+  const ret = v => v == null ? '()' : v, call = (m, a) => `${m}(${a.join(', ')})`;
+  const ended = r => r === 'Dropped' ? ', dropped' : r === 'Cancelled' ? ', cancelled' : '';
+  const returned = r => r === 'Blocked' ? ' -> blocked' : ` -> ${r.Copied.count}${ended(r.Copied.result)}`;
+  const copy = (op, d) => `${d.len == null ? 'future' : 'stream'}.${op} ${d.end}${d.len == null ? '' : ' ' + d.len}${returned(d.result)}`;
+  const delivered = e => {
+    const k = eventKind(e), v = e.event[k];
+    if (k === 'Subtask') return `${e.source} -> ${ret(v.ret)}`;
+    if (k === 'SubtaskCancelled') return `${e.source} cancelled`;
+    const op = k.endsWith('Read') ? 'read' : 'write';
+    return `${e.source} ` + (k.startsWith('Stream') ? `${op} ${v.count}${ended(v.result)}` : op + ended(v));
+  };
+  const EVENTS = {
+    Export: d => call(d.method, d.args),
+    ExportRet: d => ret(d.ret),
+    HostDrop: d => d == null ? 'drop' : `drop ${d}`,
+    Call: d => `${d.subtask} = ${call(d.method == null ? '<internal>' : d.method, d.args)}`,
+    Ret: d => `${d.subtask} -> ${ret(d.ret)}`,
+    GuestDrop: d => `drop ${d}`,
+    WaitableSetWait: d => `waitable-set.wait -> ${delivered(d)}`,
+    WaitableSetPoll: d => `waitable-set.poll -> ${d == null ? 'none' : delivered(d)}`,
+    ThreadYield: () => 'thread.yield',
+    Read: d => copy('read', d),
+    Write: d => copy('write', d),
+    CancelRead: d => `cancel-read ${d.end}${returned(d.result)}`,
+    CancelWrite: d => `cancel-write ${d.end}${returned(d.result)}`,
+    SubtaskCancel: d => `subtask.cancel ${d.subtask} -> ` + (typeof d.result === 'object' ? ret(d.result.Returned.ret)
+      : { Blocked: 'blocked', CancelledBeforeStarted: 'cancelled before started', CancelledBeforeReturned: 'cancelled before returned' }[d.result]),
+    CallbackCode: d => `-> CallbackCode::${d}`,
+    Callback: d => d == null ? 'resume' : `callback ${delivered(d)}`,
+    HostWrite: d => `write ${d.items}`,
+    HostRead: d => `read ${d.capacity}`,
+    HostDone: d => `done ${d.items == null ? d.count : d.items}${ended(d.result)}`,
+  };
+  function display(l) {
+    let text;
+    try { text = EVENTS[l.kind](l.data); } catch (e) { text = `${l.kind} ${JSON.stringify(l.data)}`; } // the crate would skip it
+    return `${l.side === 'host' ? 'host ' : ''}${l.who}: ${text}`;
+  }
+  const isGuestHostDrop = l => l.side === 'guest' && l.kind === 'HostDrop';
+  // Lines that keep their file order in every layout: the guest's, and export returns.
+  const pinned = l => l.side === 'guest' || l.kind === 'ExportRet';
+  const isWaitPoint = l => l.side === 'guest' &&
+    (l.kind === 'WaitableSetWait' || l.kind === 'WaitableSetPoll' || (l.kind === 'Callback' && ready(l)));
+  const isControl = l => l.kind === 'CallbackCode' || l.kind === 'ThreadYield' ||
+    ((l.kind === 'Callback' || l.kind === 'WaitableSetPoll') && !ready(l));
+  const isAction = l => l.kind === 'HostRead' || l.kind === 'HostWrite' || l.kind === 'HostDrop';
+
+  // What a line says of a copy on the guest's end: blocked, or the count and how it ended.
+  function outcome(l) {
+    const r = ready(l), v = r ? r.event && r.event[eventKind(r)] : l.data && l.data.result;
+    if (v === 'Blocked') return { blocked: true };
+    const c = v && v.Copied ? v.Copied : v;
+    return typeof c === 'string' ? { result: c, count: null } : { result: c ? c.result : null, count: c ? c.count : null };
+  }
+
+  // The guest's copies, each from its Read or Write to the line that gave the guest its outcome,
+  // paired by handle. `ends` is the labels the copy can be on: the last line's, since the first
+  // one's `with` lacks an end that has not crossed yet. `meets` is each line's `with`, narrowed to
+  // place it in lanes; the order keeps all of `with`, as the trace crate's cursor does. A copy that blocked and then copied something, or found the
+  // other end dropped, did so by what the host did to that end in between, so it is on no end
+  // the host did nothing of the kind to. If that leaves none, all stay.
+  // TODO(pair-id): once a guest's line names its one end, `meets`, `acts` and `blocked`
+  // go. The pairing of a copy with its outcome stays.
+  function guestCopies(lines) {
+    const copies = [], open = new Map(), copyAt = new Array(lines.length).fill(null);
+    const meets = lines.map(l => l.with), acts = new Map();
+    const add = (l, end, op, future) => {
+      const c = { side: 'guest', op, end, future, start: null, cancel: null, seen: null, result: null, count: null, ends: l.with, blocked: [] };
+      copies.push(c);
+      return c;
+    };
+    const see = (c, l, o) => {
+      Object.assign(c, { seen: l.i, result: o.result, count: o.count });
+      open.delete(c.end);
+      if (!l.with.length) return;
+      c.ends = l.with;
+      const dropped = o.result === 'Dropped';
+      // A future's one value counts, though its count is 0 or none.
+      const one = o.count == null || (c.future && c.start === l.i);
+      if (!dropped && !(o.count > 0) && !(one && o.result === 'Completed')) return;
+      // One that did not block may have met what the host did at any time before.
+      const start = c.blocked.length ? c.blocked[0] : 0;
+      const met = l.with.filter(w => (acts.get(w) || []).some(i => i >= start && (lines[i].kind === 'HostDrop') === dropped));
+      if (!met.length) return;
+      c.ends = meets[l.i] = met;
+      for (const i of c.blocked) meets[i] = meets[i].filter(w => met.includes(w));
+    };
+    for (const l of lines) {
+      if (l.side === 'host' && isAction(l)) {
+        if (!acts.has(l.who)) acts.set(l.who, []);
+        acts.get(l.who).push(l.i);
+      }
+      if (l.side !== 'guest' || !l.data) continue;
+      const r = ready(l), k = eventKind(r) || '';
+      let c;
+      if (l.kind === 'Read' || l.kind === 'Write') {
+        c = add(l, l.data.end, l.kind, l.data.len == null);
+        c.start = l.i;
+        open.set(c.end, c);
+      } else if (l.kind === 'CancelRead' || l.kind === 'CancelWrite') {
+        c = open.get(l.data.end) || add(l, l.data.end, l.kind.slice(6), false);
+        c.cancel = l.i;
+      } else if (/^(Stream|Future)/.test(k)) {
+        // Without a start, the trace begins after the copy did.
+        c = open.get(r.source) || add(l, r.source, k.slice(6), k.startsWith('Future'));
+      } else continue;
+      copyAt[l.i] = c;
+      const o = outcome(l);
+      if (!o.blocked) see(c, l, o);
+      else { open.set(c.end, c); c.blocked.push(l.i); }
+    }
+    return { copies, copyAt, meets };
+  }
+
+  // One lane's copies on both sides, and the states they put each side in. A copy is in flight
+  // from its `start` to `done`, the other side's line that completed it, and then completed but
+  // not observed until `seen`. `done` is null where no line shows it: a copy ended by the other
+  // side's unrecorded drop, or by a cancel, is in flight until it is seen.
+  function pairStates(o, lines, copies) {
+    const acts = [], host = [];
+    let cur = null;
+    for (const i of o.chain) {
+      const l = lines[i];
+      if (l.side !== 'host' || l.who !== o.label) continue;
+      if (isAction(l)) acts.push(i);
+      if (l.kind === 'HostRead' || l.kind === 'HostWrite') {
+        cur = { side: 'host', op: l.kind, start: i, done: null, seen: null, result: null, count: null, amb: false };
+        host.push(cur);
+      } else if (cur) {
+        cur.seen = i;
+        if (l.kind === 'HostDone' && l.data) { cur.result = l.data.result; cur.count = l.data.count; }
+        cur = null;
+      }
+    }
+    let prevSeen = -1;
+    const guest = copies.filter(c => c.ends.includes(o.label)).map(c => {
+      const after = c.start == null ? prevSeen : c.start, before = c.seen == null ? Infinity : c.seen;
+      if (c.seen != null) prevSeen = c.seen;
+      let done = null;
+      if (c.start === c.seen) done = c.start;
+      else if (c.result !== 'Cancelled') done = acts.find(a => a > after && a < before);
+      return Object.assign({}, c, { done: done === undefined ? null : done, amb: c.ends.length > 1 });
+    });
+    for (const h of host) {
+      // Nothing was copied, so no copy of the guest's completed it.
+      if (h.result === 'Cancelled' || (h.result === 'Dropped' && !h.count)) continue;
+      const before = h.seen == null ? Infinity : h.seen;
+      // The guest's copy was there first: the host's completes as it starts.
+      const met = guest.filter(g => (g.start == null ? g.done === h.start : g.start < h.start) &&
+        (g.seen == null || g.seen > h.start) && (h.result || g.done === h.start));
+      // Otherwise the guest's next copy completes it, unless that one copied nothing.
+      const next = guest.filter(g => g.start > h.start && g.start < before && !(g.start === g.seen && !g.future && !g.count));
+      const by = met.find(g => !g.amb) || next.find(g => !g.amb) || met[0] || next[0];
+      if (!by) continue;
+      h.done = by.start != null && by.start > h.start ? by.start : h.start;
+      h.amb = by.amb;
+    }
+    const states = [];
+    for (const c of guest.concat(host)) {
+      if (c.start === c.seen) continue;
+      const add = (state, from, to) => { if (from !== to) states.push({ side: c.side, state, from, to, amb: c.amb, copy: c }); };
+      if (c.start != null) add('flight', c.start, c.done == null ? c.seen : c.done);
+      if (c.done != null) add('done', c.done, c.seen);
+    }
+    return { guest, host, states };
+  }
+
+  // Where the time went, if every line has its time. A gap is the time from the line before to
+  // `line`, `ns` in all, `overhead` of it the recorder's own work. What the guest did in it, `by`:
+  // `idle` if the host runs or nothing does, `host` if the guest is in a call from start to end,
+  // else `run`. No line says when the guest stopped running, so what it computed before a
+  // wait counts as idle too.
+  // `own` is the gap without the recorder's work, which is all the time view shows. In an idle gap
+  // that can be a little short: a timer or the network goes on while the recorder works.
+  // `clock` is each line's time by those, from the first line's.
+  // `pos` places the lines, in columns: each has one at least, and a gap wider than that is to
+  // scale, with as much width for the whole trace's time as for its lines.
+  function timing(lines) {
+    const n = lines.length;
+    if (!n || lines.some((l, i) => l.at == null || (i && l.at < lines[i - 1].at))) return null;
+    const gaps = [], clock = [0], sum = { idle: 0, host: 0, run: 0 };
+    const next = new Array(n);
+    for (let i = n - 1, g = null; i >= 0; i--) { if (lines[i].side === 'guest') g = lines[i]; next[i] = g; }
+    for (let i = 1, after = null; i < n; i++) {
+      const l = lines[i], prev = lines[i - 1], g = next[i], ns = l.at - prev.at, overhead = l.overhead || 0;
+      if (prev.side === 'guest') after = prev;
+      const by = l.kind === 'Ret' && prev.kind === 'Call' && l.data.subtask === prev.data.subtask ? 'host'
+        : !after || after.kind === 'CallbackCode' || (!!g && (TURN_START.has(g.kind) || g.kind === 'Ret' || isGuestHostDrop(g))) ? 'idle' : 'run';
+      const own = ns - overhead;
+      sum[by] += own;
+      gaps.push({ line: i, ns, overhead, by, own });
+      clock.push(clock[i - 1] + own);
+    }
+    const total = lines[n - 1].at - lines[0].at, own = clock[n - 1], scale = own ? n / own : 0, pos = [0];
+    for (const g of gaps) pos.push(pos[g.line - 1] + Math.max(1, g.own * scale));
+    // The column of a time between two lines. The gap's overhead is taken to be after it, as far as
+    // it fits, so that what is drawn from there to the next line has none.
+    const place = t => {
+      const i = lines.findIndex(l => l.at >= t);
+      if (i < 0) return pos[n - 1];
+      if (!i || lines[i].at === t) return pos[i];
+      const g = gaps[i - 1], after = Math.max(0, lines[i].at - t - g.overhead);
+      return pos[i] - (g.own ? (pos[i] - pos[i - 1]) * after / g.own : 0);
+    };
+    return { total, recorder: total - own, ...sum, gaps, clock, pos, scale, place };
+  }
+
+  function build(lines) {
+    const n = lines.length;
+    const { copies: guestCopyList, copyAt, meets } = guestCopies(lines);
+    for (const l of lines) l.meets = meets[l.i]; // TODO(pair-id): the end the line names
+
+    // 1. Predecessors, as trace::Cursor computes them.
+    const preds = [], last = new Map(), returns = [];
+    for (const l of lines) {
+      const p = [];
+      const chains = new Set([l.side === 'guest' ? 'G' : 'O:' + l.who, ...l.with.map(w => 'O:' + w)]);
+      for (const c of chains) {
+        const j = last.get(c);
+        last.set(c, l.i);
+        if (j !== undefined && !p.includes(j)) p.push(j);
+      }
+      if (l.kind === 'ExportRet') returns.push(l.i);
+      else if (isGuestHostDrop(l) && typeof l.data === 'string') for (const r of returns) if (!p.includes(r)) p.push(r);
+      preds.push(p);
+    }
+
+    // 2. Threads (guest lanes) and objects (stream and future lanes).
+    const threads = [], threadMap = new Map();
+    const thread = who => {
+      if (!threadMap.has(who)) {
+        const t = { label: who, lines: [], exportLine: null, method: null, exportRet: null };
+        threadMap.set(who, t); threads.push(t);
+      }
+      return threadMap.get(who);
+    };
+    const objects = [], objMap = new Map();
+    const object = label => {
+      if (!objMap.has(label)) {
+        const kind = /^#stream-/.test(label) ? 'stream' : /^#future-/.test(label) ? 'future' : 'object';
+        const o = { label, kind, chain: [], birth: null, owner: null, runs: [] };
+        objMap.set(label, o); objects.push(o);
+      }
+      return objMap.get(label);
+    };
+    const firstMention = new Map();
+    for (const l of lines) {
+      if (l.side === 'guest') {
+        const t = thread(l.who);
+        t.lines.push(l.i);
+        if (l.kind === 'Export' || isGuestHostDrop(l)) {
+          if (t.exportLine == null) t.exportLine = l.i;
+          if (l.kind === 'Export' && l.data && !t.method) t.method = l.data.method;
+        }
+      } else if (l.kind === 'ExportRet') {
+        const t = thread(l.who);
+        if (t.exportRet == null) t.exportRet = l.i;
+      } else {
+        object(l.who).chain.push(l.i);
+      }
+      for (const w of l.meets) if (!(l.side === 'host' && w === l.who)) object(w).chain.push(l.i);
+      const tokens = JSON.stringify(l.data === undefined ? null : l.data).match(/#[A-Za-z0-9_-]+/g);
+      if (tokens) for (const t of tokens) if (!firstMention.has(t)) firstMention.set(t, l.i);
+    }
+
+    // 3. Soft predecessors: `preds`, and two bounds that are the viewer's, not the format's. A host
+    // line on an end follows the first line that names the end (its `birth`), and an ExportRet
+    // follows its task's last line before it: `task.return` is not hooked, so where the guest
+    // returned is unknown.
+    const soft = preds.map(p => p.slice());
+    for (const o of objects) {
+      const first = o.chain[0];
+      const b = firstMention.get(o.label);
+      if (b !== undefined && b < first) {
+        o.birth = b;
+        if (lines[first].side === 'host' && lines[first].who === o.label && !soft[first].includes(b)) soft[first].push(b);
+      }
+    }
+    const lastOfThread = new Map();
+    for (const l of lines) {
+      if (l.side === 'guest') lastOfThread.set(l.who, l.i);
+      else if (l.kind === 'ExportRet') {
+        const g = lastOfThread.get(l.who);
+        if (g !== undefined && !soft[l.i].includes(g)) soft[l.i].push(g);
+      }
+    }
+    const succs = Array.from({ length: n }, () => []);
+    soft.forEach((p, i) => p.forEach(j => succs[j].push(i)));
+
+    // 4. The spine and each line's nearest spine ancestor and descendant.
+    const spine = [], sidx = new Array(n).fill(-1);
+    for (const l of lines) if (pinned(l)) { sidx[l.i] = spine.length; spine.push(l.i); }
+    const anc = new Array(n).fill(-1), des = new Array(n).fill(Infinity);
+    for (let i = 0; i < n; i++) for (const p of soft[i]) anc[i] = Math.max(anc[i], pinned(lines[p]) ? sidx[p] : anc[p]);
+    for (let i = n - 1; i >= 0; i--) for (const s of succs[i]) des[i] = Math.min(des[i], pinned(lines[s]) ? sidx[s] : des[s]);
+
+    // 5. Three linearizations of `soft`. `recorded` is the file's order. `latest` has each host line
+    // just before the first spine line that depends on it, as a replay does it, and `earliest` as
+    // soon as its predecessors are out.
+    const toCol = order => { const c = new Array(n); order.forEach((i, k) => { c[i] = k; }); return c; };
+    const latest = (() => {
+      const done = new Uint8Array(n), order = [];
+      for (const g of spine) {
+        const stack = [g], found = [], seen = new Set();
+        while (stack.length) {
+          const x = stack.pop();
+          for (const p of soft[x]) {
+            if (done[p] || seen.has(p)) continue;
+            seen.add(p);
+            if (!pinned(lines[p])) found.push(p);
+            stack.push(p);
+          }
+        }
+        found.sort((a, b) => a - b);
+        for (const f of found) { done[f] = 1; order.push(f); }
+        done[g] = 1; order.push(g);
+      }
+      for (let i = 0; i < n; i++) if (!done[i]) order.push(i);
+      return order;
+    })();
+    const earliest = (() => {
+      const left = soft.map(p => p.length), order = [], readyList = [];
+      const emit = x => {
+        order.push(x);
+        for (const s of succs[x]) if (--left[s] === 0 && !pinned(lines[s])) readyList.push(s);
+      };
+      const drain = () => { while (readyList.length) { readyList.sort((a, b) => b - a); emit(readyList.pop()); } };
+      for (let i = 0; i < n; i++) if (!pinned(lines[i]) && left[i] === 0) readyList.push(i);
+      drain();
+      for (const g of spine) { emit(g); drain(); }
+      return order;
+    })();
+    const col = { recorded: lines.map(l => l.i), earliest: toCol(earliest), latest: toCol(latest) };
+
+    // 6. Turns of the guest.
+    const turns = [], turnOf = new Array(n).fill(-1);
+    let prev = null;
+    for (const l of lines) {
+      if (l.side !== 'guest') continue;
+      const start = !prev || prev.who !== l.who || TURN_START.has(l.kind) || isGuestHostDrop(l) || prev.kind === 'CallbackCode';
+      if (start) turns.push({ t: turns.length, who: l.who, lines: [], idle: true });
+      const turn = turns[turns.length - 1];
+      turn.lines.push(l.i);
+      if (!isControl(l)) turn.idle = false;
+      turnOf[l.i] = turn.t;
+      prev = l;
+    }
+
+    // 7. Subtask spans: a Call to the line that gives the guest its result.
+    const times = timing(lines);
+    const subtasks = [], open = new Map();
+    // How much of the time from `from` to line `to` was the recorder's work, at least and at most.
+    // The overhead of the first line after `from` may be from before it, as far as it fits there.
+    const workSince = (from, to) => {
+      const first = times.gaps.findIndex(g => lines[g.line].at > from);
+      if (first < 0 || times.gaps[first].line > to) return [0, 0];
+      const { line, overhead } = times.gaps[first];
+      const rest = times.gaps.slice(first + 1, to).reduce((a, g) => a + g.overhead, 0);
+      return [rest + Math.max(0, overhead - (from - lines[line - 1].at)), rest + Math.min(overhead, lines[line].at - from)];
+    };
+    // `time` is how long the host took, and `late` how long the guest then took to get the result.
+    // A result the guest got right in the call has no times of its own: the host took what the recorder
+    // left of the time between the two lines.
+    const close = (label, i, how) => {
+      const s = open.get(label);
+      if (!s) return;
+      s.end = i; s.how = how;
+      open.delete(label);
+      const end = lines[i];
+      if (!times) return;
+      if (end.returnedAt != null && end.calledAt != null) {
+        s.returnedAt = end.returnedAt;
+        s.time = end.returnedAt - end.calledAt;
+        s.late = end.at - end.returnedAt;
+        s.lateWork = workSince(end.returnedAt, i);
+      } else if (how === 'Ret' && s.method) {
+        s.time = end.at - lines[s.call].at - times.gaps.slice(s.call, i).reduce((a, g) => a + g.overhead, 0);
+        s.late = 0;
+      }
+    };
+    for (const l of lines) {
+      if (l.side !== 'guest' || !l.data) continue;
+      if (l.kind === 'Call') {
+        const s = { label: l.data.subtask, thread: l.who, call: l.i, method: l.data.method || null, end: null, how: null, time: null, late: null, lateWork: null, returnedAt: null };
+        subtasks.push(s); open.set(s.label, s);
+      } else if (l.kind === 'Ret') {
+        close(l.data.subtask, l.i, 'Ret');
+      } else if (l.kind === 'SubtaskCancel') {
+        const r = l.data.result;
+        if (r !== 'Blocked') close(l.data.subtask, l.i, typeof r === 'string' ? r : 'Returned');
+      } else {
+        const r = ready(l), k = eventKind(r);
+        if (k === 'Subtask') close(r.source, l.i, l.kind);
+        else if (k === 'SubtaskCancelled') close(r.source, l.i, 'Cancelled');
+      }
+    }
+
+    // 8. Runs of an object's host lines between two joins. A run can be anywhere between the spine
+    // lines `lo` and `hi`. If the join that ends it delivers its event, `producer` is taken as the
+    // line that made the event, and `pf` as the last wait before the delivery: with the run before
+    // `pf`, that wait could have delivered this event instead. It may be another task's wait, as
+    // no line says which ends are in a set.
+    const runs = [];
+    for (const o of objects) {
+      let cur = null;
+      const finish = closing => {
+        if (!cur) return;
+        const first = cur.lines[0], lastLine = cur.lines[cur.lines.length - 1];
+        cur.lo = anc[first];
+        cur.hi = des[lastLine];
+        cur.closing = closing;
+        const r = closing == null ? null : ready(lines[closing]);
+        cur.delivery = !!r && /^(Stream|Future)/.test(eventKind(r) || '');
+        cur.producer = cur.lines.find(i => isAction(lines[i]));
+        if (cur.producer === undefined) cur.producer = first;
+        cur.pf = cur.lo;
+        if (cur.delivery) {
+          for (let s = sidx[closing] - 1; s > cur.lo; s--) {
+            if (isWaitPoint(lines[spine[s]])) { cur.pf = s; break; }
+          }
+        }
+        o.runs.push(cur); runs.push(cur);
+        cur = null;
+      };
+      for (const i of o.chain) {
+        const l = lines[i];
+        if (l.side === 'host' && l.who === o.label) {
+          if (!cur) cur = { obj: o.label, lines: [] };
+          cur.lines.push(i);
+        } else {
+          finish(i);
+          if (!o.owner && l.side === 'guest') o.owner = l.who;
+        }
+      }
+      finish(null);
+      if (!o.owner && o.birth != null) o.owner = lines[o.birth].who;
+      if (o.owner && !threadMap.has(o.owner)) o.owner = null;
+    }
+    const runOf = new Array(n).fill(null);
+    runs.forEach(r => r.lines.forEach(i => { runOf[i] = r; }));
+
+    // Both sides' copies per lane, and the states they put the pair in. With times, a state has how
+    // long it lasted, less the recorder's work: `flight`, how long the side waited for the other
+    // one, and the guest's `done`, how long its outcome was there before it looked. The host's
+    // `done` has none: it is how soon the recorder's relay ran again, and says nothing of the host.
+    for (const o of objects) {
+      o.pair = pairStates(o, lines, guestCopyList);
+      for (const s of o.pair.states) {
+        s.time = times && s.to != null && !(s.side === 'host' && s.state === 'done') ? times.clock[s.to] - times.clock[s.from] : null;
+      }
+    }
+
+    // 9. The waits, and the groups of host lines that made an event one of the guest's lines delivered.
+    const waits = lines.filter(isWaitPoint).map(l => l.i);
+    const deliveries = runs.filter(r => r.delivery);
+
+    // 10. Findings: what a reader of the trace may want to act on.
+    // What the trace ends before: an export's return, a call's result, a copy's outcome.
+    const unfinished = threads.filter(t => t.exportLine != null && t.exportRet == null).map(t => ({ line: t.exportLine, label: t.label, what: 'export' }))
+      .concat(subtasks.filter(s => s.end == null).map(s => ({ line: s.call, label: s.label, what: 'call' })))
+      .concat(guestCopyList.filter(c => c.seen == null && c.start != null).map(c => ({ line: c.start, label: c.ends.join(' or ') || c.end, what: c.op.toLowerCase() })))
+      .sort((a, b) => a.line - b.line);
+    // Waits that delivered one event while others were there: a stream's or future's, made by then
+    // and delivered later. No line says when a call's result was there, so those are not counted.
+    const races = waits.filter(w => ready(lines[w])).map(w => ({
+      line: w, got: ready(lines[w]).source, others: deliveries.filter(r => r.producer < w && r.closing > w).map(r => r.obj),
+    })).filter(r => r.others.length);
+    for (const r of races) { const d = deliveries.find(x => x.closing === r.line); if (d) r.got = d.obj; }
+    // The times worth a look are a share of the trace's own time, and what the guest was slow to
+    // look at also has to be more than the runtime's and the relays' uncounted work.
+    const share = times ? times.clock[n - 1] / 100 : 0;
+    const slow = [], late = [];
+    if (times) {
+      for (const s of subtasks) {
+        if (s.time != null) slow.push({ line: s.call, label: s.label, method: s.method, time: s.time });
+        if (s.late) late.push({ line: s.end, label: s.label, what: 'result', time: s.late - s.lateWork[1] });
+      }
+      for (const t of threads) if (t.method && t.exportRet != null) {
+        slow.push({ line: t.exportLine, label: t.label, method: t.method, time: times.clock[t.exportRet] - times.clock[t.exportLine] });
+      }
+      for (const o of objects) for (const s of o.pair.states) {
+        if (s.side === 'guest' && s.state === 'done' && s.time != null && !s.amb) late.push({ line: s.to, label: o.label, what: s.copy.op.toLowerCase(), time: s.time });
+      }
+    }
+    const worth = (list, least) => list.filter(x => x.time >= Math.max(share, least)).sort((a, b) => b.time - a.time);
+    return {
+      lines, preds, soft, succs, spine, sidx, anc, des, col,
+      threads, objects, turns, turnOf, subtasks, runs, runOf, waits, copyAt, timing: times, share,
+      findings: {
+        unfinished, races, idleTurns: turns.filter(t => t.idle), slow: worth(slow, 0), late: worth(late, 50e3),
+        ambiguous: lines.filter(l => l.meets.length > 1).map(l => l.i),
+        narrowed: lines.filter(l => l.meets.length < l.with.length).map(l => l.i),
+      },
+    };
+  }
+
+  return { parse, build, ready, display };
+})();
+if (typeof module !== 'undefined') module.exports = TraceModel;
+</script>
+
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const EXAMPLES = {
+    wait: 'Example: the end of an HTTP response with a body and trailers, from the design doc',
+    handler: 'Example: an HTTP handler reading a request body, from the design doc',
+    timed: 'Example: a whole /wait?ms=250 request to tests/wasi_http_p3.wasm',
+    lend: 'Example: three overlapping exports, tests/fixtures/p3/lend.trace',
+  };
+  const state = { layout: 'recorded', zoom: 0, sel: null, json: false };
+  let model = null, geo = null;
+
+  // ---------- naming ----------
+  const SHORT = {
+    Export: 'Export', Call: 'Call', Ret: 'Ret', GuestDrop: 'Drop', WaitableSetWait: 'Wait', WaitableSetPoll: 'Poll',
+    ThreadYield: 'Yield', Read: 'Read', Write: 'Write', CancelRead: 'CxlRd', CancelWrite: 'CxlWr', SubtaskCancel: 'CxlSub',
+    Callback: 'Cb', HostWrite: 'HWrite', HostRead: 'HRead', HostDone: 'HDone', HostDrop: 'HDrop', ExportRet: 'ExpRet',
+  };
+  const short = l => l.kind === 'CallbackCode' ? '→' + l.data : (SHORT[l.kind] || l.kind.slice(0, 6));
+  const ns = t => t >= 1e9 ? (t / 1e9).toFixed(2) + ' s' : t >= 1e6 ? (t / 1e6).toFixed(2) + ' ms' : t >= 1e3 ? (t / 1e3).toFixed(1) + ' µs' : t + ' ns';
+  const order = () => state.layout === 'time' ? 'recorded' : state.layout; // time only spaces the columns
+  // What the guest does in a gap: in short, and in a sentence.
+  const GAP = { idle: ['idle', 'idle'], host: ['in the host', 'in a call of the host'], run: ['running', 'running'] };
+  // How late the guest got a result, and how much of that was the recorder's work.
+  const lateText = (s, after) => {
+    const [least, most] = s.lateWork, work = least === most ? ns(most) : least ? `${ns(least)} to ${ns(most)}` : `up to ${ns(most)}`;
+    return `${ns(s.late)} ${after}` + (most ? `, ${work} of it the recorder's work` : '');
+  };
+  // Why no line shows what completed a copy, if none does.
+  const noDone = c => c.done != null || c.seen == null ? '' :
+    c.result === 'Cancelled' ? 'the cancel ended it' :
+    c.result === 'Dropped' ? `the ${c.side === 'guest' ? 'host' : 'guest'} dropped its end, which the trace does not show` : 'the trace does not show what completed it';
+  // A strip in words, for its tooltip.
+  function stateText(s, o) {
+    const c = s.copy, took = s.time == null ? '' : ns(s.time), other = s.side === 'guest' ? 'host' : 'guest';
+    const what = `${o.label}: the ${s.side}'s ${c.op.replace('Host', '').toLowerCase()}`, from = `line ${s.from + 1}`;
+    const maybe = s.amb ? ' (it could be on another end)' : '';
+    if (s.state === 'done') return `${what} was done at ${from}, ` +
+      (s.to == null ? `and the ${s.side} never saw it` : `and the ${s.side} saw it at line ${s.to + 1}${took && `, ${took} later`}`) + maybe;
+    if (s.to == null) return `${what} waits from ${from} to the end of the trace` + maybe;
+    return `${what} waited ${took && took + ' '}for the ${other}, from ${from} to line ${s.to + 1}` + (noDone(c) ? `; ${noDone(c)}` : '') + maybe;
+  }
+
+  // ---------- glyphs ----------
+  function glyph(l, x, y) {
+    const sq = (c, s = 5) => `<rect x="${x - s}" y="${y - s}" width="${2 * s}" height="${2 * s}" rx="1.5" class="${c}"/>`;
+    const ci = (c, r = 5) => `<circle cx="${x}" cy="${y}" r="${r}" class="${c}"/>`;
+    const di = c => `<polygon points="${x},${y - 6.5} ${x + 6.5},${y} ${x},${y + 6.5} ${x - 6.5},${y}" class="${c}"/>`;
+    if (l.side === 'guest') {
+      if (l.kind === 'Export' || l.kind === 'HostDrop') return `<rect x="${x - 3.5}" y="${y - 9}" width="7" height="18" rx="2" class="g-fill"/>`;
+      if (l.kind === 'Call') return ci('g-out');
+      if (l.kind === 'Ret') return ci('g-fill');
+      if (l.kind === 'Read' || l.kind === 'Write' || l.kind === 'CancelRead' || l.kind === 'CancelWrite')
+        return sq(l.data && l.data.result === 'Blocked' ? 'g-out' : 'g-fill');
+      if (l.kind === 'SubtaskCancel') return ci('g-out', 4);
+      if (TraceModel.ready(l)) return di('g-fill');
+      if (l.kind === 'GuestDrop') return ci('g-ctl', 2.5);
+      return `<rect x="${x - 1.5}" y="${y - 6}" width="3" height="12" rx="1" class="g-ctl"/>`;
+    }
+    if (l.kind === 'HostRead' || l.kind === 'HostWrite') return sq('h-fill');
+    if (l.kind === 'HostDone') return ci('h-out', 4.5);
+    if (l.kind === 'HostDrop') return `<path d="M${x - 4.5} ${y - 4.5}L${x + 4.5} ${y + 4.5}M${x + 4.5} ${y - 4.5}L${x - 4.5} ${y + 4.5}" class="h-x"/>`;
+    if (l.kind === 'ExportRet') return di('h-out');
+    return ci('h-fill');
+  }
+  // The marks on the screen, and no others.
+  function legend() {
+    const sample = (l, w = 16) => `<svg width="${w}" height="20" aria-hidden="true">${glyph(l, w / 2, 10)}</svg>`;
+    const g = (kind, data) => ({ side: 'guest', kind, data }), h = kind => ({ side: 'host', kind });
+    const sw = c => `<svg width="22" height="12" aria-hidden="true"><rect width="22" height="12" rx="3" class="${c}"/></svg>`;
+    const bar = c => `<svg width="22" height="12" aria-hidden="true"><rect y="4" width="22" height="${BAR}" class="${c}"/></svg>`;
+    const ln = c => `<svg width="22" height="12" aria-hidden="true"><line x1="1" y1="6" x2="21" y2="6" class="${c}"/></svg>`;
+    const ring = (c, r) => `<svg width="20" height="20" aria-hidden="true"><circle cx="10" cy="10" r="${r}" class="${c}"/></svg>`;
+    const ends = `<svg width="26" height="20" aria-hidden="true">${[2, 24].map(x => `<line x1="${x}" y1="5" x2="${x}" y2="15" class="reach"/>`).join('')}</svg>`;
+    const row = (name, items) => (items = items.filter(i => i[2])).length ? `<b>${name}</b><div>${items.map(([mark, text]) => `<span>${mark}${text}</span>`).join('')}</div>` : '';
+    const { lines, objects, subtasks } = model, states = objects.flatMap(o => o.pair.states);
+    const has = (side, ...kinds) => lines.some(l => l.side === side && kinds.includes(l.kind));
+    const copies = lines.filter(l => l.side === 'guest' && /^(Cancel)?(Read|Write)$/.test(l.kind)), stuck = l => l.data && l.data.result === 'Blocked';
+    const sel = state.sel, run = sel == null ? null : model.runOf[sel];
+    $('legend').innerHTML = row('Guest', [
+      [sample(g('Export')), 'export starts', has('guest', 'Export')], [sample(g('Call')), 'call', has('guest', 'Call')], [sample(g('Ret')), 'result', has('guest', 'Ret')],
+      [sample(g('Write', { result: 'Blocked' })), 'read or write, blocked', copies.some(stuck)], [sample(g('Write', { result: {} })), 'read or write, done at once', copies.some(l => !stuck(l))],
+      [sample(g('Callback', { source: '' })), 'event arrives', lines.some(TraceModel.ready)], [sample(g('CallbackCode')), 'yield, wait, resume or exit', has('guest', 'CallbackCode', 'ThreadYield')],
+      [bar('span'), 'call open', subtasks.length], [bar('span late'), 'result ready, guest not there yet', state.layout === 'time' && subtasks.some(s => s.late)],
+    ]) + row('Host', [
+      [sample(h('HostRead')), 'read or write', has('host', 'HostRead', 'HostWrite')], [sample(h('HostDone')), 'read or write done', has('host', 'HostDone')],
+      [sample(h('HostDrop')), 'drop', has('host', 'HostDrop')], [sample(h('ExportRet')), 'export returned', has('host', 'ExportRet')],
+    ]) + row('Streams', [
+      [sw('st guest'), 'guest waits for the host', states.some(s => s.state === 'flight' && s.side === 'guest')], [sw('st host'), 'host waits for the guest', states.some(s => s.state === 'flight' && s.side === 'host')],
+      [sw('st done'), 'done, not seen by that side yet', states.some(s => s.state === 'done')],
+      [ln('birth'), 'handed over', objects.some(o => o.birth != null)], [ln('join amb'), 'one of these', lines.some(l => l.meets.length > 1)],
+    ]) + (sel == null ? '' : row('Selection', [
+      [ring('selring', 7), 'selected', true], [ring('nearring', 7), 'directly before or after it', true],
+      [ends, 'how far it could move without the guest noticing', run], [bar('win pick'), 'only if the runtime delivers the same event first', run && run.pf !== run.lo],
+    ]));
+  }
+
+  // ---------- diagram ----------
+  const AX = 22, TH = 50, SPAN = 8, PR = 74, PADL = 10, PADR = 18;
+  // A pair lane: the guest's edge and the host's, from the top of its row, and the window bar.
+  const TOP = 10, BOT = 46, BAR = 3;
+  function layoutRows() {
+    const rows = [];
+    let y = AX;
+    // Subtask span rows per thread: greedy interval packing, in guest order.
+    const spanRows = new Map();
+    for (const t of model.threads) spanRows.set(t.label, []);
+    for (const s of model.subtasks) {
+      const lanes = spanRows.get(s.thread);
+      if (!lanes) continue;
+      const end = s.end == null ? Infinity : s.end;
+      let k = lanes.findIndex(lastEnd => lastEnd < s.call);
+      if (k < 0) { k = lanes.length; lanes.push(0); }
+      lanes[k] = end;
+      s.row = k;
+    }
+    const owned = new Map();
+    for (const o of model.objects) {
+      const key = o.owner || '';
+      if (!owned.has(key)) owned.set(key, []);
+      owned.get(key).push(o);
+    }
+    const yThread = new Map(), yObj = new Map(), ySpan = new Map();
+    for (const t of model.threads) {
+      if (rows.length) y += 10;
+      const nSpan = Math.min(spanRows.get(t.label).length, 6);
+      const h = TH + (nSpan ? nSpan * SPAN + 6 : 0);
+      rows.push({ type: 'thread', label: t.label, title: t.method || '', y, h });
+      yThread.set(t.label, y + 32);
+      ySpan.set(t.label, y + TH + 2);
+      y += h;
+      for (const o of owned.get(t.label) || []) {
+        rows.push({ type: 'pair', label: o.label, y, h: PR });
+        yObj.set(o.label, y + BOT);
+        y += PR;
+      }
+    }
+    for (const o of owned.get('') || []) {
+      rows.push({ type: 'pair', label: o.label, y, h: PR });
+      yObj.set(o.label, y + BOT);
+      y += PR;
+    }
+    return { rows, height: y + 8, yThread, yObj, ySpan };
+  }
+  function laneY(l, g) {
+    if (l.side === 'guest' || l.kind === 'ExportRet') return g.yThread.get(l.who);
+    return g.yObj.get(l.who);
+  }
+
+  function render() {
+    if (!model) return;
+    const cw = state.zoom, col = model.col[order()], n = model.lines.length;
+    const time = state.layout === 'time' ? model.timing : null, pos = time ? time.pos : col;
+    const columns = time ? pos[n - 1] + 1 : n;
+    const g = layoutRows();
+    const W = Math.max(PADL + columns * cw + PADR, $('scroll').clientWidth);
+    const X = i => PADL + pos[i] * cw + cw / 2;
+    const showLab = cw >= 38;
+    const out = [];
+    const xEnd = PADL + columns * cw;
+    const top = label => g.yObj.get(label) - BOT + TOP;
+    // The window of a group of host lines, and the columns one of them can have in it, which
+    // leave room for the rest of the group.
+    const winX = r => [r.lo < 0 ? PADL : X(model.spine[r.lo]) + cw / 2, r.hi === Infinity ? xEnd : X(model.spine[r.hi]) - cw / 2];
+    const reach = i => {
+      const r = model.runOf[i], k = r.lines.indexOf(i), [x1, x2] = winX(r);
+      return [x1 + (k + 0.5) * cw, x2 - (r.lines.length - k - 0.5) * cw];
+    };
+
+    // lane bands and lifelines
+    for (const r of g.rows) {
+      if (r.type === 'thread' && r !== g.rows[0]) out.push(`<line x1="0" y1="${r.y - 5}" x2="${W}" y2="${r.y - 5}" class="sep"/>`);
+    }
+    for (const t of model.threads) {
+      const idx = t.lines.concat(t.exportRet == null ? [] : [t.exportRet]);
+      if (!idx.length) continue;
+      const xs = idx.map(X), y = g.yThread.get(t.label);
+      out.push(`<line x1="${Math.min(...xs)}" y1="${y}" x2="${Math.max(...xs)}" y2="${y}" class="life"/>`);
+    }
+    // hand-overs and joins, which pass behind the lanes
+    {
+      for (const o of model.objects) {
+        if (o.birth == null) continue;
+        const b = model.lines[o.birth], yb = laneY(b, g), yo = top(o.label);
+        if (yb == null) continue;
+        out.push(`<line x1="${X(o.birth)}" y1="${yb + 13}" x2="${X(o.birth)}" y2="${yo}" class="birth"/>`);
+      }
+      for (const l of model.lines) {
+        if (!l.meets.length) continue;
+        const y0 = laneY(l, g), amb = l.meets.length > 1 ? ' amb' : '';
+        for (const w of l.meets) {
+          if (!g.yObj.has(w) || y0 == null || (l.side === 'host' && l.who === w)) continue;
+          const y1 = top(w);
+          out.push(`<line x1="${X(l.i)}" y1="${y0 + 13}" x2="${X(l.i)}" y2="${y1}" class="join${amb}"/>`);
+        }
+      }
+    }
+
+    for (const o of model.objects) {
+      const y = g.yObj.get(o.label);
+      const p = o.pair, yt = top(o.label), ym = (yt + y) / 2;
+      const ends = o.chain.concat(o.birth == null ? [] : [o.birth], p.guest.map(c => c.start).filter(i => i != null));
+      const xs = ends.map(X).concat(p.states.some(s => s.to == null) ? [xEnd] : []);
+      const x1 = Math.min(...xs);
+      out.push(`<rect x="${x1}" y="${yt}" width="${Math.max(...xs) - x1}" height="${y - yt}" rx="4" class="lane"/>`);
+      for (const s of p.states) {
+        // The upper half is the guest's side of the pair, the lower half the host's.
+        const a = X(s.from), b = s.to == null ? xEnd : X(s.to), y0 = s.side === 'guest' ? yt : ym + 0.75;
+        const text = s.state === 'done' ? 'done, not seen' : s.copy.op.replace('Host', '').toLowerCase() + ' waiting';
+        out.push(`<rect x="${a + 0.75}" y="${y0}" width="${Math.max(b - a - 1.5, 1)}" height="${ym - yt - 0.75}" rx="3" class="st ${s.state === 'done' ? 'done' : s.side}${s.amb ? ' amb' : ''}"><title>${esc(stateText(s, o))}</title></rect>`);
+        // The time is the record's, so it is left out where the lines are placed another way.
+        const timed = s.time != null && order() === 'recorded' ? `${text}, ${ns(s.time)}` : text;
+        const fits = [timed, text].find(t => b - a > t.length * 6 + 20);
+        if (fits && !s.amb) out.push(`<text x="${a + 12}" y="${y0 + (ym - yt) / 2 + 4}" class="in">${fits}</text>`);
+      }
+    }
+
+    // where the selected line's group of host lines could be
+    const group = state.sel == null ? null : model.runOf[state.sel];
+    if (group) {
+      const y = g.yObj.get(group.obj), [x1, x2] = winX(group);
+      const xp = group.pf === group.lo ? x1 : X(model.spine[group.pf]) + cw / 2;
+      if (xp > x1) out.push(`<rect x="${x1}" y="${y + 8}" width="${xp - x1}" height="${BAR}" rx="1.5" class="win pick"/>`);
+      if (x2 > xp) out.push(`<rect x="${xp}" y="${y + 8}" width="${x2 - xp}" height="${BAR}" rx="1.5" class="win"/>`);
+    }
+
+    // where a line meets an end without a copy there: a return that hands it over, or an end
+    // the handle could be but is not
+    for (const l of model.lines) for (const w of l.meets) {
+      const c = model.copyAt[l.i];
+      if (g.yObj.has(w) && !(c && c.ends.includes(w)) && !(l.side === 'host' && l.who === w)) out.push(`<circle cx="${X(l.i)}" cy="${top(w)}" r="2.5" class="dot"/>`);
+    }
+
+    // turns
+    for (const t of model.turns) {
+      const xs = t.lines.map(X), y = g.yThread.get(t.who);
+      const x1 = Math.min(...xs) - cw / 2 + 1.5, x2 = Math.max(...xs) + cw / 2 - 1.5;
+      out.push(`<rect x="${x1}" y="${y - 13}" width="${Math.max(x2 - x1, 3)}" height="26" rx="5" class="turn${t.idle ? ' idle' : ''}"><title>Turn ${t.t + 1} of ${esc(t.who)}${t.idle ? ', no work' : ''}</title></rect>`);
+    }
+
+    // subtask spans
+    {
+      for (const s of model.subtasks) {
+        if (s.row == null || s.row >= 6) continue;
+        const y = g.ySpan.get(s.thread) + s.row * SPAN;
+        const x1 = X(s.call), x2 = s.end == null ? W - PADR : X(s.end);
+        const tip = `${s.label} ${s.method || '(guest to guest)'}` + (s.end == null ? ', result never seen' : `, result by ${s.how}`) +
+          (s.time != null ? `, the host took ${ns(s.time)}` : '') + (s.late ? `, the guest got it ${lateText(s, 'later')}` : '');
+        out.push(`<rect x="${x1}" y="${y}" width="${Math.max(x2 - x1, 2)}" height="5" rx="2.5" class="span${s.end == null ? ' open' : ''}"><title>${esc(tip)}</title></rect>`);
+        // The part after the host returned, before the guest got the result.
+        if (time && s.late) {
+          const xr = PADL + time.place(s.returnedAt) * cw + cw / 2;
+          out.push(`<rect x="${xr}" y="${y}" width="${Math.max(x2 - xr, 1)}" height="5" rx="2.5" class="span late"><title>${esc(tip)}</title></rect>`);
+        }
+      }
+    }
+
+    // axis: the file line number of the line in each column
+    const every = Math.max(1, Math.ceil(30 / cw));
+    for (const l of model.lines) if (col[l.i] % every === 0) out.push(`<text x="${X(l.i)}" y="15" text-anchor="middle" class="dim">${l.i + 1}</text>`);
+
+    // the gaps that are to scale, and how long they are
+    if (time) for (const { line, own: t, by, overhead } of time.gaps) {
+      if (pos[line] - pos[line - 1] <= 1) continue;
+      const a = X(line - 1) + 12, b = X(line) - 12, mid = (a + b) / 2;
+      const long = `${ns(t)} ${GAP[by][0]}`, text = b - a > long.length * 6.7 + 24 ? long : ns(t), half = text.length * 3.35 + 5;
+      const c = by === 'run' ? 'gap run' : 'gap', tip = `${ns(t)} from line ${line} to line ${line + 1}, the guest ${GAP[by][1]}` + (overhead ? `; the recorder worked ${ns(overhead)} more` : '');
+      if (b - a <= 2 * half) { if (b > a) out.push(`<line x1="${a}" y1="11" x2="${b}" y2="11" class="${c}"><title>${tip}</title></line>`); continue; }
+      out.push(`<line x1="${a}" y1="11" x2="${mid - half}" y2="11" class="${c}"/><line x1="${mid + half}" y1="11" x2="${b}" y2="11" class="${c}"/>` +
+        `<text x="${mid}" y="15" text-anchor="middle">${text}<title>${tip}</title></text>`);
+    }
+
+    // marks
+    for (const l of model.lines) {
+      const x = X(l.i), y = laneY(l, g);
+      if (y == null) continue;
+      out.push(`<g class="ln" data-i="${l.i}"><rect x="${x - cw / 2}" y="${y - 15}" width="${cw}" height="30" class="hit"/>${glyph(l, x, y)}` +
+        (showLab ? `<text x="${x}" y="${l.side === 'host' && l.kind !== 'ExportRet' ? y + 22 : y - 19}" text-anchor="middle" class="lab">${esc(short(l))}</text>` : '') +
+        `<title>Line ${l.i + 1}: ${esc(TraceModel.display(l))}</title></g>`);
+    }
+
+    // the guest's copies again, on the guest's edge of the lanes they can be on
+    for (const l of model.lines) {
+      const c = model.copyAt[l.i];
+      if (!c) continue;
+      for (const w of c.ends) {
+        if (!g.yObj.has(w)) continue;
+        const x = X(l.i), y = top(w);
+        out.push(`<g class="ln" data-i="${l.i}"${c.ends.length > 1 ? ' opacity=".55"' : ''}><rect x="${x - cw / 2}" y="${y - 9}" width="${cw}" height="18" class="hit"/>${glyph(l, x, y)}` +
+          `<title>Line ${l.i + 1}, on ${esc(w)}${c.ends.length > 1 ? ' or another end' : ''}: ${esc(TraceModel.display(l))}</title></g>`);
+        if (l.i === state.sel) out.push(`<circle cx="${x}" cy="${y}" r="10" class="selring"/>`);
+      }
+    }
+
+    // selection
+    if (state.sel != null && model.lines[state.sel]) {
+      const s = model.lines[state.sel], xs = X(s.i), ys = laneY(s, g);
+      const link = j => {
+        const o = model.lines[j], yo = laneY(o, g);
+        if (yo != null) out.push(`<circle cx="${X(j)}" cy="${yo}" r="9.5" class="nearring"/>`);
+      };
+      if (group) {
+        const [a, b] = reach(s.i);
+        for (const x of [a, b]) out.push(`<line x1="${x}" y1="${ys + 5}" x2="${x}" y2="${ys + 14}" class="reach"><title>Line ${s.i + 1} can fall between these two marks</title></line>`);
+      }
+      model.preds[s.i].forEach(link);
+      model.succs[s.i].filter(j => model.preds[j].includes(s.i)).forEach(link);
+      out.push(`<circle cx="${xs}" cy="${ys}" r="11" class="selring"/>`);
+    }
+
+    $('scroll').innerHTML = `<svg width="${W}" height="${g.height}" role="img" aria-label="Lane diagram of ${n} trace lines">${out.join('')}</svg>`;
+
+    const lab = [`<text x="14" y="15" class="dim">line</text>`];
+    for (const r of g.rows) {
+      const mid = r.y + (TOP + BOT) / 2;
+      if (r.type === 'thread') lab.push((r === g.rows[0] ? '' : `<line x1="0" y1="${r.y - 5}" x2="132" y2="${r.y - 5}" class="sep"/>`) +
+        `<text x="14" y="${r.y + 36}" style="font-weight:500">${esc(r.label)}<title>${esc(r.title)}</title></text>`);
+      else lab.push(`<text x="14" y="${mid + 4}">${esc(r.label)}</text><text x="124" y="${mid - 5}" text-anchor="end" class="lab">guest</text><text x="124" y="${mid + 12}" text-anchor="end" class="lab">host</text>`);
+    }
+    $('labels').innerHTML = `<svg width="132" height="${g.height}" aria-hidden="true">${lab.join('')}</svg>`;
+    geo = { X, cw };
+    legend();
+  }
+
+  // ---------- summary, details, findings ----------
+  function summary() {
+    const t = model.timing, many = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
+    $('summary').textContent = many(model.lines.length, 'line') + (t
+      ? ` in ${ns(t.total)}: the guest was idle for ${ns(t.idle)} and busy for ${ns(t.run + t.host)}, and recording took ${ns(t.recorder)}` : '');
+  }
+  const chip = i => `<button type="button" class="chip" data-go="${i}">#${i + 1}</button>`;
+  const chips = (list, max = 12) => list.slice(0, max).map(chip).join(' ') + (list.length > max ? ` <span class="muted">and ${list.length - max} more</span>` : '');
+
+  function detail() {
+    const box = $('detail');
+    if (state.sel == null || !model.lines[state.sel]) {
+      box.innerHTML = '<h2>Selected line</h2><p class="muted">Click a mark, or use the left and right arrow keys in the diagram.</p>';
+      return;
+    }
+    const l = model.lines[state.sel], rows = [];
+    const name = w => `<span class="mono">${esc(w)}</span>`;
+    // A guest's line has a handle: which stream or future that is.
+    const end = l.data && (l.data.end || l.data.source);
+    if (end && l.meets.length) rows.push([name(end), 'is ' + l.meets.map(name).join(' or ')]);
+    if (l.at != null) {
+      const gap = model.timing && model.timing.gaps[l.i - 1];
+      rows.push(['Time', ns(l.at - model.lines[0].at) + (gap && gap.by !== 'host' && gap.own >= model.share ? `, after the guest ${gap.by === 'idle' ? 'was idle' : 'ran'} for ${ns(gap.own)}` : '')]);
+    }
+    const sub = model.subtasks.find(s => s.time != null && (s.call === l.i || s.end === l.i));
+    if (sub) rows.push(['Host took', ns(sub.time) + (sub.late ? `; the guest got the result ${lateText(sub, 'after it returned')}` : '')]);
+    for (const o of model.objects) for (const c of o.pair.guest.concat(o.pair.host)) {
+      if (![c.start, c.cancel, c.seen].includes(l.i) || (c.start != null && c.start === c.seen)) continue;
+      const other = c.side === 'guest' ? 'host' : 'guest';
+      const took = state => { const s = o.pair.states.find(s => s.copy === c && s.state === state); return s && s.time != null ? ns(s.time) : ''; };
+      const wait = took('flight'), late = took('done');
+      const parts = [
+        c.start == null ? 'started before the trace' : `started at ${chip(c.start)}`,
+        c.cancel == null ? '' : `cancelled at ${chip(c.cancel)}`,
+        c.done == null ? noDone(c) : c.done === c.start ? `the ${other} was there already` : `the ${other} came at ${chip(c.done)}` + (wait ? ` after ${wait}` : ''),
+        c.seen == null ? 'never finished' : `the ${c.side} saw it at ${chip(c.seen)}` + (late ? `, ${late} later` : ''),
+      ];
+      rows.push([c.op.replace('Host', ''), parts.filter(Boolean).join('; ') + (c.amb ? ` <span class="muted">(if on ${esc(o.label)})</span>` : '')]);
+    }
+    const r = model.runOf[l.i];
+    if (r) {
+      const at = k => chip(model.spine[k]), lo = r.lo < 0, hi = r.hi === Infinity;
+      rows.push(['Could move', (lo && hi ? 'anywhere' : lo ? `anywhere before ${at(r.hi)}` : hi ? `anywhere after ${at(r.lo)}` : `anywhere between ${at(r.lo)} and ${at(r.hi)}`) +
+        (r.pf === r.lo ? '' : `; before ${at(r.pf)}, only if the runtime delivers the same event first`)]);
+    }
+    let pretty = l.raw;
+    try { pretty = JSON.stringify(JSON.parse(l.raw), null, 2); } catch (e) { /* keep raw */ }
+    box.innerHTML = `<h2>Line ${l.i + 1}</h2><div class="event ${l.side}">${esc(TraceModel.display(l))}</div>` +
+      `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>` +
+      `<details${state.json ? ' open' : ''}><summary>JSON</summary><pre>${esc(pretty)}</pre></details>`;
+  }
+
+  function findings() {
+    const f = model.findings, out = [], TOP_ROWS = 5;
+    const item = (count, title, text, body, flag) => { if (count) out.push(
+      `<div class="find${flag ? ' flag' : ''}"><span class="n">${count}</span><b>${title}</b><p>${text}</p>${body}</div>`); };
+    const name = l => `<span class="mono">${esc(l)}</span>`;
+    const rows = (list, cells) => `<ul class="frows">${list.slice(0, TOP_ROWS).map(x => `<li>${chip(x.line)} ${cells(x)}</li>`).join('')}</ul>` +
+      (list.length > TOP_ROWS ? `<span class="muted">and ${list.length - TOP_ROWS} more</span>` : '');
+    const time = t => `<b class="mono">${ns(t)}</b> `;
+    // `wasi:http/types/fields@0.3.2.from-list` without its package.
+    const method = m => esc(m ? m.replace(/^.*?\//, '').replace(/@[\d.]+?(?=\.[a-z[])/, '') : 'guest to guest');
+    item(f.unfinished.length, 'Never finished',
+      'The trace ends before these did. If the guest hangs, start here.',
+      rows(f.unfinished, x => `${x.what} ${name(x.label)}`), true);
+    item(f.races.length, 'The order could have been different',
+      'More than one event was ready. The runtime may deliver them the other way round next time.',
+      rows(f.races, x => `got ${name(x.got)} while ${[...new Set(x.others)].map(name).join(', ')} ${new Set(x.others).size > 1 ? 'were' : 'was'} ready`), true);
+    item(f.slow.length, 'Where the time went',
+      'The slowest calls and exports. An export includes the calls it waited for.',
+      rows(f.slow, x => time(x.time) + `<span title="${esc(x.label)} ${esc(x.method || '')}">${method(x.method)}</span>`));
+    item(f.late.length, 'Ready, but the guest was slow to pick it up',
+      'The host was done, but the guest was busy or had not run yet.',
+      rows(f.late, x => time(x.time) + `${x.what} ${name(x.label)}`));
+    item(f.idleTurns.length, 'Woken with nothing to do',
+      'A few are normal. Many mean the guest polls or yields in a loop.',
+      chips(f.idleTurns.map(t => t.lines[0])));
+    item(f.ambiguous.length, 'Stream or future not known',
+      'The trace does not say which one these lines used, so they are drawn faint on each. It is not a problem in the guest.',
+      chips(f.ambiguous));
+    $('findings').innerHTML = out.join('') || '<p class="muted">Nothing stands out: all that started has finished, and no order was left to the runtime.</p>';
+  }
+
+  // ---------- state ----------
+  function select(i, reveal) {
+    state.sel = i;
+    render(); detail();
+    if (reveal && i != null && geo) {
+      const sc = $('scroll'), x = geo.X(i);
+      if (x < sc.scrollLeft + 30 || x > sc.scrollLeft + sc.clientWidth - 30) sc.scrollLeft = Math.max(0, x - sc.clientWidth / 2);
+    }
+  }
+  function autoZoom(n) {
+    const w = $('scroll').clientWidth || 900;
+    return Math.max(12, Math.min(64, 2 * Math.floor((w - 40) / Math.max(n, 1) / 2)));
+  }
+  function setTrace(text, name) {
+    const { lines, skipped } = TraceModel.parse(text);
+    if (!lines.length) {
+      $('msg').textContent = 'No trace lines found. Each line must be a JSON object with a "side" of Host or Guest and one event. The previous trace is still shown.';
+      return false;
+    }
+    $('msg').textContent = skipped ? `Skipped ${skipped} line${skipped === 1 ? '' : 's'} that are not trace lines.` : '';
+    model = TraceModel.build(lines);
+    // Open on a line worth reading: the first one worth checking.
+    const first = model.findings.unfinished[0] || model.findings.races[0];
+    state.sel = first ? first.line : null;
+    state.zoom = autoZoom(lines.length);
+    $('zoom').value = state.zoom;
+    $('source').textContent = name;
+    $('example').selectedIndex = -1; // loadExample selects its own
+    $('lay-time').disabled = !model.timing;
+    $('lay-time').nextElementSibling.title = model.timing ? 'As recorded, with long gaps to scale'
+      : lines.every(l => l.at != null) ? 'The times of this trace go back, so it is of more than one run' : 'The lines of this trace have no times';
+    if (state.layout === 'time' && !model.timing) { state.layout = 'recorded'; $('lay-recorded').checked = true; }
+    summary(); render(); detail(); findings();
+    return true;
+  }
+  function loadExample(key) {
+    setTrace($('ex-' + key).textContent.trim(), EXAMPLES[key]);
+    $('example').value = key;
+  }
+
+  // ---------- events ----------
+  $('example').addEventListener('change', e => loadExample(e.target.value));
+  $('pick').addEventListener('click', () => $('file').click());
+  $('file').addEventListener('change', e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    file.text().then(t => setTrace(t, file.name));
+    e.target.value = '';
+  });
+  $('paste-toggle').addEventListener('click', e => {
+    const open = $('pastebox').classList.toggle('open');
+    e.currentTarget.setAttribute('aria-expanded', open);
+    if (open) $('paste').focus();
+  });
+  $('paste-go').addEventListener('click', () => {
+    setTrace($('paste').value, 'Pasted trace');
+  });
+  document.addEventListener('dragover', e => e.preventDefault());
+  document.addEventListener('drop', e => {
+    e.preventDefault();
+    const file = e.dataTransfer && e.dataTransfer.files[0];
+    if (file) file.text().then(t => setTrace(t, file.name));
+  });
+  document.querySelectorAll('input[name="layout"]').forEach(r => r.addEventListener('change', () => {
+    state.layout = r.value; render(); detail();
+  }));
+  // The JSON stays open, or closed, from line to line. The event doesn't bubble.
+  $('detail').addEventListener('toggle', e => { state.json = e.target.open; }, true);
+  $('zoom').addEventListener('input', e => { state.zoom = +e.target.value; render(); });
+  $('scroll').addEventListener('click', e => {
+    const g = e.target.closest('.ln');
+    select(g ? +g.dataset.i : null);
+  });
+  $('scroll').addEventListener('keydown', e => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const col = model.col[order()], n = model.lines.length;
+    const c = state.sel == null ? (e.key === 'ArrowRight' ? -1 : n) : col[state.sel];
+    const want = Math.max(0, Math.min(n - 1, c + (e.key === 'ArrowRight' ? 1 : -1)));
+    select(col.indexOf(want), true);
+  });
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-go]');
+    if (b) select(+b.dataset.go, true);
+  });
+
+  // ---------- boot ----------
+  // A browser may restore the controls of the page as it was.
+  $('lay-' + state.layout).checked = true;
+  loadExample('wait');
+})();
+</script>
+</body>
+</html>

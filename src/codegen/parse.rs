@@ -11,7 +11,12 @@ impl State {
         for item in items {
             match item {
                 // export functions
-                Item::Trait(trait_item) if matches!(trait_item.vis, Visibility::Public(_)) => {
+                // Only `Guest*` traits are exports; wit-bindgen also emits helper
+                // traits such as `StreamPayload` and `FuturePayload`.
+                Item::Trait(trait_item)
+                    if matches!(trait_item.vis, Visibility::Public(_))
+                        && trait_item.ident.to_string().starts_with("Guest") =>
+                {
                     let trait_item = trait_item.clone();
                     let resource = get_resource_from_trait_name(&trait_item.ident.to_string());
                     let funcs = self.funcs_mut(&current_path, resource);
@@ -24,6 +29,21 @@ impl State {
                         .entry(current_path.clone())
                         .or_default()
                         .push(trait_item);
+                }
+                // the payloads of streams and futures, by their vtables
+                Item::Impl(impl_item) if impl_item.trait_.is_some() => {
+                    let (_, trait_path, _) = impl_item.trait_.as_ref().unwrap();
+                    let payloads = match trait_path.segments.last().unwrap().ident.to_string() {
+                        name if name == "StreamPayload" => &mut self.stream_payloads,
+                        name if name == "FuturePayload" => &mut self.future_payloads,
+                        _ => continue,
+                    };
+                    let mut ty = (*impl_item.self_ty).clone();
+                    FullTypePath {
+                        module_path: &current_path,
+                    }
+                    .visit_type_mut(&mut ty);
+                    payloads.push(ty);
                 }
                 // import resource functions
                 Item::Impl(impl_item) if impl_item.trait_.is_none() => {

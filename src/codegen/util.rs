@@ -5,7 +5,6 @@ pub struct FullTypePath<'a> {
 }
 pub struct ArgInfo {
     pub ident: Ident,
-    pub is_borrowed: bool,
     pub ty: Type,
 }
 #[derive(Clone, Copy)]
@@ -13,14 +12,34 @@ pub enum ResourceFuncKind {
     Method,
     Constructor,
 }
-impl ArgInfo {
-    pub fn call_param(&self) -> syn::Expr {
-        let ident = &self.ident;
-        if self.is_borrowed {
-            parse_quote! { &#ident }
-        } else {
-            parse_quote! { #ident }
-        }
+/// The owned variable `ident` passed as a parameter of type `ty`: `&T` borrows it, and
+/// `Option<&T>` borrows its content.
+pub fn pass_as(ident: &Ident, ty: &Type) -> syn::Expr {
+    if let Type::Reference(_) = ty {
+        return parse_quote! { &#ident };
+    }
+    if let Some(Type::Reference(r)) = option_arg(ty) {
+        return match &*r.elem {
+            Type::Slice(_) => parse_quote! { #ident.as_deref() },
+            Type::Path(p) if p.path.is_ident("str") => parse_quote! { #ident.as_deref() },
+            _ => parse_quote! { #ident.as_ref() },
+        };
+    }
+    parse_quote! { #ident }
+}
+/// `T` of a type `Option<T>`.
+fn option_arg(ty: &Type) -> Option<&Type> {
+    let Type::Path(p) = ty else { return None };
+    let last = p.path.segments.last()?;
+    if last.ident != "Option" {
+        return None;
+    }
+    let syn::PathArguments::AngleBracketed(args) = &last.arguments else {
+        return None;
+    };
+    match args.args.first()? {
+        syn::GenericArgument::Type(t) => Some(t),
+        _ => None,
     }
 }
 pub fn make_path(module_path: &[String], name: &str) -> syn::Path {
@@ -51,7 +70,6 @@ pub fn extract_arg_info(sig: &Signature) -> Vec<ArgInfo> {
             };
             Some(ArgInfo {
                 ident,
-                is_borrowed: matches!(&*pat_type.ty, Type::Reference(_)),
                 ty: *pat_type.ty.clone(),
             })
         })
@@ -75,14 +93,30 @@ impl<'a> VisitMut for FullTypePath<'a> {
                 syn::visit_mut::visit_type_path_mut(self, ty);
                 return;
             }
-            let module_idents = self
-                .module_path
+            // wit-bindgen's runtime types (`StreamReader`, `FutureReader`) are crate paths.
+            if ident == "wit_bindgen" {
+                ty.path.leading_colon = Some(Default::default());
+                syn::visit_mut::visit_type_path_mut(self, ty);
+                return;
+            }
+            // `super::` is relative to the module.
+            let supers = ty
+                .path
+                .segments
+                .iter()
+                .take_while(|s| s.ident == "super")
+                .count();
+            let module_path = &self.module_path[..self.module_path.len() - supers];
+            let module_idents = module_path
                 .iter()
                 .map(|s| syn::parse_str::<syn::Ident>(s).unwrap());
+            ty.path.segments = ty.path.segments.iter().skip(supers).cloned().collect();
             let original = &ty.path;
-            *ty = parse_quote! {
-                #(#module_idents)::*::#original
-            };
+            if !module_path.is_empty() {
+                *ty = parse_quote! {
+                    #(#module_idents)::*::#original
+                };
+            }
         }
         syn::visit_mut::visit_type_path_mut(self, ty);
     }

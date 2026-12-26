@@ -3,12 +3,21 @@ members = [
   "components/debug",
   "components/gamma",
   "components/recorder"
-, "crates/dialog", "crates/gamma", "crates/libc-alloc", "crates/trace"]
+, "crates/abi-instrument", "crates/abi-proxy", "crates/dialog", "crates/gamma", "crates/libc-alloc", "crates/trace"]
 [workspace.dependencies]
 wit-bindgen = { version = "0.64.1", default-features = false, features = ["bitflags", "std", "macros"] }
 serde = { version = "1.0.226", features = ["derive"] }
 serde_json = "1.0.145"
 wasm-wave = { git = "https://github.com/chenyan2002/wasm-tools.git", branch = "extend-wave-2", version = "0.263.0", default-features = false }
+# wit-bindgen 0.64 fixes the wasm-tools family at 0.264. Wasmtime keeps its own copy.
+wasmparser = "0.264.0"
+wasm-encoder = { version = "0.264.0", features = ["wasmparser"] }
+wat = "1.264.0"
+wit-component = "0.264.0"
+wit-parser = "0.264.0"
+wasmtime = { version = "51.0.1", default-features = false }
+wasmtime-wasi = "51.0.1"
+wasmtime-wasi-http = { version = "51.0.1", default-features = false }
 
 [package]
 name = "proxy-component"
@@ -16,6 +25,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+abi-instrument = { path = "crates/abi-instrument" }
 gamma = { path = "crates/gamma" }
 trace = { path = "crates/trace" }
 anyhow = "1.0.98"
@@ -28,14 +38,18 @@ syn = { version = "2.0.108", features = ["visit-mut"] }
 tempfile = "3.20.0"
 wit-bindgen-core = "0.64.1"
 wit-bindgen-rust = "0.64.1"
-wit-component = "0.264.0"
-wit-parser = "0.264.0"
+wit-component.workspace = true
+wit-parser.workspace = true
 
-wasmtime = { version = "51.0.1", features = ["wave"], optional = true }
-wasmtime-wasi = { version = "51.0.1", optional = true }
+wasmtime = { workspace = true, features = ["default", "wave"], optional = true }
+wasmtime-wasi = { workspace = true, optional = true }
 dialog = { path = "crates/dialog", optional = true }
+futures = { version = "0.3", optional = true }
 ctrlc = "3.5.2"
 
+[dev-dependencies]
+wat.workspace = true
+
 [features]
-run = ["wasmtime", "wasmtime-wasi", "dialog"]
+run = ["wasmtime", "wasmtime-wasi", "dialog", "futures"]
 default = ["run"]

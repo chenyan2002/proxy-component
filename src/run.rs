@@ -1,7 +1,6 @@
 use anyhow::Context;
 use clap::Parser;
 use std::path::PathBuf;
-use trace::Logger;
 use wasmtime::component::types::{ComponentExtern, ComponentFunc, ComponentItem as CItem};
 use wasmtime::component::wasm_wave::{untyped::UntypedFuncCall, wasm::WasmFunc};
 use wasmtime::component::{Component, HasSelf, Linker, ResourceTable, Val};
@@ -20,74 +19,46 @@ pub struct RunArgs {
     trace: Option<PathBuf>,
 }
 
-mod bindings {
+/// `proxy:util/debug`, which a record's or replay's runtime reports through, with
+/// `--use-host-recorder`.
+mod debug_bindings {
     wasmtime::component::bindgen!({
-        path: ["assets/util.wit", "assets/recorder.wit"],
-        world: "proxy:recorder/host",
+        path: "assets/util.wit",
+        world: "proxy:util/host-debug",
         // `wasi:cli/exit` doesn't return: replay traps the guest from here.
-        imports: { "proxy:recorder/replay.import-ret": trappable },
+        imports: { "proxy:util/debug.exit": trappable },
     });
 }
 
 pub struct State {
     wasi_ctx: WasiCtx,
     resource_table: ResourceTable,
-    logger: Logger,
     exit_called: bool,
     /// The epoch of `now`.
     start: std::time::Instant,
 }
-impl bindings::proxy::recorder::record::Host for State {
-    fn record_args(&mut self, method: Option<String>, args: Vec<String>, is_export: bool) {
-        let call = self.logger.record_args(method, args, is_export);
-        println!("call: {}", call.to_string());
+impl debug_bindings::proxy::util::debug::Host for State {
+    fn print(&mut self, x: String) {
+        println!("{x}");
     }
-    fn record_ret(
-        &mut self,
-        method: Option<String>,
-        ret: Option<String>,
-        is_export: bool,
-        time: Option<u64>,
-    ) {
-        let call = self.logger.record_ret(method, ret, is_export, time);
-        println!("ret: {}", call.to_string());
+    fn eprint(&mut self, x: String) {
+        eprintln!("{x}");
+    }
+    fn get_random(&mut self) -> Vec<u8> {
+        use std::hash::{BuildHasher, RandomState};
+        (0..128)
+            .flat_map(|i: u64| RandomState::new().hash_one(i).to_le_bytes())
+            .collect()
     }
     fn now(&mut self) -> u64 {
         self.start.elapsed().as_nanos() as u64
     }
-    fn record_drop(&mut self, handle: String, is_export: bool) {
-        let call = self.logger.record_drop(handle, is_export);
-        println!("call: {}", call.to_string());
-    }
-}
-use bindings::proxy::recorder::replay::{ExportCall, ExportEvent};
-impl bindings::proxy::recorder::replay::Host for State {
-    fn replay_export(&mut self) -> Option<ExportEvent> {
-        self.logger.replay_export().map(|event| match event {
-            trace::ExportEvent::Call { method, args } => {
-                ExportEvent::Call(ExportCall { method, args })
-            }
-            trace::ExportEvent::Drop { handle } => ExportEvent::Drop(handle),
-        })
-    }
-    fn export_ret(&mut self, method: String) -> Option<String> {
-        self.logger.export_ret(&method)
-    }
-    fn import_args(&mut self, method: String) -> Vec<String> {
-        self.logger.import_args(&method)
-    }
-    fn import_ret(&mut self) -> wasmtime::Result<Option<String>> {
-        match self.logger.import_ret() {
-            trace::ImportRet::Ret(ret) => Ok(ret),
-            // `wasi:cli/exit` doesn't return: trap, which `run` treats as the exit.
-            trace::ImportRet::Exit(code) => {
-                self.exit_called = true;
-                Err(wasmtime::Error::msg(format!("the guest exited with {code}")))
-            }
-        }
-    }
-    fn import_drop(&mut self) -> String {
-        self.logger.import_drop()
+    fn exit(&mut self, code: i32) -> wasmtime::Result<()> {
+        // `wasi:cli/exit` doesn't return: trap, which `run` treats as the exit.
+        self.exit_called = true;
+        Err(wasmtime::Error::msg(format!(
+            "the guest exited with {code}"
+        )))
     }
 }
 
@@ -103,17 +74,29 @@ pub fn run(args: RunArgs) -> anyhow::Result<()> {
     config
         .consume_fuel(true)
         .wasm_custom_page_sizes(true)
+        // `start` of replay, fuzz and dialog is async (`proxy:recorder/start`), and P3 guests may lift
+        // stackful exports: the same features as the Makefile's `WASMTIME_FLAGS`.
+        .wasm_component_model_async(true)
+        .wasm_component_model_async_stackful(true)
+        // Instrumented guests read thread.index to name the task of each hook.
+        .wasm_component_model_threading(true)
         //.debug_info(true)
         .wasm_backtrace_details(WasmBacktraceDetails::Enable);
     let engine = Engine::new(&config)?;
 
     let mut linker = Linker::<State>::new(&engine);
     add_to_linker_sync(&mut linker)?;
-    let wasi = WasiCtxBuilder::new().inherit_stdio().inherit_args().build();
-    let mut state = State {
+    let mut wasi = WasiCtxBuilder::new();
+    wasi.inherit_stdio().inherit_args();
+    // The recorder reads a replay's trace from stdin.
+    if let Some(path) = &args.trace {
+        let replay = std::fs::read_to_string(path)?;
+        wasi.stdin(wasmtime_wasi::p2::pipe::MemoryInputPipe::new(replay));
+    }
+    let wasi = wasi.build();
+    let state = State {
         wasi_ctx: wasi,
         resource_table: ResourceTable::new(),
-        logger: Logger::new(),
         exit_called: false,
         start: std::time::Instant::now(),
     };
@@ -121,18 +104,10 @@ pub fn run(args: RunArgs) -> anyhow::Result<()> {
         &mut linker,
         |state| state,
     )?;
-    if let Some(path) = &args.trace {
-        bindings::proxy::recorder::replay::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| {
-            state
-        })?;
-        let trace = std::fs::read_to_string(path)?;
-        state.logger.load_trace(&trace);
-    } else {
-        bindings::proxy::recorder::record::add_to_linker::<State, HasSelf<State>>(
-            &mut linker,
-            |state| state,
-        )?;
-    }
+    debug_bindings::proxy::util::debug::add_to_linker::<State, HasSelf<State>>(
+        &mut linker,
+        |state| state,
+    )?;
 
     let mut store = Store::new(&engine, state);
     store.set_fuel(MAX_FUEL)?;
@@ -157,18 +132,18 @@ pub fn run(args: RunArgs) -> anyhow::Result<()> {
         let params = untyped_call.to_wasm_params(&param_types)?;
         let func = instance.get_func(&mut store, export).unwrap();
         let mut results = vec![Val::Bool(false); func_type.results().len()];
-        // A replayed `wasi:cli/exit` traps the guest on purpose.
-        func.call(&mut store, &params, &mut results).or_else(|e| {
-            if store.data().exit_called {
-                Ok(())
-            } else {
-                Err(e)
-            }
-        })?;
-        if args.trace.is_none() {
-            let trace = store.data().logger.dump_trace();
-            std::fs::write("trace.out", &trace)?;
-        }
+        // `start` is async (`proxy:recorder/start`). The WASI host functions are sync and run their
+        // own Tokio runtime, so this executor must not be Tokio's. A replayed
+        // `wasi:cli/exit` traps the guest on purpose.
+        futures::executor::block_on(func.call_async(&mut store, &params, &mut results)).or_else(
+            |e| {
+                if store.data().exit_called {
+                    Ok(())
+                } else {
+                    Err(e)
+                }
+            },
+        )?;
     }
     let fuel = MAX_FUEL - store.get_fuel()?;
     println!("Executed {fuel} Wasm instructions.");

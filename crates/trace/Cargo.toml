@@ -6,3 +6,9 @@ edition = "2024"
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+wit-bindgen.workspace = true
+
+[features]
+default = ["logic"]
+# The logic, not only the types (see src/lib.rs).
+logic = []

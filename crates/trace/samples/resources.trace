@@ -1,0 +1,45 @@
+{"side":{"Guest":"#task-1"},"Export":{"method":"new test:guest/api/session@0.1.0","args":["\"a\""]},"at":99667,"overhead":97208}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-1","method":"new test:host/types/counter@0.1.0","args":["1"]},"at":199875,"overhead":87916}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-1","ret":"#counter-1"},"at":239209,"overhead":26001}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-2","method":"new test:host/types/counter@0.1.0","args":["2"]},"at":251667,"overhead":11333}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-2","ret":"#counter-2"},"at":260500,"overhead":7958}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-3","method":"test:host/types/counter@0.1.0.merge","args":["#borrow-counter-1","#counter-2"]},"at":272625,"overhead":9709}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-3","ret":"#counter-3"},"at":281917,"overhead":7417}
+{"side":{"Guest":"#task-1"},"GuestDrop":"#counter-1","at":289959,"overhead":6625}
+{"side":{"Host":"#task-1"},"ExportRet":{"ret":"#session-1"},"at":300542,"overhead":9000}
+{"side":{"Guest":"#task-2"},"Export":{"method":"test:guest/api@0.1.0.begin","args":["#counter-4"]},"at":315042,"overhead":11166}
+{"side":{"Guest":"#task-2"},"Call":{"subtask":"#subtask-4","method":"test:host/types/counter@0.1.0.add","args":["#borrow-counter-4","1"]},"at":324292,"overhead":7958}
+{"side":{"Guest":"#task-2"},"Ret":{"subtask":"#subtask-4","ret":null},"at":330209,"overhead":5459}
+{"side":{"Host":"#task-2"},"ExportRet":{"ret":"#session-2"},"at":338250,"overhead":6916}
+{"side":{"Guest":"#task-3"},"Export":{"method":"test:guest/api/session@0.1.0.name","args":["#borrow-session-2"]},"at":347500,"overhead":7792}
+{"side":{"Host":"#task-3"},"ExportRet":{"ret":"\"begun\""},"at":354959,"overhead":5959}
+{"side":{"Guest":"#task-4"},"Export":{"method":"test:guest/api@0.1.0.peek","args":["#borrow-session-2"]},"at":370459,"overhead":7458}
+{"side":{"Host":"#task-4"},"ExportRet":{"ret":"\"begun\""},"at":377959,"overhead":6125}
+{"side":{"Guest":"#task-5"},"Export":{"method":"new test:guest/api/session@0.1.0","args":["\"c\""]},"at":385959,"overhead":6333}
+{"side":{"Guest":"#task-5"},"Call":{"subtask":"#subtask-5","method":"new test:host/types/counter@0.1.0","args":["1"]},"at":393000,"overhead":6082}
+{"side":{"Guest":"#task-5"},"Ret":{"subtask":"#subtask-5","ret":"#counter-5"},"at":400167,"overhead":6334}
+{"side":{"Guest":"#task-5"},"Call":{"subtask":"#subtask-6","method":"new test:host/types/counter@0.1.0","args":["2"]},"at":406875,"overhead":5916}
+{"side":{"Guest":"#task-5"},"Ret":{"subtask":"#subtask-6","ret":"#counter-6"},"at":413500,"overhead":5875}
+{"side":{"Guest":"#task-5"},"Call":{"subtask":"#subtask-7","method":"test:host/types/counter@0.1.0.merge","args":["#borrow-counter-5","#counter-6"]},"at":421667,"overhead":7042}
+{"side":{"Guest":"#task-5"},"Ret":{"subtask":"#subtask-7","ret":"#counter-7"},"at":428875,"overhead":6166}
+{"side":{"Guest":"#task-5"},"GuestDrop":"#counter-5","at":435917,"overhead":5876}
+{"side":{"Host":"#task-5"},"ExportRet":{"ret":"#session-3"},"at":443042,"overhead":5917}
+{"side":{"Guest":"#task-6"},"Export":{"method":"test:guest/api@0.1.0.end","args":["#session-3"]},"at":451834,"overhead":7375}
+{"side":{"Guest":"#task-6"},"Call":{"subtask":"#subtask-8","method":"test:log/sink@0.1.0.write","args":["\"drop session c\""]},"at":462625,"overhead":7166}
+{"side":{"Guest":"#task-6"},"Ret":{"subtask":"#subtask-8","ret":null},"at":492042,"overhead":5500}
+{"side":{"Guest":"#task-6"},"GuestDrop":"#counter-7","at":499375,"overhead":6125}
+{"side":{"Host":"#task-6"},"ExportRet":{"ret":"\"c\""},"at":505834,"overhead":5001}
+{"side":{"Guest":"#task-7"},"Export":{"method":"new test:guest/tally/counter@0.1.0","args":["3"]},"at":514542,"overhead":7083}
+{"side":{"Host":"#task-7"},"ExportRet":{"ret":"#counter-8"},"at":522167,"overhead":6459}
+{"side":{"Guest":"#task-8"},"Export":{"method":"test:guest/tally/counter@0.1.0.get","args":["#borrow-counter-8"]},"at":530375,"overhead":6624}
+{"side":{"Host":"#task-8"},"ExportRet":{"ret":"3"},"at":536792,"overhead":5417}
+{"side":{"Guest":"#task-9"},"HostDrop":"#counter-8","at":548709,"overhead":9459}
+{"side":{"Guest":"#task-10"},"HostDrop":"#session-1","at":557750,"overhead":6040}
+{"side":{"Guest":"#task-10"},"Call":{"subtask":"#subtask-9","method":"test:log/sink@0.1.0.write","args":["\"drop session a\""]},"at":564750,"overhead":5708}
+{"side":{"Guest":"#task-10"},"Ret":{"subtask":"#subtask-9","ret":null},"at":580792,"overhead":5209}
+{"side":{"Guest":"#task-10"},"GuestDrop":"#counter-3","at":587834,"overhead":5875}
+{"side":{"Guest":"#task-11"},"HostDrop":"#session-2","at":596042,"overhead":5416}
+{"side":{"Guest":"#task-11"},"Call":{"subtask":"#subtask-10","method":"test:log/sink@0.1.0.write","args":["\"drop session begun\""]},"at":602792,"overhead":5625}
+{"side":{"Guest":"#task-11"},"Ret":{"subtask":"#subtask-10","ret":null},"at":618125,"overhead":5167}
+{"side":{"Guest":"#task-11"},"GuestDrop":"#counter-4","at":624959,"overhead":5751}
+()

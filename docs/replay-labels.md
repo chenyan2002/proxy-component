@@ -2,10 +2,10 @@
 
 ## Motivation
 
-A trace names each resource by a label, e.g. `#session-2` or `#borrow-counter-1`. It is
-tempting to make the label the resource's handle number, as seen by the generated components
-that record the trace. But those numbers don't describe the resource from the guest's point of
-view:
+A trace names each resource by a label, e.g. `#session-2` or `#borrow-counter-1`, and each of
+the guest's tasks, subtasks and threads too, e.g. `#task-1` or `#subtask-3`. It is tempting to
+make the label a handle number, as seen by the generated components that record the trace. But
+those numbers don't describe the resource from the guest's point of view:
 
 - **The guest's handles aren't visible.** The generated components sit beside the guest, and
   each has its own handle table. Neither is the guest's.
@@ -20,18 +20,24 @@ view:
 - **Some modes have no recording.** Fuzz and dialog invent the host's values, so there are no
   numbers to copy, yet they need labels just as consistent.
 
-What a label has to do is name one resource for as long as it crosses the boundary: from the
-moment its owner hands it to the other side until it comes back or is dropped. That is a
-binding, not a number.
+The guest's tasks, subtasks and threads have the same problems, and one more: only the guest
+numbers them. Its hooks see a thread index or a subtask handle in one of its instances. The
+proxies have objects of their own for the same calls, in their own tables, and nothing relates
+the two numberings.
 
-So a label is a variable in a linear type system. It is bound when a resource first crosses the
-boundary, and a move back to the owner or a drop consumes it. Between those two points, every
-use of the label refers to the same resource. After it is consumed, the label can be bound
-again. Labels are opaque: nothing is read from their text.
+What a label has to do is name one thing for as long as it crosses the boundary: a resource
+from the moment its owner hands it to the other side until it comes back or is dropped, a call
+from its start until its result reaches the guest. That is a binding, not a number.
 
-Conceptually, the label store simulates a global resource table for the whole component,
-instead of the private resource table from the component model ABI spec for each subcomponent.
-The benefit is that we have a global view of how handles are transferred across subcomponents.
+So a label is a variable in a linear type system. It is bound when its thing first crosses the
+boundary, and consumed when it ends: a move back to the owner or a drop for a resource, the
+return of a call or the exit of a task. Between those two points, every use of the label refers
+to the same thing. After it is consumed, the label can be bound again. Labels are opaque:
+nothing is read from their text.
+
+Conceptually, the label store simulates a global table for the whole component, instead of the
+private tables from the component model ABI spec for each subcomponent. The benefit is that we
+have a global view of how handles are transferred across subcomponents.
 
 ## Terminology
 
@@ -40,31 +46,50 @@ Replay, fuzz and dialog play the host. Record sits between the real host and the
 
 | Term | Meaning |
 |---|---|
-| τ | A resource type of the guest's world: its owner and its qualified WIT name. |
-| owner(τ) | `Host` if τ is in an interface the guest imports, `Guest` if in one it exports. The owner creates and destroys the resources of τ. |
+| τ | What a label is bound to, its kind: a resource type of the guest's world (its owner and its qualified WIT name), one of the guest's objects, `task`, `subtask` or `thread`, or a `stream` or `future`. A stream's payload type is not part of τ: every site that meets an end knows it statically. |
+| owner(τ) | For a resource type, `Host` if τ is in an interface the guest imports, `Guest` if in one it exports. The owner creates and destroys the resources of τ. |
 | handle value | A value of handle type in the trace: `#L` (own) or `#borrow-L` (borrow). |
 | label L | The variable a handle value refers to. `#c` and `#borrow-c` both refer to `c`. |
-| sender S | The side that sends a trace entry's values: the guest for `ImportArgs`, `ExportRet` and `ImportDrop`, the host for `ImportRet`, `ExportArgs` and `ExportDrop`. |
-| identity ι | What names a resource in the run, the same for both sides. Among live resources of the same owner, identities are distinct, so `(τ, ι)` names a resource. |
-| occurrence | A resource crossing the boundary inside a value: its type, own or borrow, its label (how the trace names it) and its identity (the resource in the run). Written `(#L, ι) : τ` or `(#borrow-L, ι) : borrow<τ>`. |
+| sender S | The side that sends a trace entry's values: the guest for `Call`, `ExportRet` and `GuestDrop`, the host for `Ret`, a subtask's `Ready`, `Export` and `HostDrop`. |
+| location ι | Where a bound thing is in the run, one of four. A **proxy handle**, for a resource: the proxy's number for it. A **guest handle**, for a subtask: its index in a guest instance's handle table. A **thread index**, for a task (its implicit thread) or a thread: its index in a guest instance's thread table. An **end pair**, for a stream or future: where each of its two ends is (see [Streams and futures](#streams-and-futures)). Only an end pair changes while its label is bound; the others stay put for the binding's life. A guest handle, a subtask's, or a thread index is the location of one live binding. A proxy handle names one resource of its type, which has two labels if the host sent it twice. |
+| task T | The guest's side of one export call. A subtask or thread runs in one, and a lend is made to one. |
+| object | A task, subtask or thread: the guest's own, numbered in its tables, and never in a value. |
+| stream S | The stream or future the guest is a party to, with a **readable** and a **writable end** (the end kinds). A relay's own stream to the outside is never bound: S is the guest's stream, whether the guest made it or the proxy did, to relay one the host made. |
+| occurrence | A resource crossing the boundary inside a value: its type, own or borrow, its label (how the trace names it) and its location (where the resource is in the run). Written `(#L, ι) : τ` or `(#borrow-L, ι) : borrow<τ>`. |
 
-Both parts of τ matter. Its name tells apart resources of the same owner, including two with
-the same short name, e.g. `counter` in two interfaces. Its owner tells apart the imported and
-exported copies of one interface, which have the same name.
+Both parts of a resource type matter. Its name tells apart resources of the same owner,
+including two with the same short name, e.g. `counter` in two interfaces. Its owner tells apart
+the imported and exported copies of one interface, which have the same name.
 
 ## The context Γ
 
 ```
 Γ ::= ·
-    | Γ, L : τ = ι       bound: held by the side that is not owner(τ)
-    | Γ, L : &τ = ι      lent: owner(τ) = Host lent it to the guest for the current export call
+    | Γ, L : τ = ι          a resource held by the side that is not owner(τ), or a task
+    | Γ, L : &τ = ι @ T     a resource that owner(τ) = Host lent to the guest's task T, until T returns
+    | Γ, L : τ = ι @ T      a subtask or thread, of the task T it runs in
+    | Γ, L : τ = ⟨r, w⟩     a stream or future, at the pair of where its readable and writable ends are, or – once dropped
 ```
 
-- Labels in Γ are distinct. A binding requires `L ∉ dom(Γ)`, so a live label can't be bound
-  again, whatever the owners: an imported and an exported resource never share a live label.
+Every binding has one shape: its kind τ, its location ι, and the task `@ T` it belongs to. The
+location is attached where it becomes visible, so it may not be known yet, written `ι = ?`:
+
+- Elab binds `L : τ = ?` before the resource is made, and its location is attached once it is.
+- An object is bound `L : τ = ?` when the forwarding code sees its call, and its guest handle
+  or thread index is attached when a hook first sees it. A subtask that returns at once never gets one.
+
+Further:
+
+- Labels in Γ are distinct, whatever they are bound to. A binding requires `L ∉ dom(Γ)`, so a
+  live label can't be bound again: an imported and an exported resource never share a live
+  label, nor does a resource with a task.
+- A fresh label is τ's prefix, a resource's short name or the object's kind, and the next
+  value of a counter for that prefix, which is never reused: `counter-3`, `task-1`. Binding a
+  label of that form, e.g. from a trace, advances the counter past it.
 - Γ is **affine**: bindings may remain when the run ends, because resources don't have to be
   dropped.
-- There is one Γ per run, shared by everything that plays the host.
+- There is one Γ per run, shared by everything that plays the host. In the P3 layer it is the
+  proxy runtime's (see [p3-thin-abi.md](p3-thin-abi.md)).
 
 ## Judgments
 
@@ -78,7 +103,7 @@ Trace        Γ ⊢ t ⊣ Γ′       the trace entries t run from Γ to Γ′
 ### Values and occurrences
 
 A value crosses the boundary unchanged. The trace writes each resource in it as a handle value
-`#L`, while the run has the resource itself, named by its identity ι. Pairing the two by
+`#L`, while the run has the resource itself, at its location ι. Pairing the two by
 position gives the value's occurrences, `occ(value)`, in print order. The WIT type fixes where
 those positions are and whether each is own or borrow. A value applies its occurrences to Γ
 from left to right:
@@ -93,21 +118,23 @@ The rest of the value contains no resources, so Γ doesn't see it: it must equal
 
 ### Resource rules
 
+An occurrence is sent in a task T, the task of the trace entry.
+
 ```
          owner(τ) = S    L ∉ dom(Γ)
 Bind   ──────────────────────────────────────
          Γ ⊢_S (#L, ι) : τ ⊣ Γ, L : τ = ι
 
          owner(τ) = S = Host    L ∉ dom(Γ)
-Lend   ────────────────────────────────────────────────────
-         Γ ⊢_S (#borrow-L, ι) : borrow<τ> ⊣ Γ, L : &τ = ι
+Lend   ────────────────────────────────────────────────────────
+         Γ ⊢_S (#borrow-L, ι) : borrow<τ> ⊣ Γ, L : &τ = ι @ T
 
          owner(τ) ≠ S    Γ = Γ₀, L : τ = ι
 Move   ────────────────────────────────────
          Γ ⊢_S (#L, ι) : τ ⊣ Γ₀
 
-         owner(τ) ≠ S    (L : τ = ι ∈ Γ  or  L : &τ = ι ∈ Γ)
-Borrow ─────────────────────────────────────────────────────────
+         owner(τ) ≠ S    (L : τ = ι ∈ Γ  or  L : &τ = ι @ T′ ∈ Γ)
+Borrow ───────────────────────────────────────────────────────────────
          Γ ⊢_S (#borrow-L, ι) : borrow<τ> ⊣ Γ
 ```
 
@@ -120,22 +147,113 @@ The remaining cases have no rule, so they are errors:
 - the guest lending its own resource, which WIT can't express: host interfaces can't name the
   guest's resources;
 - the host lending a resource of its own that the guest holds (`#borrow-L` with `L : τ ∈ Γ`);
-- a move of a lent label.
+- a move of a lent label;
+- a use of a label whose resource isn't made yet (`L : τ = ?`).
+
+When Elab makes a new resource, its Bind concludes `L : τ = ?` instead, and leaves ι to Attach
+below.
+
+### Locations
+
+A location is attached after its label is bound, whatever τ, and keeps the binding's `@ T` if
+it has one:
+
+```
+         Γ = Γ₀, L : τ = ? @ T    ι fits τ    ι is the guest's ⇒ ι ∉ Γ₀
+Attach ─────────────────────────────────────────────────────────
+         Γ ⊢ attach L = ι ⊣ Γ₀, L : τ = ι @ T
+```
+
+ι fits τ when it is a proxy handle for a resource, a guest handle for a subtask, a thread
+index for a task or thread, and an end pair for a stream or future. An end pair is not
+attached: Open S binds it, and its ends are placed one at a time (below). The guest's
+locations are unique because it reuses a thread index or a handle only once its object is
+gone. So a hook's `(instance, thread index)` names one live task or thread, and through `@ T`
+the task every entry runs in. Proxy handles are not: Bind may give one resource a second label.
+
+### Object rules
+
+Objects never occur in values. The trace names them in its own fields, the `task` of every
+entry and the `subtask` of a call, and the proxy runtime applies these rules directly:
+
+```
+         L ∉ dom(Γ)    (τ = task, no T;  τ = subtask or thread, T : task ∈ Γ)
+Open   ───────────────────────────────────────────────────────────────────────
+         Γ ⊢ open L : τ @ T ⊣ Γ, L : τ = ? @ T
+
+         Γ = Γ₀, L : τ = ι @ T    τ is an object
+Close  ──────────────────────────────────────────   ι may be ?
+         Γ ⊢ close L ⊣ Γ₀
+```
+
+A task is opened by its `Export` and closed at its exit, which can come after its `ExportRet`.
+A subtask is opened by its `Call` and closed by its `Ret`, or its `Ready` if the guest gets the result by an event. A thread is opened at
+its creation and closed at its exit. When the location is known at once, as a spawned thread's
+index is, Open and Attach are one step.
+
+### Streams and futures
+
+A stream or future S is bound like an object, by the relay or a replay's mock end, and never
+by a resource rule. Its location is an end pair `⟨r, w⟩`, where each of its ends is now, and
+unlike every other location it moves. Each end, while it exists, has a place, and is `–` once dropped:
+
+```
+place ::= guest        in the guest
+        | out          out of the guest: held by a relay, a mock end, or a value in flight
+```
+
+The guest's handle for an end changes whenever the end leaves the guest or arrives, and the
+proxy renumbers its own whenever it moves, so the label is S's only stable name. No hook sees
+an end cross, so Γ keeps no handle for an end: the guest will name an end by its pair's
+identity (see [p3-thin-abi.md](p3-thin-abi.md#pair-identity)), and the relay that holds the
+proxy's end keeps the label. S is in no task: it outlives the call it crosses in, as a response
+body is written after `handle` returns. Its label lasts until both ends are dropped.
+
+```
+          L ∉ dom(Γ)    τ = stream or future
+Open S  ──────────────────────────────────────
+          Γ ⊢ open L : τ ⊣ Γ, L : τ = ⟨out, out⟩
+
+          Γ = Γ₀, L : τ = ends    ends(e) = out
+Place   ─────────────────────────────────────────
+          Γ ⊢ place L.e ⊣ Γ₀, L : τ = ends[e ↦ guest]
+
+          Γ = Γ₀, L : τ = ends    ends(e) ≠ –    ends′ = ends[e ↦ –]    ends′ ≠ ⟨–, –⟩
+Drop    ──────────────────────────────────────────────────────────────────────────────
+          Γ ⊢ drop L.e ⊣ Γ₀, L : τ = ends′
+
+          Γ = Γ₀, L : τ = ends    ends(e) ≠ –    ends[e ↦ –] = ⟨–, –⟩
+Last    ──────────────────────────────────────────────────
+          Γ ⊢ drop L.e ⊣ Γ₀
+```
+
+Where the rules apply:
+
+- **An end crosses** (an import argument or result, an export argument or result): the relay
+  that `ToProxy` starts for it opens L, and places the guest's end: the readable one when the
+  guest gets it, the writable one, which the guest keeps, when it sends the readable one.
+- **The guest drops its end:** Drop, once the relay sees it, as a copy that ends `DROPPED`.
+- **The relay drops its own end:** Drop. The relay holds the other end of the guest's, so S is
+  consumed once both are gone; an end the guest drops after its relay is done is not seen.
+
+A trace names S only by its label, `#stream-N` or `#future-N`. Its ends are a runtime fact:
+they never appear in the trace. The guest's events on an end name the guest's handle,
+`@instance:handle`, until the guest can name the end's pair.
 
 ### Modes
 
-Every tool applies the same four rules, in one of three directions. In each, each half of an
-occurrence is an input (⁺, known when a rule is applied) or an output (⁻, produced by it):
+Every tool applies the same four resource rules, in one of three directions. In each, each half
+of an occurrence is an input (⁺, known when a rule is applied) or an output (⁻, produced by it):
 
 | Mode | L | ι | Answers |
 |---|---|---|---|
 | **Check** | ⁺ from the trace | ⁺ from the run | At most one: every premise is a test, and no answer is a divergence |
 | **Synth** | ⁻ from Γ | ⁺ from the run | Move, Borrow: exactly one. Bind, Lend: any free label |
-| **Elab** | ⁺ from the trace, or chosen | ⁻ from Γ(L), or a new resource | At most one, once L is known |
+| **Elab** | ⁺ from the trace, or chosen | ⁻ from Γ(L), or a new resource, attached to L | At most one, once L is known |
 
 Each tool runs one mode for the values the guest sends (import arguments, export results,
-`ImportDrop`) and one for the values the host sends (import results, export arguments,
-`ExportDrop`):
+`GuestDrop`) and one for the values the host sends (import results, export arguments,
+`HostDrop`):
 
 | Tool | Guest sends | Host sends |
 |---|---|---|
@@ -143,16 +261,18 @@ Each tool runs one mode for the values the guest sends (import arguments, export
 | **replay** | Check | Elab, L from the trace |
 | **fuzz, dialog** | Synth | Elab, L chosen |
 
-Record observes both sides and chooses nothing, so every identity comes from the run and every
+Record observes both sides and chooses nothing, so every location comes from the run and every
 label from Γ. Replay is record's inverse for the host's values: the trace gives the labels, and
-Elab produces the identities. Fuzz and dialog choose the host's labels themselves: a free label
-for a resource of the host's, and, for one of the guest's, a label bound at its type that the
-call doesn't already use. With none, the call isn't made.
+Elab produces the locations. Fuzz and dialog choose the host's labels themselves: a free label
+for a resource of the host's, and, for one of the guest's, a label bound and made at its type
+that the call doesn't already use. With none, the call isn't made.
+
+Objects follow the same split: record opens them under fresh labels, replay under the trace's.
 
 Three consequences:
 
-- **Synth's Move and Borrow have exactly one answer** because identities are distinct per
-  owner: finding L with `L : τ = ι ∈ Γ` is a reverse lookup with one result. So a trace that
+- **Synth's Move and Borrow have exactly one answer** because locations are distinct per
+  type: finding L with `L : τ = ι ∈ Γ` is a reverse lookup with one result. So a trace that
   record writes never has two live resources under one label.
 - **Labels are chosen before the rules apply.** Fuzz and dialog first build a call's values in
   trace form, choosing labels without changing Γ, and only then apply the rules, as replay
@@ -167,26 +287,34 @@ The trace rules are a grammar over trace entries. Record produces a trace from a
 Replay parses a given trace, with the guest's behavior as the oracle. Fuzz and dialog run the
 grammar as a generator. So the traces all three write are valid by construction.
 
-```
-           Γ ⊢_Host occ(args) ⊣ Γ₁     Γ₁ ⊢ t ⊣ Γ₂     Γ₂ ⊢_Guest occ(ret) ⊣ Γ₃
-T-Export  ─────────────────────────────────────────────────────────────────────
-           Γ ⊢ ExportArgs(f, args) · t · ExportRet(f, ret) ⊣ Γ₃ ∖ lent(Γ₃)
-```
-
-The host calls the guest's `f`. `t` is the entries of the imports the guest calls while `f`
-runs. When the call returns, the bindings it lent are removed. A method's `self` is its first
-argument, a borrow.
+Every entry names its task, `@ T`. The rules below are a task's own entries, in order. Entries
+of tasks that run at the same time interleave, in the order the guest observed them, and each
+applies to the one Γ.
 
 ```
-           Γ ⊢_Guest occ(args) ⊣ Γ₁      Γ₁ ⊢_Host occ(ret) ⊣ Γ₂
-T-Import  ────────────────────────────────────────────────────
-           Γ ⊢ ImportArgs(m, args) · ImportRet(m, ret) ⊣ Γ₂
+           Γ ⊢ open T : task ⊣ Γ₀    Γ₀ ⊢_Host occ(args) ⊣ Γ₁    Γ₁ ⊢ t ⊣ Γ₂    Γ₂ ⊢_Guest occ(ret) ⊣ Γ₃
+T-Export  ─────────────────────────────────────────────────────────────────────────────────────────────
+           Γ ⊢ Export(f, args) @ T · t · ExportRet(ret) @ T ⊣ Γ₃ ∖ lent(T)
 ```
 
-The guest calls import `m`. The arguments are applied before the result, so the host may
-return a new resource under the label of one that was just moved to it: in
-`merge: static func(a: borrow<counter>, b: counter) -> counter`, the result can reuse b's
-label.
+The host calls the guest's `f`, in a new task T. `t` is the entries of T while `f` runs. When it
+returns, the bindings lent to T are removed. T itself is closed at its exit, which may come
+later. A method's `self` is its first argument, a borrow.
+
+```
+           Γ ⊢ open L : subtask @ T ⊣ Γ₀    Γ₀ ⊢_Guest occ(args) ⊣ Γ₁    Γ₁ ⊢ t ⊣ Γ₂
+           Γ₂ ⊢_Host occ(ret) ⊣ Γ₃    Γ₃ ⊢ close L ⊣ Γ₄
+T-Import  ──────────────────────────────────────────────────────────────────────────────
+           Γ ⊢ Call(L, m, args) @ T · t · R(L, ret) @ T ⊣ Γ₄
+```
+
+The guest calls import `m` from task T, under the subtask label L. `R` is its `Ret` when the
+result reached the guest at the call site, and its `Ready` with a `Subtask` event when it got
+it from a wait, a poll or a callback; `t` is T's entries in between, empty for an async call
+that returned at once. The arguments are applied before
+the result, so the host may return a new resource under the label of one that was just moved to
+it: in `merge: static func(a: borrow<counter>, b: counter) -> counter`, the result can reuse
+b's label.
 
 ```
           Γ ⊢_S (#L, ι) : τ ⊣ Γ₁  by Move     Γ₁ ⊢ t ⊣ Γ₂
@@ -194,16 +322,16 @@ T-Drop   ───────────────────────�
           Γ ⊢ Drop_S(#L) · t ⊣ Γ₂
 ```
 
-A drop is a move to the owner, who destroys the resource. In `ImportDrop`, the guest drops a
-resource of the host's, and `t` is empty: the host can't call back into the guest during the
-drop. In `ExportDrop`, the host drops a resource of the guest's, and `t` is the entries of the
-imports the guest's destructor calls. A drop is its own entry, with no return, and names an own
-handle value.
+A drop is a move to the owner, who destroys the resource. In `GuestDrop`, the guest drops a
+resource of the host's in its task, and `t` is empty: the host can't call back into the guest
+during the drop. In `HostDrop`, the host drops a resource of the guest's outside of any task,
+and `t` is the entries of the imports the guest's destructor calls. A drop is its own entry,
+with no return, and names an own handle value.
 
 ```
           Γ ⊢_Guest occ(args) ⊣ Γ₁
-T-Exit   ─────────────────────────────────────────   the run ends with the code recorded in args
-          Γ ⊢ ImportArgs(wasi:cli/exit, args) ⊣ Γ₁
+T-Exit   ──────────────────────────────────────────   the run ends with the code recorded in args
+          Γ ⊢ Call(L, wasi:cli/exit, args) @ T ⊣ Γ₁
 
           · ⊢ t ⊣ Γ
 T-Trace  ──────────   for any Γ (affine)
@@ -212,6 +340,14 @@ T-Trace  ──────────   for any Γ (affine)
 
 ## Future work
 
-- **P3 futures and streams** are labeled like resources, and follow the same linear rules.
-- **Concurrent export calls.** T-Export removes the lent bindings of one call at a time. With
-  overlapping calls, each call needs its own scope of lent bindings.
+- **P3 futures and streams** are bound by a record's relays and a replay's mock ends
+  ([above](#streams-and-futures)). Naming the guest's end by its pair's identity comes with the
+  rest of step 3 of [p3-thin-abi.md](p3-thin-abi.md).
+- **Fuzz and dialog** reach Γ through `proxy:util/gamma` with no task, so their lends fail
+  until they run on the runtime. Record and replay lend to the export call's task, which the
+  exports proxy names while it takes the call's arguments; the runtime ends the task's lends at
+  its `ExportRet`. Γ rejects a lend to a label that is not a live task.
+- **Task, subtask and thread labels** cross the WIT boundary as strings. Inside the runtime they
+  have one type per kind, which only Γ's answers make, and the labels the proxies name are
+  looked up among those the runtime holds: an export is of a task `open-export` opened, and an
+  `export-ret` of an export call that has not returned.

@@ -1,0 +1,384 @@
+use crate::*;
+use std::collections::HashMap;
+
+/// A replay's position in its trace, a DAG over its lines (`docs/p3-thin-abi.md`, "The trace as
+/// a DAG"). Two lines are ordered if they name a common object, in file order:
+/// - the guest's lines are one chain;
+/// - a host's lines are the chain of their object, with the other lines that name it in
+///   `with`: the guest's lines that meet an end, and an `ExportRet` that hands the host one.
+///
+/// So a line's predecessors are the last earlier line of each chain it is in. A host's drop of
+/// a guest resource also follows every `ExportRet` before it, one of which gave the host the
+/// resource. A replay consumes the lines out of file order, each once its predecessors are
+/// consumed.
+pub struct Cursor {
+    lines: Vec<Line>,
+    /// Each line's predecessors.
+    pub(crate) preds: Vec<Vec<usize>>,
+    consumed: Vec<bool>,
+}
+
+/// A chain of the DAG.
+#[derive(PartialEq, Eq, Hash)]
+enum Chain<'a> {
+    Guest,
+    Object(&'a str),
+}
+
+/// The chains `line` is in.
+fn chains(line: &Line) -> Vec<Chain<'_>> {
+    let own = match &line.side {
+        Side::Host(object) => Chain::Object(object),
+        Side::Guest(_) => Chain::Guest,
+    };
+    std::iter::once(own)
+        .chain(line.with.iter().map(|end| Chain::Object(end)))
+        .collect()
+}
+
+/// A line without its times, which no replay reproduces, and without its `with`, which the
+/// record computed and a replay takes from the trace.
+fn untimed(line: &Line) -> Line {
+    Line {
+        with: vec![],
+        at: None,
+        overhead: None,
+        called_at: None,
+        returned_at: None,
+        ..line.clone()
+    }
+}
+
+/// A host's line that the replay does on the end's mock: any but an `ExportRet`, which the
+/// exports proxy reports when it sees the return.
+fn is_end_line(line: &Line) -> bool {
+    matches!(line.side, Side::Host(_)) && !matches!(line.event, Event::ExportRet(_))
+}
+
+/// Direct predecessors of each observation, indexed from zero. This is the
+/// same graph used by the replay cursor. Callers can inspect it without
+/// cloning the observations or creating a replay.
+pub fn predecessors(lines: &[Line]) -> Vec<Vec<usize>> {
+    let mut last: HashMap<Chain, usize> = HashMap::new();
+    let mut returns = vec![];
+    let mut preds = Vec::with_capacity(lines.len());
+    for (i, line) in lines.iter().enumerate() {
+        let mut p: Vec<usize> = vec![];
+        for chain in chains(line) {
+            if let Some(j) = last.insert(chain, i)
+                && !p.contains(&j)
+            {
+                p.push(j);
+            }
+        }
+        match line.event {
+            Event::ExportRet(_) => returns.push(i),
+            Event::HostDrop(Some(_)) => p.extend(&returns),
+            _ => {}
+        }
+        preds.push(p);
+    }
+    preds
+}
+
+impl Cursor {
+    pub fn new(lines: Vec<Line>) -> Self {
+        let preds = predecessors(&lines);
+        let consumed = vec![false; lines.len()];
+        Cursor {
+            lines,
+            preds,
+            consumed,
+        }
+    }
+
+    /// The first line left that `f` takes.
+    fn first(&self, f: impl Fn(&Line) -> bool) -> Option<usize> {
+        (0..self.lines.len()).find(|&i| !self.consumed[i] && f(&self.lines[i]))
+    }
+
+    /// The index of the guest's next line.
+    fn head(&self) -> Option<usize> {
+        self.first(|l| matches!(l.side, Side::Guest(_)))
+    }
+
+    /// The guest's next line.
+    pub fn next(&self) -> Option<&Line> {
+        self.head().map(|i| &self.lines[i])
+    }
+
+    /// The next line of `side`, e.g. a thread's, `Side::Guest("#task-1")`, or a task's
+    /// `ExportRet`, `Side::Host("#task-1")`.
+    pub fn next_of(&self, side: &Side) -> Option<&Line> {
+        self.first(|l| l.side == *side).map(|i| &self.lines[i])
+    }
+
+    /// The host's line the guest's next line follows from that is not done yet, first in the
+    /// trace: a line of a host's end, for its mock to do now, or an `ExportRet` that a host's
+    /// drop waits for, which the exports proxy reports. Once the guest has no lines left, the
+    /// first line of a host's end left. Its predecessors are consumed: a guest's line before the
+    /// guest's next line is, and a host's line before it would be found first.
+    pub fn pending(&self) -> Option<&Line> {
+        self.pending_index().map(|i| &self.lines[i])
+    }
+
+    fn pending_index(&self) -> Option<usize> {
+        let Some(head) = self.head() else {
+            return self.first(is_end_line);
+        };
+        // The ancestors left of `head`. A consumed line's ancestors are all consumed, as it was
+        // enabled, so the search stops at one.
+        let mut seen = vec![false; self.lines.len()];
+        let mut stack = vec![head];
+        let mut found: Option<usize> = None;
+        while let Some(i) = stack.pop() {
+            for &j in &self.preds[i] {
+                if self.consumed[j] || seen[j] {
+                    continue;
+                }
+                seen[j] = true;
+                if matches!(self.lines[j].side, Side::Host(_)) {
+                    found = Some(found.map_or(j, |f| f.min(j)));
+                }
+                stack.push(j);
+            }
+        }
+        found
+    }
+
+    /// Checks a line the run would write against the trace, and consumes the trace's: the next
+    /// line of the run line's chain, a guest's next line or the next line on a host's object,
+    /// once its predecessors are consumed.
+    pub fn push(&mut self, line: &Line) -> Result<(), String> {
+        let i = match &line.side {
+            Side::Guest(_) => self.head(),
+            side @ Side::Host(_) => self.first(|l| l.side == *side),
+        };
+        let Some(i) = i else {
+            return Err(format!(
+                "the trace has ended, but the run has {}",
+                json(line)
+            ));
+        };
+        if untimed(&self.lines[i]) != untimed(line) {
+            return Err(format!(
+                "the trace has {}, but the run has {}",
+                json(&self.lines[i]),
+                json(line)
+            ));
+        }
+        if let Some(&j) = self.preds[i].iter().find(|&&j| !self.consumed[j]) {
+            return Err(format!(
+                "the run has {}, but the trace has {} before it",
+                json(line),
+                json(&self.lines[j])
+            ));
+        }
+        self.consumed[i] = true;
+        Ok(())
+    }
+
+    /// Ends a replay: the run must have reached the end of the trace.
+    pub fn finish(&self) -> Result<(), String> {
+        match self.first(|_| true) {
+            Some(i) => Err(format!(
+                "the run ended before the trace's {}",
+                json(&self.lines[i])
+            )),
+            None => Ok(()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A task that writes a stream and a future the host reads, and gets their events at two
+    /// waits. The record ran the host's lines on `#future-1` before the first wait, so both
+    /// events were pending there.
+    const TRACE: &str = r##"{"side":{"Guest":"#task-1"},"Export":{"method":"m.run","args":[]}}
+{"side":{"Guest":"#task-1"},"with":["#stream-1"],"Write":{"end":"@0:5","len":33,"result":"Blocked"}}
+{"side":{"Guest":"#task-1"},"with":["#future-1"],"Write":{"end":"@0:7","len":null,"result":"Blocked"}}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Yield"}
+{"side":{"Host":"#task-1"},"ExportRet":{"ret":"ok"}}
+{"side":{"Host":"#stream-1"},"HostRead":{"capacity":64}}
+{"side":{"Host":"#stream-1"},"HostDone":{"count":33,"items":"b\"asked for 250ms, slept 253.215ms\\n\"","result":"Completed"}}
+{"side":{"Host":"#stream-1"},"HostRead":{"capacity":64}}
+{"side":{"Host":"#future-1"},"HostRead":{"capacity":1}}
+{"side":{"Host":"#future-1"},"HostDone":{"count":1,"items":"[ok(none)]","result":"Completed"}}
+{"side":{"Host":"#future-1"},"HostDrop":null}
+{"side":{"Guest":"#task-1"},"Callback":null}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Wait"}
+{"side":{"Guest":"#task-1"},"with":["#stream-1"],"Callback":{"source":"@0:5","event":{"StreamWrite":{"count":33,"result":"Completed"}}}}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Wait"}
+{"side":{"Host":"#stream-1"},"HostDone":{"count":0,"items":"[]","result":"Dropped"}}
+{"side":{"Host":"#stream-1"},"HostDrop":null}
+{"side":{"Guest":"#task-1"},"with":["#future-1"],"Callback":{"source":"@0:7","event":{"FutureWrite":"Completed"}}}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Exit"}
+"##;
+
+    fn trace() -> Vec<Line> {
+        let lines = parse(TRACE);
+        assert_eq!(
+            lines.len(),
+            TRACE.lines().count(),
+            "every line of TRACE parses"
+        );
+        lines
+    }
+
+    /// The index of the first line whose JSON contains `pat`.
+    fn find(lines: &[Line], pat: &str) -> usize {
+        lines
+            .iter()
+            .position(|l| json(l).contains(pat))
+            .unwrap_or_else(|| panic!("no line has {pat}"))
+    }
+
+    /// The line of a host's end the replay does next, if any.
+    fn end_line(cursor: &Cursor) -> Option<Line> {
+        cursor.pending().filter(|l| is_end_line(l)).cloned()
+    }
+
+    /// Replays `lines` against `trace` as a run that writes them in their order would: the
+    /// host's end lines when `pending` asks for them, the others as they come.
+    fn replay(trace: Vec<Line>, run: &[Line]) -> Result<(), String> {
+        let mut cursor = Cursor::new(trace);
+        let mut run: std::collections::VecDeque<Line> = run.iter().cloned().collect();
+        while let Some(line) = run.front().cloned() {
+            if let Some(host) = end_line(&cursor) {
+                cursor.push(&host)?;
+                let k = run.iter().position(|l| *l == host).unwrap();
+                run.remove(k);
+                continue;
+            }
+            cursor.push(&line)?;
+            run.pop_front();
+        }
+        cursor.finish()
+    }
+
+    #[test]
+    fn the_trace_replays_as_recorded() {
+        let lines = trace();
+        replay(lines.clone(), &lines).unwrap();
+    }
+
+    #[test]
+    fn independent_host_lines_may_move() {
+        let lines = trace();
+        // The host's lines on `#future-1`, below the guest's delivery of `#stream-1`.
+        let mut moved = lines.clone();
+        let future: Vec<Line> = moved
+            .iter()
+            .filter(|l| l.side == Side::Host("#future-1".into()))
+            .cloned()
+            .collect();
+        moved.retain(|l| l.side != Side::Host("#future-1".into()));
+        let at = find(&moved, "\"StreamWrite\"") + 1;
+        for (k, l) in future.into_iter().enumerate() {
+            moved.insert(at + k, l);
+        }
+        assert_ne!(moved, lines);
+        // The trace as recorded, against a run in the moved order, and the other way.
+        replay(lines.clone(), &moved).unwrap();
+        replay(moved.clone(), &lines).unwrap();
+    }
+
+    #[test]
+    fn the_replay_defers_a_host_line_until_the_guest_needs_it() {
+        let lines = trace();
+        let mut cursor = Cursor::new(lines.clone());
+        let delivery = find(&lines, "\"StreamWrite\"");
+        for line in &lines[..delivery] {
+            if matches!(line.side, Side::Guest(_)) || matches!(line.event, Event::ExportRet(_)) {
+                // The host lines the guest's next line needs come first.
+                while let Some(host) = end_line(&cursor) {
+                    cursor.push(&host).unwrap();
+                }
+                cursor.push(line).unwrap();
+            }
+        }
+        // Before the guest's delivery of `#stream-1`, only `#stream-1`'s lines are done.
+        while let Some(host) = end_line(&cursor) {
+            assert_eq!(host.side, Side::Host("#stream-1".into()));
+            cursor.push(&host).unwrap();
+        }
+        assert!(
+            cursor
+                .next_of(&Side::Host("#future-1".into()))
+                .is_some_and(|l| matches!(l.event, Event::HostRead(_)))
+        );
+    }
+
+    #[test]
+    fn a_host_drop_waits_for_the_return_before_it() {
+        let lines = parse(
+            r##"{"side":{"Guest":"#task-1"},"Export":{"method":"m.make","args":[]}}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Exit"}
+{"side":{"Host":"#task-1"},"ExportRet":{"ret":"#x-1"}}
+{"side":{"Guest":"#task-2"},"HostDrop":"#x-1"}
+"##,
+        );
+        let mut cursor = Cursor::new(lines.clone());
+        cursor.push(&lines[0]).unwrap();
+        cursor.push(&lines[1]).unwrap();
+        // The drop is the guest's next line, but the host has its resource only once the
+        // export returned: `pending` gives the return, for the exports proxy to report.
+        assert_eq!(cursor.next(), Some(&lines[3]));
+        assert_eq!(cursor.pending(), Some(&lines[2]));
+        assert!(cursor.push(&lines[3]).unwrap_err().contains("before it"));
+        cursor.push(&lines[2]).unwrap();
+        assert_eq!(cursor.pending(), None);
+        cursor.push(&lines[3]).unwrap();
+        cursor.finish().unwrap();
+    }
+
+    #[test]
+    fn an_end_the_return_hands_over_waits_for_it() {
+        let lines = parse(
+            r##"{"side":{"Guest":"#task-1"},"Export":{"method":"m.produce","args":[]}}
+{"side":{"Guest":"#task-1"},"Write":{"end":"@0:2","len":6,"result":"Blocked"}}
+{"side":{"Host":"#task-1"},"with":["#stream-1"],"ExportRet":{"ret":"#stream-1"}}
+{"side":{"Host":"#stream-1"},"HostRead":{"capacity":64}}
+{"side":{"Guest":"#task-1"},"with":["#stream-1"],"WaitableSetWait":{"source":"@0:2","event":{"StreamWrite":{"count":6,"result":"Completed"}}}}
+"##,
+        );
+        let mut cursor = Cursor::new(lines.clone());
+        cursor.push(&lines[0]).unwrap();
+        cursor.push(&lines[1]).unwrap();
+        // The wait follows from the host's read, which follows from the return that gave the
+        // host its end: the replay waits for the exports proxy to report the return first.
+        assert_eq!(cursor.pending(), Some(&lines[2]));
+        assert!(cursor.push(&lines[3]).unwrap_err().contains("before it"));
+        cursor.push(&lines[2]).unwrap();
+        assert_eq!(cursor.pending(), Some(&lines[3]));
+        cursor.push(&lines[3]).unwrap();
+        cursor.push(&lines[4]).unwrap();
+        cursor.finish().unwrap();
+    }
+
+    #[test]
+    fn a_delivery_before_what_it_follows_from_fails() {
+        let lines = trace();
+        let mut swapped = lines.clone();
+        let delivery = find(&swapped, "\"StreamWrite\"");
+        let done = find(&swapped, "\"HostDone\":{\"count\":33");
+        let line = swapped.remove(delivery);
+        swapped.insert(done, line);
+        let mut cursor = Cursor::new(swapped);
+        let mut err = None;
+        for line in &lines {
+            if let Err(e) = cursor.push(line) {
+                err = Some(e);
+                break;
+            }
+        }
+        let err = err.expect("the swapped trace replays");
+        assert!(
+            err.contains("before it") || err.contains("but the run has"),
+            "{err}"
+        );
+    }
+}

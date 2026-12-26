@@ -22,14 +22,26 @@ pub fn strip_wrapped(name: &str) -> Option<&str> {
 
 pub const DEBUG: &str = "proxy:util/debug";
 pub const DIALOG: &str = "proxy:util/dialog";
-/// Γ: the bundled recorder's, or without one the gamma component's.
+/// Γ: the recorder's, or in a dialog the gamma component's.
 pub const GAMMA: &str = "proxy:util/gamma";
-/// How the generated components exchange resources.
+/// How the generated components exchange resources and ends.
 pub const CONVERSION: &str = "proxy:conversion/conversion";
+/// The hooks a rewritten P3 guest imports from the imports component.
+pub const HOOKS: &str = "proxy:abi/hooks";
+/// What the exports component imports from the imports component's runtime: in a record, to
+/// report the host's calls and drops, and in a replay, to make the trace's.
+pub const EXPORT_RECORD: &str = "proxy:recorder/export-record@0.1.0";
+pub const EXPORT_REPLAY: &str = "proxy:recorder/export-replay@0.1.0";
+/// The types of the trace and of Γ. Only types, so no component exports them: the generated
+/// components' and the recorder's imports of them stay the composition's, which the host meets
+/// with nothing (Wasmtime checks no type of an instance import).
+pub const TRACE_TYPES: &str = "proxy:recorder/types@0.1.0";
+pub const GAMMA_TYPES: &str = "proxy:util/gamma-types";
+
 /// Whether the main component's import `name` is one of the tool's interfaces, which are linked
 /// as they are, not virtualized.
 pub fn is_tool_interface(name: &str) -> bool {
-    name.starts_with("proxy:util/")
+    name.starts_with("proxy:util/") || name == HOOKS
 }
 
 /// Names of the interfaces in a world's imports or exports.

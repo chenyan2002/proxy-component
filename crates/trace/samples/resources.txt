@@ -1,0 +1,44 @@
+1 [] #task-1: new test:guest/api/session@0.1.0("a")
+2 [1] #task-1: #subtask-1 = new test:host/types/counter@0.1.0(1)
+3 [2] #task-1: #subtask-1 -> #counter-1
+4 [3] #task-1: #subtask-2 = new test:host/types/counter@0.1.0(2)
+5 [4] #task-1: #subtask-2 -> #counter-2
+6 [5] #task-1: #subtask-3 = test:host/types/counter@0.1.0.merge(#borrow-counter-1, #counter-2)
+7 [6] #task-1: #subtask-3 -> #counter-3
+8 [7] #task-1: drop #counter-1
+9 [] host #task-1: #session-1
+10 [8] #task-2: test:guest/api@0.1.0.begin(#counter-4)
+11 [10] #task-2: #subtask-4 = test:host/types/counter@0.1.0.add(#borrow-counter-4, 1)
+12 [11] #task-2: #subtask-4 -> ()
+13 [] host #task-2: #session-2
+14 [12] #task-3: test:guest/api/session@0.1.0.name(#borrow-session-2)
+15 [] host #task-3: "begun"
+16 [14] #task-4: test:guest/api@0.1.0.peek(#borrow-session-2)
+17 [] host #task-4: "begun"
+18 [16] #task-5: new test:guest/api/session@0.1.0("c")
+19 [18] #task-5: #subtask-5 = new test:host/types/counter@0.1.0(1)
+20 [19] #task-5: #subtask-5 -> #counter-5
+21 [20] #task-5: #subtask-6 = new test:host/types/counter@0.1.0(2)
+22 [21] #task-5: #subtask-6 -> #counter-6
+23 [22] #task-5: #subtask-7 = test:host/types/counter@0.1.0.merge(#borrow-counter-5, #counter-6)
+24 [23] #task-5: #subtask-7 -> #counter-7
+25 [24] #task-5: drop #counter-5
+26 [] host #task-5: #session-3
+27 [25] #task-6: test:guest/api@0.1.0.end(#session-3)
+28 [27] #task-6: #subtask-8 = test:log/sink@0.1.0.write("drop session c")
+29 [28] #task-6: #subtask-8 -> ()
+30 [29] #task-6: drop #counter-7
+31 [] host #task-6: "c"
+32 [30] #task-7: new test:guest/tally/counter@0.1.0(3)
+33 [] host #task-7: #counter-8
+34 [32] #task-8: test:guest/tally/counter@0.1.0.get(#borrow-counter-8)
+35 [] host #task-8: 3
+36 [9 13 15 17 26 31 33 34 35] #task-9: drop #counter-8
+37 [9 13 15 17 26 31 33 35 36] #task-10: drop #session-1
+38 [37] #task-10: #subtask-9 = test:log/sink@0.1.0.write("drop session a")
+39 [38] #task-10: #subtask-9 -> ()
+40 [39] #task-10: drop #counter-3
+41 [9 13 15 17 26 31 33 35 40] #task-11: drop #session-2
+42 [41] #task-11: #subtask-10 = test:log/sink@0.1.0.write("drop session begun")
+43 [42] #task-11: #subtask-10 -> ()
+44 [43] #task-11: drop #counter-4

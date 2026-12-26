@@ -1,0 +1,9 @@
+export call: m.run(1)
+{"ThreadYield":null}
+{"side":"Guest","ThreadYield":null}
+{"side":{"Guest":"#task-1","Host":"#task-1"},"ThreadYield":null}
+{"side":{"Guest":"#task-1"}}
+{"side":{"Guest":"#task-1"},"NoSuchEvent":null}
+{"side":{"Guest":"#task-1"},"ThreadYield":null}
+
+{"side":{"Guest":"#task-1"},"ThreadYield":null,"no_such_field":1}
