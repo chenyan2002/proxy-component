@@ -29,7 +29,10 @@ macro_rules! sources {
 const RUNTIME_CRATES: &[Crate] = &[
     (
         "abi-proxy",
-        r#"[dependencies]
+        r#"[features]
+in-process = []
+
+[dependencies]
 futures-channel = "0.3"
 gamma = { path = "../gamma" }
 trace = { path = "../trace" }

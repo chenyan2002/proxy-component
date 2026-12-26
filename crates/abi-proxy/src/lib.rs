@@ -60,6 +60,10 @@ mod abi;
 pub mod component;
 mod hooks;
 mod label;
+#[cfg(feature = "in-process")]
+mod local;
+#[cfg(feature = "in-process")]
+pub use local::LocalGamma;
 mod record;
 mod replay;
 
@@ -228,6 +232,11 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
 
     pub fn ctx(&self) -> &C {
         &self.ctx
+    }
+
+    /// Access the same context when binding values at the WIT boundary.
+    pub fn ctx_mut(&mut self) -> &mut C {
+        &mut self.ctx
     }
 
     pub fn mode_mut(&mut self) -> &mut M {

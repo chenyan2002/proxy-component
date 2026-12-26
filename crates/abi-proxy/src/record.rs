@@ -68,6 +68,18 @@ impl<C: Context, W: Writer> Mode<C> for Record<W> {
 }
 
 impl<C: Context, W: Writer> Runtime<C, Record<W>> {
+    /// Check the end of a recording. A lift can exit before its caller
+    /// reports the export result, or return a result while still running.
+    pub fn finish(&self) -> Result<(), Error> {
+        if !self.exported.is_empty() || self.ctx.has_task() {
+            fail!("unfinished export task");
+        }
+        if !self.calls.is_empty() {
+            fail!("unfinished call");
+        }
+        Ok(())
+    }
+
     // The imports proxy, which forwards the guest's calls to the host.
 
     /// The imports proxy gets a call of `method`, to forward to the host. Returns the subtask's

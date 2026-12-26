@@ -4,9 +4,20 @@ version = "0.1.0"
 edition = "2024"
 description = "The proxy runtime of the thin P3 ABI layer: hooks and forwarded calls to a trace"
 
+[features]
+default = ["in-process"]
+# Enable LocalGamma when the runtime owns Γ directly, as in Component UI and
+# the integration tests. Generated proxies leave this disabled because they
+# access Γ through the recorder component over WIT.
+in-process = ["gamma/logic"]
+
+[[test]]
+name = "run"
+required-features = ["in-process"]
+
 [dependencies]
 futures-channel = "0.3"
-# Only the types: Γ and the cursor run in the recorder component.
+# Generated proxies only need the types from gamma and trace.
 gamma = { path = "../gamma", default-features = false }
 trace = { path = "../trace", default-features = false }
 wit-bindgen.workspace = true

@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 mod cursor;
 mod display;
 #[cfg(feature = "logic")]
-pub use cursor::Cursor;
+pub use cursor::{Cursor, predecessors};
 #[cfg(all(test, feature = "logic"))]
 mod samples;
 

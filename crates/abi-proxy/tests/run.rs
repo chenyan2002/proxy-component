@@ -4,12 +4,12 @@
 //! answer from the trace.
 use abi_instrument::{INTERFACE, instrument};
 use abi_proxy::{
-    Context, Error, Export, ExportEvent, Mode, Op, Reader, Record, Replay, Runtime, Site, Times,
+    Error, Export, ExportEvent, LocalGamma, Mode, Op, Reader, Record, Replay, Runtime, Site, Times,
     Writer,
 };
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
-use gamma::{EndKind, Gamma, Kind, Location, Slot};
+use gamma::Gamma;
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -22,52 +22,11 @@ use wasmtime::{Config, Engine, Result, Store};
 const OVERLAP: &str = include_str!("fixtures/overlap.wat");
 const CALL: &str = include_str!("../../abi-instrument/tests/fixtures/call.wat");
 
-/// Γ in-process.
-struct LocalGamma(Gamma);
-
 /// A record's trace in-process: the lines written so far.
 struct Lines(Vec<Line>);
 
 /// A replay's trace in-process.
 struct Trace(Cursor);
-
-fn gamma_err(e: gamma::Error) -> Error {
-    Error(e.to_string())
-}
-
-impl Context for LocalGamma {
-    fn open(
-        &mut self,
-        kind: Kind,
-        label: Option<&str>,
-        task: Option<&str>,
-    ) -> Result<String, Error> {
-        self.0.open(kind, label, task).map_err(gamma_err)
-    }
-    fn attach(&mut self, label: &str, kind: Kind, location: Location) -> Result<(), Error> {
-        self.0.attach(label, &kind, location).map_err(gamma_err)
-    }
-    fn close(&mut self, label: &str, kind: Kind) -> Result<(), Error> {
-        self.0.close(label, &kind).map(drop).map_err(gamma_err)
-    }
-    fn label_of(&self, kind: Kind, location: Location) -> Option<String> {
-        self.0.label_of(&kind, location).map(str::to_string)
-    }
-    fn ends_in_guest(&self, kind: Kind, end: EndKind) -> Vec<String> {
-        let labels = self.0.ends_in_guest(&kind, end);
-        labels.into_iter().map(str::to_string).collect()
-    }
-    fn end_scope(&mut self, task: &str) {
-        self.0.end_lends(task)
-    }
-    fn running(&self, slot: Slot) -> Option<(String, Option<String>)> {
-        let (task, thread) = self.0.running(slot)?;
-        Some((task.to_string(), thread.map(str::to_string)))
-    }
-    fn has_task(&self) -> bool {
-        self.0.bindings().any(|(_, b)| b.kind == Kind::Task)
-    }
-}
 
 impl Writer for Lines {
     fn write(&mut self, line: Line) {

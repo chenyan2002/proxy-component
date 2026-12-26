@@ -55,27 +55,35 @@ fn is_end_line(line: &Line) -> bool {
     matches!(line.side, Side::Host(_)) && !matches!(line.event, Event::ExportRet(_))
 }
 
+/// Direct predecessors of each observation, indexed from zero. This is the
+/// same graph used by the replay cursor. Callers can inspect it without
+/// cloning the observations or creating a replay.
+pub fn predecessors(lines: &[Line]) -> Vec<Vec<usize>> {
+    let mut last: HashMap<Chain, usize> = HashMap::new();
+    let mut returns = vec![];
+    let mut preds = Vec::with_capacity(lines.len());
+    for (i, line) in lines.iter().enumerate() {
+        let mut p: Vec<usize> = vec![];
+        for chain in chains(line) {
+            if let Some(j) = last.insert(chain, i)
+                && !p.contains(&j)
+            {
+                p.push(j);
+            }
+        }
+        match line.event {
+            Event::ExportRet(_) => returns.push(i),
+            Event::HostDrop(Some(_)) => p.extend(&returns),
+            _ => {}
+        }
+        preds.push(p);
+    }
+    preds
+}
+
 impl Cursor {
     pub fn new(lines: Vec<Line>) -> Self {
-        let mut last: HashMap<Chain, usize> = HashMap::new();
-        let mut returns = vec![];
-        let mut preds = Vec::with_capacity(lines.len());
-        for (i, line) in lines.iter().enumerate() {
-            let mut p: Vec<usize> = vec![];
-            for chain in chains(line) {
-                if let Some(j) = last.insert(chain, i)
-                    && !p.contains(&j)
-                {
-                    p.push(j);
-                }
-            }
-            match line.event {
-                Event::ExportRet(_) => returns.push(i),
-                Event::HostDrop(Some(_)) => p.extend(&returns),
-                _ => {}
-            }
-            preds.push(p);
-        }
+        let preds = predecessors(&lines);
         let consumed = vec![false; lines.len()];
         Cursor {
             lines,
@@ -212,7 +220,11 @@ mod tests {
 
     fn trace() -> Vec<Line> {
         let lines = parse(TRACE);
-        assert_eq!(lines.len(), TRACE.lines().count(), "every line of TRACE parses");
+        assert_eq!(
+            lines.len(),
+            TRACE.lines().count(),
+            "every line of TRACE parses"
+        );
         lines
     }
 
@@ -364,6 +376,9 @@ mod tests {
             }
         }
         let err = err.expect("the swapped trace replays");
-        assert!(err.contains("before it") || err.contains("but the run has"), "{err}");
+        assert!(
+            err.contains("before it") || err.contains("but the run has"),
+            "{err}"
+        );
     }
 }
