@@ -535,19 +535,34 @@ impl Gamma {
         }
     }
 
-    /// Puts `end` of the stream or future `label`, at `kind`, in the guest: the end the guest
-    /// has of one a relay binds, which must be out of the guest. On an error, Γ is unchanged.
+    /// Moves a live end from outside the guest into the guest.
     pub fn attach_end(&mut self, label: &str, kind: &Kind, end: EndKind) -> Result<(), Error> {
+        self.move_end(label, kind, end, Place::Out, Place::Guest)
+    }
+
+    /// Moves a live end out of the guest without changing the label or its other end.
+    pub fn detach_end(&mut self, label: &str, kind: &Kind, end: EndKind) -> Result<(), Error> {
+        self.move_end(label, kind, end, Place::Guest, Place::Out)
+    }
+
+    fn move_end(
+        &mut self,
+        label: &str,
+        kind: &Kind,
+        end: EndKind,
+        from: Place,
+        to: Place,
+    ) -> Result<(), Error> {
         let ends = self.ends_mut(label, kind)?;
         let place = ends.get(end);
-        if place != Some(Place::Out) {
+        if place != Some(from) {
             return Err(Error::EndAt {
                 label: label.to_string(),
                 end,
                 place,
             });
         }
-        ends.set(end, Some(Place::Guest));
+        ends.set(end, Some(to));
         Ok(())
     }
 
@@ -1348,6 +1363,39 @@ mod tests {
         assert_eq!(g.drop_end(&s, EndKind::Writable), Ok(false));
         assert_eq!(g.drop_end(&s, EndKind::Readable), Ok(true));
         assert_eq!(g.bindings().count(), 0);
+    }
+
+    #[test]
+    fn an_end_can_leave_and_return_without_rebinding_the_pair() {
+        let mut g = Gamma::new();
+        for kind in [Kind::Stream, Kind::Future] {
+            let label = g.open(kind.clone(), None, None).unwrap();
+            let reader = EndKind::Readable;
+            let writer = EndKind::Writable;
+            g.attach_end(&label, &kind, reader).unwrap();
+            g.attach_end(&label, &kind, writer).unwrap();
+            g.detach_end(&label, &kind, reader).unwrap();
+            assert!(g.ends_in_guest(&kind, reader).is_empty());
+            assert_eq!(ends(&g, &label).readable, Some(Place::Out));
+            assert_eq!(ends(&g, &label).writable, Some(Place::Guest));
+            let before = ends(&g, &label);
+            assert!(matches!(
+                g.detach_end(&label, &kind, reader),
+                Err(Error::EndAt { .. })
+            ));
+            assert_eq!(ends(&g, &label), before);
+
+            g.attach_end(&label, &kind, reader).unwrap();
+            assert_eq!(g.drop_end(&label, reader), Ok(false));
+            assert!(matches!(
+                g.detach_end(&label, &kind, reader),
+                Err(Error::EndAt { place: None, .. })
+            ));
+            g.detach_end(&label, &kind, writer).unwrap();
+            assert_eq!(ends(&g, &label).readable, None);
+            assert_eq!(ends(&g, &label).writable, Some(Place::Out));
+            assert_eq!(g.drop_end(&label, writer), Ok(true));
+        }
     }
 
     #[test]

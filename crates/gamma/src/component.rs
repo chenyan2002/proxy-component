@@ -81,6 +81,16 @@ macro_rules! export_gamma {
                     }
                     $crate::with(|g| g.attach_end(&label, &kind, end)).map_err(|e| e.to_string())
                 }
+                fn detach_end(
+                    label: String,
+                    kind: $crate::Kind,
+                    end: $crate::EndKind,
+                ) -> Result<(), String> {
+                    if !kind.has_ends() {
+                        return Err(format!("a {} has no ends", kind.name()));
+                    }
+                    $crate::with(|g| g.detach_end(&label, &kind, end)).map_err(|e| e.to_string())
+                }
                 fn drop_end(label: String, end: $crate::EndKind) -> Result<bool, String> {
                     $crate::with(|g| g.drop_end(&label, end)).map_err(|e| e.to_string())
                 }

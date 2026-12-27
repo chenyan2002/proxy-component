@@ -110,6 +110,8 @@ interface gamma {
   /// Puts `end` of the stream or future `label`, at `kind`, in the guest: the end was out of
   /// it.
   attach-end: func(label: string, kind: kind, end: end-kind) -> result<_, string>;
+  /// Moves a live end out of the guest, keeping the pair and its other end unchanged.
+  detach-end: func(label: string, kind: kind, end: end-kind) -> result<_, string>;
   /// Drops `end` of the stream or future `label`, wherever it is: the host's, which the
   /// relay or the mock holds, or the guest's, once that sees it dropped. Returns whether it was the last, which consumes
   /// the label.
