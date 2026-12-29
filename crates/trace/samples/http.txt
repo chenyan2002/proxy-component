@@ -21,17 +21,17 @@
 21 [20] host #stream-1: done b"etch/<authority>/<path>\n"
 22 [] host #future-1: read 1
 23 [22] host #future-1: done [ok(none)]
-24 [23] host #future-1: drop
+24 [23] host #future-1: drop reader
 25 [21] host #stream-1: read 64
 26 [] host #future-2: write [ok]
 27 [26] host #future-2: done 0, dropped
-28 [27] host #future-2: drop
+28 [27] host #future-2: drop writer
 29 [16] #task-1: resume
 30 [29] #task-1: -> CallbackCode::Wait
 31 [25 30] #task-1: callback @0:4 write 88
 32 [31] #task-1: -> CallbackCode::Wait
 33 [31] host #stream-1: done [], dropped
-34 [33] host #stream-1: drop
+34 [33] host #stream-1: drop reader
 35 [24 32] #task-1: callback @0:6 write
 36 [35] #task-1: -> CallbackCode::Exit
 37 [36] #task-2: wasi:http/handler@0.3.2.handle(#request-2)
@@ -66,10 +66,10 @@
 66 [65] host #stream-2: read 64
 67 [] host #future-3: read 1
 68 [67] host #future-3: done [ok(none)]
-69 [68] host #future-3: drop
+69 [68] host #future-3: drop reader
 70 [] host #future-4: write [ok]
 71 [70] host #future-4: done 0, dropped
-72 [71] host #future-4: drop
+72 [71] host #future-4: drop writer
 73 [62] #task-2: resume
 74 [73] #task-2: -> CallbackCode::Wait
 75 [54 69 74] #task-2: callback @0:2 write
@@ -77,7 +77,7 @@
 77 [66 76] #task-2: callback @0:1 write 31
 78 [77] #task-2: -> CallbackCode::Exit
 79 [77] host #stream-2: done [], dropped
-80 [79] host #stream-2: drop
+80 [79] host #stream-2: drop reader
 81 [78] #task-3: wasi:http/handler@0.3.2.handle(#request-3)
 82 [81] #task-3: #subtask-14 = wasi:http/types/request@0.3.2.get-method(#borrow-request-3)
 83 [82] #task-3: #subtask-14 -> get
@@ -105,11 +105,11 @@
 105 [104] host #stream-3: done b"93579000\n"
 106 [] host #future-5: read 1
 107 [106] host #future-5: done [ok(none)]
-108 [107] host #future-5: drop
+108 [107] host #future-5: drop reader
 109 [105] host #stream-3: read 64
 110 [] host #future-6: write [ok]
 111 [110] host #future-6: done 0, dropped
-112 [111] host #future-6: drop
+112 [111] host #future-6: drop writer
 113 [100] #task-3: resume
 114 [113] #task-3: -> CallbackCode::Wait
 115 [92 108 114] #task-3: callback @0:5 write
@@ -117,4 +117,4 @@
 117 [109 116] #task-3: callback @0:3 write 73
 118 [117] #task-3: -> CallbackCode::Exit
 119 [117] host #stream-3: done [], dropped
-120 [119] host #stream-3: drop
+120 [119] host #stream-3: drop reader

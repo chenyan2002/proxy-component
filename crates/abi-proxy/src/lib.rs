@@ -400,7 +400,7 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
         }
         let task: Task = label::open(&mut self.ctx, label, None)?;
         let at = At::task(Some(task.clone()));
-        self.push(&at, Event::HostDrop(Some(handle)))?;
+        self.push(&at, Event::HostDrop(handle))?;
         self.dropping = Some(task);
         Ok(())
     }

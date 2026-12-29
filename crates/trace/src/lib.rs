@@ -173,7 +173,7 @@ mod tests {
 {"side":{"Host":"#stream-1"},"HostWrite":{"items":"[1, 2]"}}
 {"side":{"Host":"#stream-2"},"HostRead":{"capacity":64}}
 {"side":{"Host":"#stream-2"},"HostDone":{"count":2,"items":"[1, 2]","result":"Dropped"}}
-{"side":{"Host":"#stream-2"},"HostDrop":null}
+{"side":{"Host":"#stream-2"},"HostReadableDrop":null}
 {"side":{"Guest":"#task-1"},"with":["#stream-1","#stream-3"],"Read":{"end":"@0:3","len":64,"result":"Blocked"}}
 {"side":{"Guest":"#task-1"},"Write":{"end":"@0:4","len":null,"result":{"Copied":{"count":0,"result":"Completed"}}}}
 {"side":{"Guest":"#task-1"},"CancelRead":{"end":"@0:3","result":{"Copied":{"count":2,"result":"Cancelled"}}}}
@@ -186,7 +186,7 @@ mod tests {
         assert_eq!(lines.len(), 24);
         assert_eq!(lines[9].host_object(), Some("#task-1"));
         assert_eq!(lines[10].thread(), Some("#task-2"));
-        assert_eq!(lines[16].event, Event::HostDrop(None));
+        assert_eq!(lines[16].event, Event::HostReadableDrop);
         assert_eq!(lines[4].event, Event::CallbackCode(CallbackCode::Wait));
         assert_eq!(lines[6].event.ready().unwrap().source, "#subtask-2");
         assert_eq!(

@@ -39,6 +39,10 @@ impl<T: StreamPayload + Item> StreamMock<T> {
 }
 
 impl<T: StreamPayload + Item> abi_proxy::MockEnd for StreamMock<T> {
+    fn readable(&self) -> bool {
+        self.end.guest_writes
+    }
+
     fn write(&mut self, items: &str) {
         let vt = T::VTABLE;
         let items = parse::<T>(items);

@@ -67,6 +67,8 @@ pub enum ExportEvent {
 /// imports proxy makes one for each end that crosses, and the trace's `host-*` lines drive it.
 /// `Send`, as the runtime is a store's data in a host's tests.
 pub trait MockEnd: Send {
+    /// True if this mock holds the readable end.
+    fn readable(&self) -> bool;
     /// Starts writing `items`, the trace's WAVE list.
     fn write(&mut self, items: &str);
     /// Starts reading up to `capacity` items.
@@ -348,11 +350,11 @@ impl<C: Context, R: Reader> Runtime<C, Replay<R>> {
             fail!("the trace has the host use {end}, which is no end the guest shares");
         };
         let event = match line.event {
-            Event::HostWrite(write) => {
+            Event::HostWrite(write) if !mock.readable() => {
                 mock.write(&write.items);
                 Event::HostWrite(write)
             }
-            Event::HostRead(read) => {
+            Event::HostRead(read) if mock.readable() => {
                 mock.read(read.capacity);
                 Event::HostRead(read)
             }
@@ -368,9 +370,13 @@ impl<C: Context, R: Reader> Runtime<C, Replay<R>> {
                     result: copy_result(result)?,
                 })
             }
-            Event::HostDrop(None) => {
+            Event::HostReadableDrop if mock.readable() => {
                 self.mode.mocks.remove(&end).unwrap().drop_end();
-                Event::HostDrop(None)
+                Event::HostReadableDrop
+            }
+            Event::HostWritableDrop if !mock.readable() => {
+                self.mode.mocks.remove(&end).unwrap().drop_end();
+                Event::HostWritableDrop
             }
             event => fail!(
                 "the trace has the host's end {end} do {}, which it can't",
@@ -419,7 +425,7 @@ impl<C: Context, R: Reader> Runtime<C, Replay<R>> {
                     expected_ret: ret.and_then(|r| r.ret),
                 }))
             }
-            Event::HostDrop(Some(handle)) => {
+            Event::HostDrop(handle) => {
                 self.drop_in(Some(&label), handle.clone())?;
                 Ok(ExportEvent::Drop(handle))
             }

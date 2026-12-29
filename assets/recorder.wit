@@ -83,10 +83,9 @@ interface types {
     %export(export-call),
     /// The export function returned to the host.
     export-ret(export-ret),
-    /// The host drops something. With a value, it is a guest resource, by its own handle value:
-    /// the line is a guest's, in the new task that runs the resource's destructor. With none, it
-    /// is the host's end of the stream or future that the line's `side` names.
-    host-drop(option<string>),
+    /// The host drops a guest resource by handle. The line belongs to the new guest task
+    /// that runs the resource's destructor.
+    host-drop(string),
     /// The guest calls an import function.
     ///
     /// With no `method`, hooks alone: a call between two instances of the guest, which
@@ -150,11 +149,16 @@ interface types {
     host-read(host-read),
     /// The host's write or read completed.
     host-done(host-done),
+    /// The host drops the readable end of the stream or future named by the line's side.
+    host-readable-drop,
+    /// The host drops the writable end of the stream or future named by the line's side.
+    host-writable-drop,
   }
   /// Whose a line is. A host's names the object it acts on: its end of a stream or future, for
-  /// `host-write`, `host-read`, `host-done` and an end's `host-drop`, or the task whose
-  /// `export-ret` it saw. A guest's names the thread it runs on: its task's label for the
-  /// task's implicit thread, e.g. `#task-1`, or a spawned thread's, e.g. `#thread-1`, whose
+  /// `host-write`, `host-read`, `host-done`, `host-readable-drop` and `host-writable-drop`,
+  /// or the task whose `export-ret` it saw. A guest's names the thread it runs on: its
+  /// task's label for the implicit thread, e.g. `#task-1`, or a spawned thread's label,
+  /// e.g. `#thread-1`, whose
   /// task is the one that spawned it (no record has these yet: `thread.new-indirect` is not
   /// supported). A guest's lines include the host's `export` and its `host-drop` of
   /// a guest resource, which start guest code: they are in the export's task, and in the task of

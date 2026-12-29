@@ -181,8 +181,13 @@ pub fn host_done<H: Host>(end: String, count: u32, items: Option<String>, result
 }
 
 /// The host drops its end `end`.
-pub fn host_end_drop<H: Host>(end: String) {
-    host_copy::<H>(end, Event::HostDrop(None))
+pub fn host_end_drop<H: Host>(end: String, readable: bool) {
+    let event = if readable {
+        Event::HostReadableDrop
+    } else {
+        Event::HostWritableDrop
+    };
+    host_copy::<H>(end, event)
 }
 
 fn host_copy<H: Host>(end: String, event: Event) {

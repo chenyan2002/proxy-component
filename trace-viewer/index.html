@@ -196,16 +196,16 @@ svg text.in{font:11px var(--ui);pointer-events:none}
 {"side":{"Host":"#stream-1"},"HostRead":{"capacity":64}}
 {"side":{"Host":"#future-1"},"HostRead":{"capacity":1}}
 {"side":{"Host":"#future-1"},"HostDone":{"count":1,"items":"[ok(none)]","result":"Completed"}}
-{"side":{"Host":"#future-1"},"HostDrop":null}
+{"side":{"Host":"#future-1"},"HostReadableDrop":null}
 {"side":{"Host":"#future-2"},"HostWrite":{"items":"[ok]"}}
 {"side":{"Host":"#future-2"},"HostDone":{"count":0,"items":null,"result":"Dropped"}}
-{"side":{"Host":"#future-2"},"HostDrop":null}
+{"side":{"Host":"#future-2"},"HostWritableDrop":null}
 {"side":{"Guest":"#task-1"},"Callback":null}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Wait"}
 {"side":{"Guest":"#task-1"},"with":["#stream-1"],"Callback":{"source":"@0:5","event":{"StreamWrite":{"count":33,"result":"Completed"}}}}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Wait"}
 {"side":{"Host":"#stream-1"},"HostDone":{"count":0,"items":"[]","result":"Dropped"}}
-{"side":{"Host":"#stream-1"},"HostDrop":null}
+{"side":{"Host":"#stream-1"},"HostReadableDrop":null}
 {"side":{"Guest":"#task-1"},"with":["#future-1"],"Callback":{"source":"@0:7","event":{"FutureWrite":"Completed"}}}
 </script>
 <script type="text/plain" id="ex-handler">
@@ -258,16 +258,16 @@ svg text.in{font:11px var(--ui);pointer-events:none}
 {"side":{"Host":"#stream-1"},"HostRead":{"capacity":64},"at":256262500,"overhead":90125}
 {"side":{"Host":"#future-1"},"HostRead":{"capacity":1},"at":256431958,"overhead":77791}
 {"side":{"Host":"#future-1"},"HostDone":{"count":1,"items":"[ok(none)]","result":"Completed"},"at":256578750,"overhead":88959}
-{"side":{"Host":"#future-1"},"HostDrop":null,"at":256712541,"overhead":87083}
+{"side":{"Host":"#future-1"},"HostReadableDrop":null,"at":256712541,"overhead":87083}
 {"side":{"Host":"#future-2"},"HostWrite":{"items":"[ok]"},"at":256929000,"overhead":73959}
 {"side":{"Host":"#future-2"},"HostDone":{"count":0,"items":null,"result":"Dropped"},"at":257029916,"overhead":98166}
-{"side":{"Host":"#future-2"},"HostDrop":null,"at":257085625,"overhead":47917}
+{"side":{"Host":"#future-2"},"HostWritableDrop":null,"at":257085625,"overhead":47917}
 {"side":{"Guest":"#task-1"},"Callback":null,"at":257144791,"overhead":33541}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Wait","at":257185000,"overhead":36334}
 {"side":{"Guest":"#task-1"},"with":["#stream-1"],"Callback":{"source":"@0:5","event":{"StreamWrite":{"count":33,"result":"Completed"}}},"at":257225583,"overhead":33958}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Wait","at":257278250,"overhead":35626}
 {"side":{"Host":"#stream-1"},"HostDone":{"count":0,"items":"[]","result":"Dropped"},"at":257316083,"overhead":28875}
-{"side":{"Host":"#stream-1"},"HostDrop":null,"at":257374458,"overhead":30709}
+{"side":{"Host":"#stream-1"},"HostReadableDrop":null,"at":257374458,"overhead":30709}
 {"side":{"Guest":"#task-1"},"with":["#future-1"],"Callback":{"source":"@0:7","event":{"FutureWrite":"Completed"}},"at":257421208,"overhead":32916}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Exit","at":257464958,"overhead":32041}
 </script>
@@ -310,7 +310,9 @@ const TraceModel = (() => {
       const host = typeof o.side.Host === 'string', guest = typeof o.side.Guest === 'string';
       // As the crate, it skips a line with no event it knows, and ignores a field it doesn't.
       const kind = Object.keys(o).find(k => Object.hasOwn(EVENTS, k));
-      if (host === guest || !kind) { skipped++; return; }
+      if (host === guest || !kind ||
+          (kind === 'HostDrop' && (!guest || typeof o[kind] !== 'string')) ||
+          (isEndDrop(kind) && (!host || o[kind] !== null))) { skipped++; return; }
       lines.push({
         i: lines.length, src: n + 1,
         side: host ? 'host' : 'guest',
@@ -348,7 +350,9 @@ const TraceModel = (() => {
   const EVENTS = {
     Export: d => call(d.method, d.args),
     ExportRet: d => ret(d.ret),
-    HostDrop: d => d == null ? 'drop' : `drop ${d}`,
+    HostDrop: d => `drop ${d}`,
+    HostReadableDrop: () => 'drop reader',
+    HostWritableDrop: () => 'drop writer',
     Call: d => `${d.subtask} = ${call(d.method == null ? '<internal>' : d.method, d.args)}`,
     Ret: d => `${d.subtask} -> ${ret(d.ret)}`,
     GuestDrop: d => `drop ${d}`,
@@ -379,7 +383,8 @@ const TraceModel = (() => {
     (l.kind === 'WaitableSetWait' || l.kind === 'WaitableSetPoll' || (l.kind === 'Callback' && ready(l)));
   const isControl = l => l.kind === 'CallbackCode' || l.kind === 'ThreadYield' ||
     ((l.kind === 'Callback' || l.kind === 'WaitableSetPoll') && !ready(l));
-  const isAction = l => l.kind === 'HostRead' || l.kind === 'HostWrite' || l.kind === 'HostDrop';
+  const isEndDrop = kind => kind === 'HostReadableDrop' || kind === 'HostWritableDrop';
+  const isAction = l => l.kind === 'HostRead' || l.kind === 'HostWrite' || isEndDrop(l.kind);
 
   // What a line says of a copy on the guest's end: blocked, or the count and how it ended.
   function outcome(l) {
@@ -416,7 +421,10 @@ const TraceModel = (() => {
       if (!dropped && !(o.count > 0) && !(one && o.result === 'Completed')) return;
       // One that did not block may have met what the host did at any time before.
       const start = c.blocked.length ? c.blocked[0] : 0;
-      const met = l.with.filter(w => (acts.get(w) || []).some(i => i >= start && (lines[i].kind === 'HostDrop') === dropped));
+      const peer = c.op === 'Read'
+        ? (dropped ? 'HostWritableDrop' : 'HostWrite')
+        : (dropped ? 'HostReadableDrop' : 'HostRead');
+      const met = l.with.filter(w => (acts.get(w) || []).some(i => i >= start && lines[i].kind === peer));
       if (!met.length) return;
       c.ends = meets[l.i] = met;
       for (const i of c.blocked) meets[i] = meets[i].filter(w => met.includes(w));
@@ -454,18 +462,21 @@ const TraceModel = (() => {
   // side's unrecorded drop, or by a cancel, is in flight until it is seen.
   function pairStates(o, lines, copies) {
     const acts = [], host = [];
-    let cur = null;
+    // A returned reader and its writer may both belong to the host.
+    const pending = new Map();
     for (const i of o.chain) {
       const l = lines[i];
       if (l.side !== 'host' || l.who !== o.label) continue;
       if (isAction(l)) acts.push(i);
       if (l.kind === 'HostRead' || l.kind === 'HostWrite') {
-        cur = { side: 'host', op: l.kind, start: i, done: null, seen: null, result: null, count: null, amb: false };
+        const cur = { side: 'host', op: l.kind, start: i, done: null, seen: null, result: null, count: null, amb: false };
         host.push(cur);
-      } else if (cur) {
-        cur.seen = i;
-        if (l.kind === 'HostDone' && l.data) { cur.result = l.data.result; cur.count = l.data.count; }
-        cur = null;
+        pending.set(l.kind, cur);
+      } else if (l.kind === 'HostDone' && l.data) {
+        const op = l.data.items == null ? 'HostWrite' : 'HostRead';
+        const cur = pending.get(op);
+        if (cur) Object.assign(cur, { seen: i, result: l.data.result, count: l.data.count });
+        pending.delete(op);
       }
     }
     let prevSeen = -1;
@@ -474,7 +485,10 @@ const TraceModel = (() => {
       if (c.seen != null) prevSeen = c.seen;
       let done = null;
       if (c.start === c.seen) done = c.start;
-      else if (c.result !== 'Cancelled') done = acts.find(a => a > after && a < before);
+      else if (c.result !== 'Cancelled') {
+        const peer = c.op === 'Read' ? ['HostWrite', 'HostWritableDrop'] : ['HostRead', 'HostReadableDrop'];
+        done = acts.find(a => a > after && a < before && peer.includes(lines[a].kind));
+      }
       return Object.assign({}, c, { done: done === undefined ? null : done, amb: c.ends.length > 1 });
     });
     for (const h of host) {
@@ -853,7 +867,7 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
   const SHORT = {
     Export: 'Export', Call: 'Call', Ret: 'Ret', GuestDrop: 'Drop', WaitableSetWait: 'Wait', WaitableSetPoll: 'Poll',
     ThreadYield: 'Yield', Read: 'Read', Write: 'Write', CancelRead: 'CxlRd', CancelWrite: 'CxlWr', SubtaskCancel: 'CxlSub',
-    Callback: 'Cb', HostWrite: 'HWrite', HostRead: 'HRead', HostDone: 'HDone', HostDrop: 'HDrop', ExportRet: 'ExpRet',
+    Callback: 'Cb', HostWrite: 'HWrite', HostRead: 'HRead', HostDone: 'HDone', HostDrop: 'HDrop', HostReadableDrop: 'DropR', HostWritableDrop: 'DropW', ExportRet: 'ExpRet',
   };
   const short = l => l.kind === 'CallbackCode' ? '→' + l.data : (SHORT[l.kind] || l.kind.slice(0, 6));
   const ns = t => t >= 1e9 ? (t / 1e9).toFixed(2) + ' s' : t >= 1e6 ? (t / 1e6).toFixed(2) + ' ms' : t >= 1e3 ? (t / 1e3).toFixed(1) + ' µs' : t + ' ns';
@@ -898,7 +912,7 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
     }
     if (l.kind === 'HostRead' || l.kind === 'HostWrite') return sq('h-fill');
     if (l.kind === 'HostDone') return ci('h-out', 4.5);
-    if (l.kind === 'HostDrop') return `<path d="M${x - 4.5} ${y - 4.5}L${x + 4.5} ${y + 4.5}M${x + 4.5} ${y - 4.5}L${x - 4.5} ${y + 4.5}" class="h-x"/>`;
+    if (l.kind === 'HostReadableDrop' || l.kind === 'HostWritableDrop') return `<path d="M${x - 4.5} ${y - 4.5}L${x + 4.5} ${y + 4.5}M${x + 4.5} ${y - 4.5}L${x - 4.5} ${y + 4.5}" class="h-x"/>`;
     if (l.kind === 'ExportRet') return di('h-out');
     return ci('h-fill');
   }
@@ -923,7 +937,7 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
       [bar('span'), 'call open', subtasks.length], [bar('span late'), 'result ready, guest not there yet', state.layout === 'time' && subtasks.some(s => s.late)],
     ]) + row('Host', [
       [sample(h('HostRead')), 'read or write', has('host', 'HostRead', 'HostWrite')], [sample(h('HostDone')), 'read or write done', has('host', 'HostDone')],
-      [sample(h('HostDrop')), 'drop', has('host', 'HostDrop')], [sample(h('ExportRet')), 'export returned', has('host', 'ExportRet')],
+      [sample(h('HostReadableDrop')), 'drop', has('host', 'HostReadableDrop', 'HostWritableDrop')], [sample(h('ExportRet')), 'export returned', has('host', 'ExportRet')],
     ]) + row('Streams', [
       [sw('st guest'), 'guest waits for the host', states.some(s => s.state === 'flight' && s.side === 'guest')], [sw('st host'), 'host waits for the guest', states.some(s => s.state === 'flight' && s.side === 'host')],
       [sw('st done'), 'done, not seen by that side yet', states.some(s => s.state === 'done')],

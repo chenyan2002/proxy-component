@@ -49,7 +49,7 @@ pub(crate) enum Note {
         result: u32,
     },
     /// It drops its end.
-    Drop { end: String },
+    Drop { end: String, readable: bool },
 }
 
 /// What a relay does, one step at a time.
@@ -143,7 +143,10 @@ impl Side {
     }
     /// The relay drops its end of the guest's stream or future.
     fn relay_drops(&self) {
-        self.note(|end| Note::Drop { end });
+        self.note(|end| Note::Drop {
+            end,
+            readable: self.from_guest,
+        });
         dropped(&self.label, host_end(self.from_guest));
     }
 }

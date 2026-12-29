@@ -150,13 +150,14 @@ test-p3-stream:
 	grep -q '"Ret":{"subtask":"#subtask-1","ret":"#stream-1"' $(P3S_OUT)/trace.out
 	grep -q '{"side":{"Host":"#stream-1"},"HostWrite":{"items":"\[1, 2, 3\]"}' $(P3S_OUT)/trace.out
 	grep -q '"WaitableSetWait":{"source":"@0:1","event":{"StreamRead":{"count":3,"result":"Completed"}}}' $(P3S_OUT)/trace.out
-	grep -q '{"side":{"Host":"#stream-1"},"HostDrop":null' $(P3S_OUT)/trace.out
+	grep -q '{"side":{"Host":"#stream-1"},"HostWritableDrop":null' $(P3S_OUT)/trace.out
 	# The second stream's end gets the first one's handle
 	grep -q '{"side":{"Host":"#stream-2"},"HostWrite":{"items":"\[1, 2, 3\]"}' $(P3S_OUT)/trace.out
 	# A stream the guest makes and sends: its relay reads the guest's writes, then its drop
 	grep -q '"args":\["#stream-3"\]' $(P3S_OUT)/trace.out
 	grep -q '{"side":{"Host":"#stream-3"},"HostDone":{"count":4,"items":"\[1, 2, 3, 4\]","result":"Completed"}' $(P3S_OUT)/trace.out
 	grep -q '{"side":{"Host":"#stream-3"},"HostDone":{"count":0,"items":"\[\]","result":"Dropped"}' $(P3S_OUT)/trace.out
+	grep -q '{"side":{"Host":"#stream-3"},"HostReadableDrop":null' $(P3S_OUT)/trace.out
 	# The guest's own write, which blocks until the relay reads it, meets the stream it sent,
 	# the one stream whose writable end is in the guest
 	grep -q '{"side":{"Guest":"#task-2"},"with":\["#stream-3"\],"Write":{"end":"@0:2","len":4,"result":"Blocked"}' $(P3S_OUT)/trace.out
@@ -175,6 +176,9 @@ test-p3-stream:
 	grep -q '"CancelRead":{"end":"@0:2","result":{"Copied":{"count":3,"result":"Dropped"}}}' $(P3S_OUT)/trace.out
 	$(INSTRUMENT) -m replay $(P3S_OUT)/guest.wasm
 	$(REPLAY) < $(P3S_OUT)/trace.out
+	# Dropping the opposite end of the same pair is a different action.
+	sed 's/"HostWritableDrop"/"HostReadableDrop"/' $(P3S_OUT)/trace.out > $(P3S_OUT)/wrong-end.out
+	$(REPLAY_FAILS) $(P3S_OUT)/wrong-end -q 'HostReadableDrop'
 	# The host's writes are the guest's input ...
 	sed -e 's/{"side":{"Host":"#stream-1"},"HostWrite":{"items":"\[1, 2, 3\]"}/{"side":{"Host":"#stream-1"},"HostWrite":{"items":"[1, 2, 4]"}/' $(P3S_OUT)/trace.out > $(P3S_OUT)/write.out
 	$(REPLAY_FAILS) $(P3S_OUT)/write -qx 'expected 12, the guest sent 13'

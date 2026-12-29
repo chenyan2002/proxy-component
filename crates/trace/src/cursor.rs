@@ -73,7 +73,7 @@ pub fn predecessors(lines: &[Line]) -> Vec<Vec<usize>> {
         }
         match line.event {
             Event::ExportRet(_) => returns.push(i),
-            Event::HostDrop(Some(_)) => p.extend(&returns),
+            Event::HostDrop(_) => p.extend(&returns),
             _ => {}
         }
         preds.push(p);
@@ -194,6 +194,19 @@ impl Cursor {
 mod tests {
     use super::*;
 
+    #[test]
+    fn drops_distinguish_the_ends_on_one_chain() {
+        let reader = Line::host("#stream-1", Event::HostReadableDrop);
+        let writer = Line::host("#stream-1", Event::HostWritableDrop);
+        let lines = vec![writer.clone(), reader.clone()];
+        assert_eq!(predecessors(&lines), vec![vec![], vec![0]]);
+        let mut cursor = Cursor::new(lines);
+        assert!(cursor.push(&reader).is_err());
+        cursor.push(&writer).unwrap();
+        cursor.push(&reader).unwrap();
+        cursor.finish().unwrap();
+    }
+
     /// A task that writes a stream and a future the host reads, and gets their events at two
     /// waits. The record ran the host's lines on `#future-1` before the first wait, so both
     /// events were pending there.
@@ -207,13 +220,13 @@ mod tests {
 {"side":{"Host":"#stream-1"},"HostRead":{"capacity":64}}
 {"side":{"Host":"#future-1"},"HostRead":{"capacity":1}}
 {"side":{"Host":"#future-1"},"HostDone":{"count":1,"items":"[ok(none)]","result":"Completed"}}
-{"side":{"Host":"#future-1"},"HostDrop":null}
+{"side":{"Host":"#future-1"},"HostReadableDrop":null}
 {"side":{"Guest":"#task-1"},"Callback":null}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Wait"}
 {"side":{"Guest":"#task-1"},"with":["#stream-1"],"Callback":{"source":"@0:5","event":{"StreamWrite":{"count":33,"result":"Completed"}}}}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Wait"}
 {"side":{"Host":"#stream-1"},"HostDone":{"count":0,"items":"[]","result":"Dropped"}}
-{"side":{"Host":"#stream-1"},"HostDrop":null}
+{"side":{"Host":"#stream-1"},"HostReadableDrop":null}
 {"side":{"Guest":"#task-1"},"with":["#future-1"],"Callback":{"source":"@0:7","event":{"FutureWrite":"Completed"}}}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Exit"}
 "##;

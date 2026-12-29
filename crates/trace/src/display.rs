@@ -51,8 +51,9 @@ impl fmt::Display for Event {
         };
         match self {
             // As component-ui writes drops, e.g. `drop #x-1`
-            Event::HostDrop(Some(handle)) | Event::GuestDrop(handle) => write!(f, "drop {handle}"),
-            Event::HostDrop(None) => f.write_str("drop"),
+            Event::HostDrop(handle) | Event::GuestDrop(handle) => write!(f, "drop {handle}"),
+            Event::HostReadableDrop => f.write_str("drop reader"),
+            Event::HostWritableDrop => f.write_str("drop writer"),
             Event::Export(ExportCall { method, args }) => f.write_str(&display_call(method, args)),
             Event::Call(Call {
                 subtask,

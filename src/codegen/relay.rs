@@ -146,7 +146,7 @@ impl State {
                     relay::Note::Done { end, count, items, result } => {
                         c::host_done::<Io>(end, count, items, result)
                     }
-                    relay::Note::Drop { end } => c::host_end_drop::<Io>(end),
+                    relay::Note::Drop { end, readable } => c::host_end_drop::<Io>(end, readable),
                 }
             }
         }

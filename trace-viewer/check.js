@@ -21,9 +21,9 @@ function invariants(name, m) {
       check(s.to == null || col[s.from] < col[s.to], `${name}: ${o.label} ${s.side}:${s.state} ${s.from + 1}-${s.to + 1} runs forward in ${k}`);
   }
   for (const o of m.objects) {
-    for (const side of ['guest', 'host']) {
-      // An end has at most one copy in flight, so a side's states don't overlap.
-      const l = o.pair.states.filter(s => s.side === side && !s.amb).sort((a, b) => a.from - b.from);
+    for (const side of ['guest', 'HostRead', 'HostWrite']) {
+      // An end has at most one copy in flight. The host may hold both ends.
+      const l = o.pair.states.filter(s => (s.side === 'host' ? s.copy.op : s.side) === side && !s.amb).sort((a, b) => a.from - b.from);
       l.forEach((s, i) => check(!i || (l[i - 1].to != null && l[i - 1].to <= s.from), `${name}: ${o.label} ${side} states are apart at line ${s.from + 1}`));
     }
     // Only a host line, or the line that observes the copy, ends the guest's flight.
@@ -69,7 +69,8 @@ const h = (obj, kind, data = null) => ({ side: { Host: obj }, [kind]: data });
 const copy = (end, len, result) => ({ end, len, result });
 const copied = (count, result = 'Completed') => ({ Copied: { count, result } });
 const event = (source, kind, count, result = 'Completed') => ({ source, event: { [kind]: count == null ? result : { count, result } } });
-const done = (count, result = 'Completed') => ({ count, items: null, result });
+const done = (count, items = null) => ({ count, items, result: 'Completed' });
+const readDone = count => done(count, JSON.stringify(Array(count).fill(1)));
 const text = lines => lines.map(l => JSON.stringify(l)).join('\n');
 function states(name, trace, want) {
   const m = M.build(M.parse(trace).lines);
@@ -94,16 +95,29 @@ invariants('ex-timed', wait);
 check(slept.time === 252507875 && slept.late === 120584, `ex-timed: the host took ${slept.time}, the guest was ${slept.late} late`);
 check(wait.subtasks.every(s => (s.returnedAt == null) === (s.end === s.call + 1)), 'ex-timed: only the result the guest got late has times');
 check(wait.timing.gaps.find(g => g.line === slept.end).by === 'idle', 'ex-timed: the guest is idle in the wait');
+check(M.parse(text([h('#stream-1', 'HostDrop')])).skipped === 1, 'a resource drop needs a handle');
+states('host reader closes during a host write', text([
+  h('#stream-1', 'HostWrite', { items: '[1]' }),
+  h('#stream-1', 'HostReadableDrop'),
+  h('#stream-1', 'HostDone', { count: 0, items: null, result: 'Dropped' }),
+  h('#stream-1', 'HostWritableDrop'),
+]), { '#stream-1': 'host:flight 1-3' });
+states('both ends held by host', text([
+  h('#stream-1', 'HostRead', { capacity: 1 }),
+  h('#stream-1', 'HostWrite', { items: '[1]' }),
+  h('#stream-1', 'HostDone', done(1)),
+  h('#stream-1', 'HostDone', readDone(1)),
+]), { '#stream-1': 'host:flight 1-4 host:flight 2-3' });
 states('host first', text([
   h('#stream-1', 'HostRead', { capacity: 8 }),
   g('Write', copy('@0:1', 0, copied(0)), '#stream-1'), // copies nothing, so completes nothing
   g('Write', copy('@0:1', 4, copied(4)), '#stream-1'),
-  h('#stream-1', 'HostDone', done(4)),
+  h('#stream-1', 'HostDone', readDone(4)),
 ]), { '#stream-1': 'host:flight 1-3 host:done 3-4' });
 states('one guest write, two host reads', text([
   g('Write', copy('@0:1', 88, 'Blocked'), '#stream-1'),
-  h('#stream-1', 'HostRead', { capacity: 64 }), h('#stream-1', 'HostDone', done(64)),
-  h('#stream-1', 'HostRead', { capacity: 64 }), h('#stream-1', 'HostDone', done(24)),
+  h('#stream-1', 'HostRead', { capacity: 64 }), h('#stream-1', 'HostDone', readDone(64)),
+  h('#stream-1', 'HostRead', { capacity: 64 }), h('#stream-1', 'HostDone', readDone(24)),
   g('WaitableSetWait', event('@0:1', 'StreamWrite', 88), '#stream-1'),
 ]), { '#stream-1': 'guest:flight 1-2 guest:done 2-6 host:done 2-3 host:done 4-5' });
 states('cancels', text([
@@ -118,7 +132,7 @@ states('cancels', text([
 ]), { '#stream-1': 'guest:flight 1-2 guest:flight 3-4 guest:done 4-6 guest:flight 7-9 host:done 4-5' });
 states('host drop, and copies the trace never ends', text([
   g('Read', copy('@0:1', 8, 'Blocked'), '#stream-1'),
-  h('#stream-1', 'HostDrop'),
+  h('#stream-1', 'HostWritableDrop'),
   g('WaitableSetWait', event('@0:1', 'StreamRead', 0, 'Dropped'), '#stream-1'),
   g('Read', copy('@0:2', null, 'Blocked'), '#future-1'),
   g('Write', copy('@0:3', 1, 'Blocked'), '#stream-2'),
@@ -133,11 +147,11 @@ states('host drop, and copies the trace never ends', text([
 const early = states('written before the hand-over', text([
   g('Write', copy('@0:7', null, 'Blocked')),
   g('Call', { subtask: '#subtask-1', method: 'm.f', args: ['#future-1'] }),
-  h('#future-1', 'HostRead', { capacity: 1 }), h('#future-1', 'HostDone', done(1)),
+  h('#future-1', 'HostRead', { capacity: 1 }), h('#future-1', 'HostDone', readDone(1)),
   g('WaitableSetWait', event('@0:7', 'FutureWrite'), '#future-1'),
   g('Write', copy('@0:7', null, 'Blocked'), '#future-1'),
   g('Call', { subtask: '#subtask-2', method: 'm.f', args: ['#future-2'] }),
-  h('#future-2', 'HostRead', { capacity: 1 }), h('#future-2', 'HostDone', done(1)),
+  h('#future-2', 'HostRead', { capacity: 1 }), h('#future-2', 'HostDone', readDone(1)),
   g('WaitableSetWait', event('@0:7', 'FutureWrite'), '#future-1', '#future-2'),
 ]), {
   '#future-1': 'guest:flight 1-3 guest:done 3-5 host:done 3-4',
@@ -159,7 +173,7 @@ check(amb.findings.ambiguous.length === 4, 'four lines stay ambiguous');
 // The host wrote one end only before the first wait, so that is the end it was on.
 const one = states('two ends, one written', text([
   g('Read', copy('@0:1', 8, 'Blocked'), ...both), g('Read', copy('@0:2', 8, 'Blocked'), ...both),
-  h('#stream-2', 'HostDrop'), h('#stream-1', 'HostWrite', { items: '[1]' }),
+  h('#stream-2', 'HostWritableDrop'), h('#stream-1', 'HostWrite', { items: '[1]' }),
   g('WaitableSetWait', event('@0:1', 'StreamRead', 1), ...both), g('WaitableSetWait', event('@0:2', 'StreamRead', 0, 'Dropped'), ...both),
 ]), {
   '#stream-1': 'guest:flight 1-4 guest:done 4-5 host:done 4-end',
@@ -193,7 +207,7 @@ const timedLines = [
   T(100, g('Export', { method: 'm.run', args: [] })),
   T(110, g('Call', { subtask: '#subtask-1', method: 'm.f', args: [] })), { ...T(150, g('Ret', { subtask: '#subtask-1', ret: '1' })), overhead: 15 },
   { ...T(160, g('Call', { subtask: '#subtask-2', method: 'm.f', args: [] })), overhead: 4 }, T(170, g('Call', { subtask: '#subtask-3', method: 'm.f', args: [] })),
-  T(180, g('CallbackCode', 'Wait')), T(1000, h('#stream-1', 'HostDrop')),
+  T(180, g('CallbackCode', 'Wait')), T(1000, h('#stream-1', 'HostWritableDrop')),
   { ...T(1100, g('Callback', { source: '#subtask-2', event: { Subtask: { ret: '2' } } }), 165, 960), overhead: 50 },
   T(1130, g('SubtaskCancel', { subtask: '#subtask-3', result: { Returned: { ret: '3' } } }), 175, 470),
   T(1140, g('CallbackCode', 'Exit')), T(1150, h('#task-1', 'ExportRet', { ret: null })),

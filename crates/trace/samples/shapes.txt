@@ -14,7 +14,7 @@
 14 [] host #stream-1: write [1, 2]
 15 [] host #stream-2: read 64
 16 [15] host #stream-2: done [1, 2], dropped
-17 [16] host #stream-2: drop
+17 [16] host #stream-2: drop reader
 18 [13 14] #task-1: stream.read @0:3 64 -> blocked
 19 [18] #task-1: future.write @0:4 -> 0
 20 [19] #task-1: cancel-read @0:3 -> 2, cancelled

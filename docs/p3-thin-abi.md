@@ -282,7 +282,7 @@ becomes the label, and nothing else in the trace changes.
 | `ToValue`, `ValueTyped` | existing | A value's WAVE in the trace, and its type for parsing one. |
 | `Relate` (Synth, Check, Elab) | existing | Labels for every value that crosses, including a stream's items. An end's leaf is its relay's label. Elab (`Relate::elab`) makes a value the host sends from the trace's: a resource by Γ's rule, an end as a mock end's. |
 | `ToProxy` | existing | Record forwarding. For a stream or future end, it starts the relay thread (see [Recording](#recording)), recursively for ends in the items. |
-| `MockEnd` | new, one generic impl per kind | Replay's host end of a stream or future: does the trace's `HostWrite`, `HostRead`, `HostDone` and `HostDrop`. |
+| `MockEnd` | new, one generic impl per kind | Replay's host end of a stream or future: does the trace's `HostWrite`, `HostRead`, `HostDone`, `HostReadableDrop` and `HostWritableDrop`. |
 
 `MockEnd` is the runtime's trait (`abi_proxy::MockEnd`), implemented once per kind, in
 [`assets/mock_stream.rs`](../assets/mock_stream.rs) and
@@ -429,7 +429,7 @@ task ends when the drop returns.
 A line's `side` is `host(object) | guest(task)`:
 
 - **`Host`**, the host's line, names its object: the host's end of a stream or future, for
-  `HostWrite`, `HostRead`, `HostDone` and the end's `HostDrop`, or the task whose `ExportRet`
+  `HostWrite`, `HostRead`, `HostDone`, `HostReadableDrop` and `HostWritableDrop`, or the task whose `ExportRet`
   the host saw. `{"side":{"Host":"#stream-1"},"HostRead":{"capacity":64}}`.
 - **`Guest`**, the guest's line, names the thread it runs on: its task's label for the
   task's implicit thread, `{"side":{"Guest":"#task-1"},"ThreadYield":null}`, or a spawned
@@ -505,12 +505,15 @@ no proxy, so its `Ret` or its event has none.
   result (`Completed`, `Dropped` if the other end is gone, or
   `Cancelled`). Until the guest can name the end's pair, it cites the guest's handle,
   `@instance:handle` (see [Pair identity](#pair-identity)).
-- **The host's side of a stream names no task**: its object is the end. The
-  host starting a write of some items, a WAVE list, to the guest's end is `HostWrite`, a read of
-  some capacity from it `HostRead`, and its drop of its end `HostDrop`, with no payload. `HostDone` is a
-  completion the host saw: the count it wrote, or the items it read, and the copy result. In a
-  record the relay plays the host's end, in a replay the mock end, which does each line as
-  Rule 2 reaches it.
+- **The host's side of a stream or future names no task.** The object is the pair.
+  `HostWrite` offers a WAVE list of items and `HostRead` requests a capacity. `HostDone`
+  gives the count and copy result. A read also includes the items as a WAVE list,
+  even when empty. A write has `items: null`.
+  `HostReadableDrop` closes the reader and `HostWritableDrop` closes the writer.
+  Both have a null payload. The distinction matters when the guest returns a reader
+  to the host that holds its writer. Both ends share one object chain.
+  In the proxy, the relay records its end's actions and the mock replays them as
+  Rule 2 reaches them.
 - **Each built-in the guest calls is one line, named after it, with what it returned**,
   written when it returns:
   - `WaitableSetWait`: `waitable-set.wait` returned this event (a `ready`: its source and
@@ -587,7 +590,7 @@ lines, and a line that depends on a stream or future says so in `with`.
 - **`Guest`**: a line in the guest's chain, with the thread it runs on: its task's, for the
   implicit one.
 - **`Host`**: a line of the host's, with the one object it acts on: its end of a stream or
-  future (`HostWrite`, `HostRead`, `HostDone`, `HostDrop`), or the export call whose return it
+  future (`HostWrite`, `HostRead`, `HostDone`, `HostReadableDrop`, `HostWritableDrop`), or the export call whose return it
   saw (`ExportRet`). The event no longer repeats the object: `end` is gone from it.
 - **`with`**: the streams and futures the line depends on. Only a line with `with` is a join.
 
@@ -702,16 +705,16 @@ they presumably fell:
 {"side":{"Host":"#stream-1"},"HostRead":{"capacity":64}}
 {"side":{"Host":"#future-1"},"HostRead":{"capacity":1}}
 {"side":{"Host":"#future-1"},"HostDone":{"count":1,"items":"[ok(none)]","result":"Completed"}}
-{"side":{"Host":"#future-1"},"HostDrop":null}
+{"side":{"Host":"#future-1"},"HostReadableDrop":null}
 {"side":{"Host":"#future-2"},"HostWrite":{"items":"[ok]"}}
 {"side":{"Host":"#future-2"},"HostDone":{"count":0,"items":null,"result":"Dropped"}}
-{"side":{"Host":"#future-2"},"HostDrop":null}
+{"side":{"Host":"#future-2"},"HostWritableDrop":null}
 {"side":{"Guest":"#task-1"},"Callback":null}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Wait"}
 {"side":{"Guest":"#task-1"},"with":["#stream-1"],"Callback":{"source":"@0:5","event":{"StreamWrite":{"count":33,"result":"Completed"}}}}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Wait"}
 {"side":{"Host":"#stream-1"},"HostDone":{"count":0,"items":"[]","result":"Dropped"}}
-{"side":{"Host":"#stream-1"},"HostDrop":null}
+{"side":{"Host":"#stream-1"},"HostReadableDrop":null}
 {"side":{"Guest":"#task-1"},"with":["#future-1"],"Callback":{"source":"@0:7","event":{"FutureWrite":"Completed"}}}
 ```
 
@@ -720,9 +723,9 @@ One row per chain, and a vertical edge at each `with` (`Code:` is a `CallbackCod
 ```text
 guest      Write ─────── Write ─────── Code:Yield ─ Callback ─ Code:Wait ─ Callback ─ Code:Wait ───────────────────────── Callback
                │             │                                                 │                                              │
-#stream-1      ●─────────────│── HostRead ─ HostDone ─ HostRead ───────────────● ─ HostDone ─ HostDrop                        │
-#future-1                    ●── HostRead ─ HostDone ─ HostDrop ──────────────────────────────────────────────────────────────●
-#future-2                        HostWrite ─ HostDone ─ HostDrop
+#stream-1      ●─────────────│── HostRead ─ HostDone ─ HostRead ───────────────● ─ HostDone ─ HostReadableDrop                │
+#future-1                    ●── HostRead ─ HostDone ─ HostReadableDrop ──────────────────────────────────────────────────────●
+#future-2                        HostWrite ─ HostDone ─ HostWritableDrop
 #task-1                          ExportRet
 ```
 
@@ -1228,7 +1231,7 @@ removed, and are out of `make test` until they run on the runtime. With `--use-h
   recursive for ends in items, converting items that carry a resource, on the same raw
   operations as `MockEnd`, with the thread built-ins declared by hand until wit-bindgen's
   thread API is ready;
-- the host's lines (`HostWrite`, `HostRead`, `HostDone`, `HostDrop`) and the guest's
+- the host's lines (`HostWrite`, `HostRead`, `HostDone`, `HostReadableDrop`, `HostWritableDrop`) and the guest's
   lines of stream and future events;
 - replay's `MockEnd` (S5), Rule 2's relay case, and the checks of `HostDone`.
 
@@ -1348,9 +1351,9 @@ linear cursor.
   [Format](#format)). `ends-in-guest` and `with` are stopgaps until pair identities (see
   [Pair identity](#pair-identity)).
 - **c. `host`, and polls.** *Done.* `line` gets `host`: the end on `HostWrite`, `HostRead`,
-  `HostDone` and an end's `HostDrop`, the task on `ExportRet`, whose `task` goes. `end` leaves
-  the host's events, and an end's `HostDrop` has no payload, so `host-drop` takes an
-  `option<string>`. Each built-in the guest calls is one line named after it, written when it
+  `HostDone`, `HostReadableDrop` and `HostWritableDrop`, the task on `ExportRet`, whose
+  `task` goes. The two end drops have no payload. Only `HostDrop` takes a resource handle.
+  Each built-in the guest calls is one line named after it, written when it
   returns, with what it returned: `WaitableSetWait`, `WaitableSetPoll`, `ThreadYield`,
   `CallbackCode` (a lift's or callback's code, `Exit` included) and `Callback` replace `Wait`,
   `Poll`, `Yield`, `Resume` and `Ready`. The copies and cancels stay `Read`, `Write`,
@@ -1400,7 +1403,7 @@ linear cursor.
 - **g. No `HostDone` of a host write.** *Left out.* The idea: the guest's own lines already
   have the count of each copy (a `Read` that completed at once, or the event of one that
   blocked), so the host's `HostDone` of a write repeats it, and the mock could collect the
-  completion when it starts its next operation. `HostDrop` is not in question. It stays: a
+  completion when it starts its next operation. This leaves `HostWritableDrop` unchanged. It stays: a
   write's `HostDone` is the only line for a copy the guest never completes. When the guest drops
   its end unread, the host's write ends `Dropped`, and no guest line says so, since a drop of an
   end is not hooked (the `/wait` trace's `#future-2`). Without it the check of that drop goes,

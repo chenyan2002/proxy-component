@@ -36,6 +36,10 @@ impl<T: FuturePayload + Item> FutureMock<T> {
 }
 
 impl<T: FuturePayload + Item> abi_proxy::MockEnd for FutureMock<T> {
+    fn readable(&self) -> bool {
+        self.end.guest_writes
+    }
+
     fn write(&mut self, items: &str) {
         let mut items = parse::<T>(items);
         if items.len() != 1 {
