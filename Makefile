@@ -79,6 +79,10 @@ test-http:
 	status=$$?; kill $$(cat $(HTTP_OUT)/serve.pid); exit $$status
 	$(INSTRUMENT) -m replay tests/wasi_http_p3.wasm
 	$(REPLAY) < $(HTTP_OUT)/trace.out
+	# The guest discarded the response future. The host can take the reader's
+	# drop notification and drop its writer without attempting the write.
+	sed '/"Host":"#future-2".*"HostWrite"/d; /"Host":"#future-2".*"HostDone"/d' crates/trace/samples/http.trace > $(HTTP_OUT)/unwritten.out
+	$(REPLAY) < $(HTTP_OUT)/unwritten.out
 
 # Records and replays the main component of tests/fixtures/proxy-run/guest, whose resources are
 # dropped by the guest and by the host, in a composition with a host and a driver (see compose.wac)
@@ -176,6 +180,11 @@ test-p3-stream:
 	grep -q '"CancelRead":{"end":"@0:2","result":{"Copied":{"count":3,"result":"Dropped"}}}' $(P3S_OUT)/trace.out
 	$(INSTRUMENT) -m replay $(P3S_OUT)/guest.wasm
 	$(REPLAY) < $(P3S_OUT)/trace.out
+	# A blocked write can complete before peek drops its reader or include the drop.
+	# In the second call, count must read both chunks before the host takes the result.
+	$(REPLAY) < $(P3S)/host-write.trace
+	sed '/#stream-1.*HostDone/s/Completed/Dropped/' $(P3S)/host-write.trace > $(P3S_OUT)/reader-drop.out
+	$(REPLAY) < $(P3S_OUT)/reader-drop.out
 	# Cancel blocked host copies before the guest copies, then retry with the recorded data.
 	sed -f $(P3S)/host-cancel.sed $(P3S_OUT)/trace.out > $(P3S_OUT)/host-cancel.out
 	test "$$(grep -c '"HostDone":.*"Cancelled"' $(P3S_OUT)/host-cancel.out)" = 3
@@ -183,6 +192,9 @@ test-p3-stream:
 	# Cancellation cannot undo a completed copy.
 	sed '/"Host":"#future-1".*"HostDone"/s/"count":1,"items":null,"result":"Completed"/"count":0,"items":null,"result":"Cancelled"/' $(P3S_OUT)/trace.out > $(P3S_OUT)/late-cancel.out
 	$(REPLAY_FAILS) $(P3S_OUT)/late-cancel -q 'the run has {"side":{"Host":"#future-1"},"HostDone":{"count":1,"items":null,"result":"Completed"}'
+	# A future writer still cannot close unwritten while resolve waits for the value.
+	sed '/"Host":"#future-1".*"HostWrite"/d; /"Host":"#future-1".*"HostDone"/d' $(P3S_OUT)/trace.out > $(P3S_OUT)/unwritten.out
+	$(REPLAY_FAILS) $(P3S_OUT)/unwritten -q 'cannot drop future write end without first writing a value'
 	# Dropping the opposite end of the same pair is a different action.
 	sed 's/"HostWritableDrop"/"HostReadableDrop"/' $(P3S_OUT)/trace.out > $(P3S_OUT)/wrong-end.out
 	$(REPLAY_FAILS) $(P3S_OUT)/wrong-end -q 'HostReadableDrop'

@@ -85,7 +85,14 @@ impl<T: FuturePayload + Item> abi_proxy::MockEnd for FutureMock<T> {
         let vt = T::VTABLE;
         match self.end.guest_writes {
             true => unsafe { (vt.drop_readable)(self.end.handle) },
-            false => unsafe { (vt.drop_writable)(self.end.handle) },
+            false => {
+                // An unwritten future can close once its writer has received
+                // the reader's drop. No copy was started, so there is no HostDone.
+                if self.end.status.is_none() && self.end.poll_event() == Some(DROPPED) {
+                    dropped(&self.end.label, EndKind::Readable);
+                }
+                unsafe { (vt.drop_writable)(self.end.handle) };
+            }
         }
         self.end.dropped();
     }

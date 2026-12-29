@@ -77,31 +77,38 @@ impl End {
         }
         self.status = Some(status);
     }
+    /// Take a ready copy result or a notification that the peer dropped.
+    fn poll_event(&self) -> Option<u32> {
+        let mut event = [0; 2];
+        (unsafe { set_poll(self.set, &mut event) } != 0).then_some(event[1])
+    }
+    /// Keep a ready result until the trace checks it at HostDone.
+    fn poll(&mut self) {
+        if self.status == Some(BLOCKED)
+            && let Some(status) = self.poll_event()
+        {
+            self.status = Some(status);
+        }
+    }
     /// The status of the operation started last, once it completed.
     fn done(&mut self, cancel: bool, cancel_read: Cancel, cancel_write: Cancel) -> Option<u32> {
+        self.poll();
         let status = match self.status? {
-            BLOCKED => {
-                let mut event = [0; 2];
-                if unsafe { set_poll(self.set, &mut event) } != 0 {
-                    // A completion that beat cancellation still has to match the trace.
-                    event[1]
-                } else if cancel {
-                    let cancel = if self.guest_writes {
-                        cancel_read
-                    } else {
-                        cancel_write
-                    };
-                    // Synchronous cancellation requires an unjoined waitable. Rejoin for retries.
-                    unsafe {
-                        join(self.handle, 0);
-                        let status = cancel(self.handle);
-                        join(self.handle, self.set);
-                        status
-                    }
+            BLOCKED if cancel => {
+                let cancel = if self.guest_writes {
+                    cancel_read
                 } else {
-                    return None;
+                    cancel_write
+                };
+                // Synchronous cancellation requires an unjoined waitable. Rejoin for retries.
+                unsafe {
+                    join(self.handle, 0);
+                    let status = cancel(self.handle);
+                    join(self.handle, self.set);
+                    status
                 }
             }
+            BLOCKED => return None,
             status => status,
         };
         self.status = None;

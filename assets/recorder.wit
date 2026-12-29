@@ -239,7 +239,8 @@ interface replay {
   /// The guest's next line.
   next: func() -> option<line>;
   /// The next line of `side`: of a guest's thread, e.g. `guest("#task-1")`, or of the host's
-  /// object, e.g. `host("#task-1")` for the task's `export-ret`.
+  /// object, e.g. `host("#task-1")` for the task's `export-ret`. A stream or future
+  /// also meets guest lines that name it in `with`.
   next-of: func(side: side) -> option<line>;
 
   /// The earliest outstanding host prerequisite of the next guest line.

@@ -107,10 +107,13 @@ impl Cursor {
         self.head().map(|i| &self.lines[i])
     }
 
-    /// The next line of `side`, e.g. a thread's, `Side::Guest("#task-1")`, or a task's
-    /// `ExportRet`, `Side::Host("#task-1")`.
+    /// The next line on a guest thread or a host object. The object's chain
+    /// includes guest observations that meet it through `with`.
     pub fn next_of(&self, side: &Side) -> Option<&Line> {
-        self.first(|l| l.side == *side).map(|i| &self.lines[i])
+        self.first(|line| {
+            line.side == *side || matches!(side, Side::Host(end) if line.with.contains(end))
+        })
+        .map(|i| &self.lines[i])
     }
 
     /// The earliest outstanding host prerequisite of the next guest line.

@@ -294,6 +294,12 @@ For a recorded `Cancelled` result, the mock cancels a still-blocked read or writ
 It leaves the set for the cancel and rejoins for the next operation. Replay checks the actual
 result, count and items even if the copy completed before cancellation.
 
+An idle future writer can receive a reader drop without ever starting a write.
+On `HostWritableDrop`, the mock polls its private set for that notification.
+Taking it puts the writer in `DONE` and retires the reader in Γ. This needs no
+`HostWrite` or `HostDone` line. Closing an unwritten future with a live reader
+still traps.
+
 An end's Elab makes a mock: `Relate` is the proxy's own trait, with an impl for every shape
 of value, so `impl<T: StreamPayload> Relate for StreamReader<T>` has the payload's vtable at
 hand. (wasm-wave's `ToRust` couldn't: neither it nor `StreamReader` is the proxy's, and its
@@ -382,6 +388,14 @@ the relay saw the completion, after the guest's operation that made it, so the m
 has completed when Rule 2 reaches the line, which checks it: the count of a write, the items of
 a read. A pending operation that several of the guest's served completes once, with their sum,
 as the relay's did.
+
+A host outside the proxy can take a writer's completion as soon as a guest read
+copies data. If the guest drops its reader in the same turn, Wasmtime changes an
+uncollected `Completed(n)` to `Dropped(n)`. After an immediate stream read, replay
+therefore polls a writer whose next line on the object's chain is a completed
+`HostDone`. The mock keeps the actual result for the usual check at `HostDone`.
+A guest line in between on that chain (via `with`) leaves the write pending so
+another read can still take bytes from its buffer.
 
 Rule 2 reproduces the sibling example of the current design without set filtering: the wait
 publishes nothing, the sibling runs, and the sibling's exit publishes B.
