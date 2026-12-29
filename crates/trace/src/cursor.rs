@@ -113,24 +113,21 @@ impl Cursor {
         self.first(|l| l.side == *side).map(|i| &self.lines[i])
     }
 
-    /// The host's line the guest's next line follows from that is not done yet, first in the
-    /// trace: a line of a host's end, for its mock to do now, or an `ExportRet` that a host's
-    /// drop waits for, which the exports proxy reports. Once the guest has no lines left, the
-    /// first line of a host's end left. Its predecessors are consumed: a guest's line before the
-    /// guest's next line is, and a host's line before it would be found first.
+    /// The earliest outstanding host prerequisite of the next guest line.
+    /// After the last guest line, take the first remaining end action, subject
+    /// to the same prerequisites. For `ExportRet`, wait for the exports proxy
+    /// to report the return that hands over a resource or an end.
     pub fn pending(&self) -> Option<&Line> {
         self.pending_index().map(|i| &self.lines[i])
     }
 
     fn pending_index(&self) -> Option<usize> {
-        let Some(head) = self.head() else {
-            return self.first(is_end_line);
-        };
-        // The ancestors left of `head`. A consumed line's ancestors are all consumed, as it was
-        // enabled, so the search stops at one.
+        // A final read or drop can still depend on the return that creates its mock.
+        let head = self.head().or_else(|| self.first(is_end_line))?;
+        // A consumed line's ancestors are all consumed, so the search stops at one.
         let mut seen = vec![false; self.lines.len()];
         let mut stack = vec![head];
-        let mut found: Option<usize> = None;
+        let mut found = is_end_line(&self.lines[head]).then_some(head);
         while let Some(i) = stack.pop() {
             for &j in &self.preds[i] {
                 if self.consumed[j] || seen[j] {
@@ -369,6 +366,48 @@ mod tests {
         assert_eq!(cursor.pending(), Some(&lines[3]));
         cursor.push(&lines[3]).unwrap();
         cursor.push(&lines[4]).unwrap();
+        cursor.finish().unwrap();
+    }
+
+    #[test]
+    fn a_returned_end_waits_for_handoff_after_the_last_guest_line() {
+        let lines = parse(
+            r##"{"side":{"Guest":"#task-1"},"Export":{"method":"m.open","args":[]}}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Exit"}
+{"side":{"Host":"#task-1"},"with":["#stream-1"],"ExportRet":{"ret":"#stream-1"}}
+{"side":{"Host":"#stream-1"},"HostRead":{"capacity":0}}
+{"side":{"Host":"#stream-1"},"HostDone":{"count":0,"items":"[]","result":"Dropped"}}
+{"side":{"Host":"#stream-1"},"HostReadableDrop":null}
+"##,
+        );
+        let mut cursor = Cursor::new(lines.clone());
+        cursor.push(&lines[0]).unwrap();
+        cursor.push(&lines[1]).unwrap();
+        assert_eq!(cursor.next(), None);
+        // The proxy creates the reader mock when it checks the export result.
+        for line in &lines[2..] {
+            assert_eq!(cursor.pending(), Some(line));
+            cursor.push(line).unwrap();
+        }
+        cursor.finish().unwrap();
+    }
+
+    #[test]
+    fn an_unrelated_return_does_not_delay_a_final_drop() {
+        let lines = parse(
+            r##"{"side":{"Guest":"#task-1"},"Export":{"method":"m.take","args":["#stream-1"]}}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Exit"}
+{"side":{"Host":"#task-1"},"ExportRet":{"ret":"1"}}
+{"side":{"Host":"#stream-1"},"HostWritableDrop":null}
+"##,
+        );
+        let mut cursor = Cursor::new(lines.clone());
+        cursor.push(&lines[0]).unwrap();
+        cursor.push(&lines[1]).unwrap();
+        assert_eq!(cursor.pending(), Some(&lines[3]));
+        cursor.push(&lines[3]).unwrap();
+        assert_eq!(cursor.pending(), None);
+        cursor.push(&lines[2]).unwrap();
         cursor.finish().unwrap();
     }
 

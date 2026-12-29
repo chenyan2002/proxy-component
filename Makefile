@@ -176,6 +176,13 @@ test-p3-stream:
 	grep -q '"CancelRead":{"end":"@0:2","result":{"Copied":{"count":3,"result":"Dropped"}}}' $(P3S_OUT)/trace.out
 	$(INSTRUMENT) -m replay $(P3S_OUT)/guest.wasm
 	$(REPLAY) < $(P3S_OUT)/trace.out
+	# Cancel blocked host copies before the guest copies, then retry with the recorded data.
+	sed -f $(P3S)/host-cancel.sed $(P3S_OUT)/trace.out > $(P3S_OUT)/host-cancel.out
+	test "$$(grep -c '"HostDone":.*"Cancelled"' $(P3S_OUT)/host-cancel.out)" = 3
+	$(REPLAY) < $(P3S_OUT)/host-cancel.out
+	# Cancellation cannot undo a completed copy.
+	sed '/"Host":"#future-1".*"HostDone"/s/"count":1,"items":null,"result":"Completed"/"count":0,"items":null,"result":"Cancelled"/' $(P3S_OUT)/trace.out > $(P3S_OUT)/late-cancel.out
+	$(REPLAY_FAILS) $(P3S_OUT)/late-cancel -q 'the run has {"side":{"Host":"#future-1"},"HostDone":{"count":1,"items":null,"result":"Completed"}'
 	# Dropping the opposite end of the same pair is a different action.
 	sed 's/"HostWritableDrop"/"HostReadableDrop"/' $(P3S_OUT)/trace.out > $(P3S_OUT)/wrong-end.out
 	$(REPLAY_FAILS) $(P3S_OUT)/wrong-end -q 'HostReadableDrop'

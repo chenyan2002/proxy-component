@@ -30,6 +30,9 @@ fn written<T: Item>(items: &[T]) -> String {
     wave::<T>(&values(items, Sender::Guest))
 }
 
+/// Synchronous cancel-read or cancel-write from a stream or future vtable.
+type Cancel = unsafe extern "C" fn(u32) -> u32;
+
 /// The host's end `handle` of the stream or future `label`, and its operation the trace
 /// started last.
 struct End {
@@ -75,14 +78,29 @@ impl End {
         self.status = Some(status);
     }
     /// The status of the operation started last, once it completed.
-    fn done(&mut self) -> Option<u32> {
+    fn done(&mut self, cancel: bool, cancel_read: Cancel, cancel_write: Cancel) -> Option<u32> {
         let status = match self.status? {
             BLOCKED => {
                 let mut event = [0; 2];
-                if unsafe { set_poll(self.set, &mut event) } == 0 {
+                if unsafe { set_poll(self.set, &mut event) } != 0 {
+                    // A completion that beat cancellation still has to match the trace.
+                    event[1]
+                } else if cancel {
+                    let cancel = if self.guest_writes {
+                        cancel_read
+                    } else {
+                        cancel_write
+                    };
+                    // Synchronous cancellation requires an unjoined waitable. Rejoin for retries.
+                    unsafe {
+                        join(self.handle, 0);
+                        let status = cancel(self.handle);
+                        join(self.handle, self.set);
+                        status
+                    }
+                } else {
                     return None;
                 }
-                event[1]
             }
             status => status,
         };

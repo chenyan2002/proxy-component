@@ -242,10 +242,10 @@ interface replay {
   /// object, e.g. `host("#task-1")` for the task's `export-ret`.
   next-of: func(side: side) -> option<line>;
 
-  /// The host's line the guest's next line follows from that is not done yet, first in the
-  /// trace: a line of a host's end, for its mock to do now, or an `export-ret` that a host drop
-  /// waits for, which the exports proxy reports. Once the guest has no lines left, the first
-  /// line of a host's end left.
+  /// The earliest outstanding host prerequisite of the next guest line.
+  /// After the last guest line, take the first remaining end action, subject
+  /// to the same prerequisites. For `export-ret`, wait for the exports proxy
+  /// to report the return that hands over a resource or an end.
   pending: func() -> option<line>;
   /// The run ended. Returns the first line it never reached.
   finish: func() -> result<_, string>;

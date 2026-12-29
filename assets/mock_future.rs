@@ -59,20 +59,23 @@ impl<T: FuturePayload + Item> abi_proxy::MockEnd for FutureMock<T> {
         self.end.started(st);
     }
 
-    fn done(&mut self) -> Option<(u32, Option<String>, u32)> {
-        let result = self.end.done()? & 0xf;
+    fn done(&mut self, cancel: bool) -> Option<(u32, Option<String>, u32)> {
         let vt = T::VTABLE;
+        let result = self.end.done(cancel, vt.cancel_read, vt.cancel_write)? & 0xf;
+        const COMPLETED: u32 = 0;
+        let completed = result == COMPLETED;
         let ptr = self.buf.at(0);
         if !self.end.guest_writes {
-            // The value is the reader's now, unless the reader dropped its end.
-            match result {
-                DROPPED => drop(unsafe { (vt.lift)(ptr) }),
-                _ => unsafe { (vt.dealloc_lists)(ptr) },
+            // The value is still ours on cancellation or a reader drop.
+            if completed {
+                unsafe { (vt.dealloc_lists)(ptr) };
+            } else {
+                drop(unsafe { (vt.lift)(ptr) });
             }
-            return Some((u32::from(result != DROPPED), None, result));
+            return Some((u32::from(completed), None, result));
         }
-        if result == DROPPED {
-            return Some((0, None, result));
+        if !completed {
+            return Some((0, Some(written::<T>(&[])), result));
         }
         let value = unsafe { (vt.lift)(ptr) };
         Some((1, Some(written(std::slice::from_ref(&value))), result))

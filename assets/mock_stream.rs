@@ -61,10 +61,10 @@ impl<T: StreamPayload + Item> abi_proxy::MockEnd for StreamMock<T> {
         self.end.started(st);
     }
 
-    fn done(&mut self) -> Option<(u32, Option<String>, u32)> {
-        let st = self.end.done()?;
-        let (count, result) = ((st >> 4) as usize, st & 0xf);
+    fn done(&mut self, cancel: bool) -> Option<(u32, Option<String>, u32)> {
         let vt = T::VTABLE;
+        let st = self.end.done(cancel, vt.cancel_read, vt.cancel_write)?;
+        let (count, result) = ((st >> 4) as usize, st & 0xf);
         if !self.end.guest_writes {
             // The written items' lists are the reader's now; the others are still ours.
             for i in 0..self.len {

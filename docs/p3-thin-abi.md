@@ -289,8 +289,10 @@ becomes the label, and nothing else in the trace changes.
 [`assets/mock_future.rs`](../assets/mock_future.rs), over wit-bindgen's `StreamVtable<T>` /
 `FutureVtable<T>` raw intrinsics plus `Relate`. What it shares with a record's relays is in
 [`assets/copy.rs`](../assets/copy.rs). It must not use wit-bindgen's `async` read and write, which need a task to await in. A `HostWrite` or `HostRead` line starts
-an operation; if it blocks, its `HostDone` line polls the completion from a private waitable
-set (spike S5).
+an operation. If it blocks, its `HostDone` line polls a private waitable set (spike S5).
+For a recorded `Cancelled` result, the mock cancels a still-blocked read or write synchronously.
+It leaves the set for the cancel and rejoins for the next operation. Replay checks the actual
+result, count and items even if the copy completed before cancellation.
 
 An end's Elab makes a mock: `Relate` is the proxy's own trait, with an impl for every shape
 of value, so `impl<T: StreamPayload> Relate for StreamReader<T>` has the payload's vtable at
@@ -508,7 +510,8 @@ no proxy, so its `Ret` or its event has none.
 - **The host's side of a stream or future names no task.** The object is the pair.
   `HostWrite` offers a WAVE list of items and `HostRead` requests a capacity. `HostDone`
   gives the count and copy result. A read also includes the items as a WAVE list,
-  even when empty. A write has `items: null`.
+  even when empty. A write has `items: null`. A host that cancels a blocked copy records
+  `Cancelled` on this same line. The end is available for another operation.
   `HostReadableDrop` closes the reader and `HostWritableDrop` closes the writer.
   Both have a null payload. The distinction matters when the guest returns a reader
   to the host that holds its writer. Both ends share one object chain.
@@ -801,8 +804,8 @@ another execution, answering by label instead of by position: that is exploratio
 What this changes elsewhere:
 
 - **Relays** still lift and convert the items and bind the labels. Their lines no longer carry
-  the order, so they need not fall at turn boundaries, and a `HostDone` is only a check of
-  what the guest wrote.
+  the order, so they need not fall at turn boundaries. A relay's `HostDone` checks the
+  copy result and, for reads, what the guest wrote.
 - **`waitable.join` stays unhooked.** Which set an end is in is the guest's own deterministic
   state. Only a fuzzer that lists what the runtime could have picked needs it, and
   `thread.resume-later` with it.
@@ -1373,7 +1376,10 @@ linear cursor.
   `with`, where an object's chain is its host lines and the lines that name it in `with`.
   `check` takes the first line left of the run line's chain, which must be enabled. `next` is
   the guest's first line left, `next_of` the first of a host chain, and `pending` the first
-  host line left that `next` follows from, or any enabled one once the guest has none left.
+  host line left that `next` follows from. After the last guest line, `pending` selects the
+  first remaining end action and checks its predecessors too. If the action needs an end
+  from an outstanding `ExportRet`, the cursor returns that `ExportRet` first. An unrelated
+  return can still arrive later.
   Unit tests, on an inline trace of `/wait?ms=250`'s shape: with its `#future-1` lines moved
   below the first `Callback` it replays the same, and with a `Callback` above the `HostDone` it
   follows from it fails.

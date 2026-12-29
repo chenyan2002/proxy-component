@@ -6,8 +6,8 @@ use crate::{Context, Error, Mode, Op, Runtime, State, fail};
 use futures_channel::oneshot;
 use std::collections::{HashMap, VecDeque};
 use trace::{
-    Call as CallLine, CancelReturn, Event, ExportCall, ExportRet, HostDone, Line, Ready, Ret,
-    Returned, Side, SubtaskCancel, WaitableEvent,
+    Call as CallLine, CancelReturn, CopyResult, Event, ExportCall, ExportRet, HostDone, Line,
+    Ready, Ret, Returned, Side, SubtaskCancel, WaitableEvent,
 };
 
 /// The trace a replay reads, and its cursor (see `trace::Cursor`).
@@ -18,8 +18,7 @@ pub trait Reader {
     fn next(&self) -> Option<Line>;
     /// The next line of `side`: a guest's thread's, or the host's object's.
     fn next_of(&self, side: &Side) -> Option<Line>;
-    /// The host's line the guest's next line follows from that is not done yet (see
-    /// `trace::Cursor::pending`).
+    /// The next host action or the return it depends on (see `trace::Cursor::pending`).
     fn pending(&self) -> Option<Line>;
     /// The run ended.
     fn finish(&self) -> Result<(), Error>;
@@ -75,7 +74,8 @@ pub trait MockEnd: Send {
     fn read(&mut self, capacity: u32);
     /// The operation started last, once it completed: the count it copied, the items it read
     /// as a WAVE list, and the canonical ABI's copy result.
-    fn done(&mut self) -> Option<(u32, Option<String>, u32)>;
+    /// If `cancel` is set, cancel a still-blocked operation and report its actual result.
+    fn done(&mut self, cancel: bool) -> Option<(u32, Option<String>, u32)>;
     /// Drops the end.
     fn drop_end(self: Box<Self>);
 }
@@ -193,8 +193,15 @@ impl<C: Context, R: Reader> Runtime<C, Replay<R>> {
     /// export, the exports proxy gets `None`: no run reaches the rest, which `finish` reports.
     fn publish(&mut self) -> Result<(), Error> {
         while let Some(line) = self.mode.trace.pending() {
-            // A host drop waits for this return, which the exports proxy reports.
+            // Wait for the exports proxy to hand over the resource or end.
             if let Event::ExportRet(_) = line.event {
+                return Ok(());
+            }
+            // The driver can request another export before building the arguments
+            // of a queued call. Retry at the next turn boundary once its mocks exist.
+            if !self.entering.is_empty()
+                && !self.mode.mocks.contains_key(line.host_object().unwrap())
+            {
                 return Ok(());
             }
             self.host_end(line)?;
@@ -358,8 +365,9 @@ impl<C: Context, R: Reader> Runtime<C, Replay<R>> {
                 mock.read(read.capacity);
                 Event::HostRead(read)
             }
-            Event::HostDone(_) => {
-                let Some((count, items, result)) = mock.done() else {
+            Event::HostDone(expected) => {
+                let cancel = expected.result == CopyResult::Cancelled;
+                let Some((count, items, result)) = mock.done(cancel) else {
                     fail!(
                         "the trace has the host's operation on {end} done, but the guest hasn't done its part"
                     );
