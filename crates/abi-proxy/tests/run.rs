@@ -400,8 +400,13 @@ fn overlapping_exports_record_their_own_turns() -> Result<()> {
             r##"{"Ret":{"subtask":"#subtask-1","ret":"10"}}"##,
             // Pending: a poll gets nothing, and a stackful wait gets it.
             r##"{"Call":{"subtask":"#subtask-2","method":"get","args":["101"]}}"##,
+            r#""WaitableSetNew""#,
+            r##"{"WaitableJoin":"#subtask-2"}"##,
             r#"{"WaitableSetPoll":null}"#,
-            r##"{"WaitableSetWait":{"source":"#subtask-2","event":{"Subtask":{"ret":"1010"}}}}"##,
+            r#""WaitableSetWaitStart""#,
+            r##"{"WaitableSetWaitRet":{"source":"#subtask-2","event":{"Subtask":{"ret":"1010"}}}}"##,
+            r##"{"WaitableJoin":"#subtask-2"}"##,
+            r#""WaitableSetDrop""#,
             r#"{"CallbackCode":"Exit"}"#,
             r#"{"ExportRet":{"ret":"1020"}}"#,
         ]
@@ -422,9 +427,13 @@ fn overlapping_exports_record_their_own_turns() -> Result<()> {
         [
             r#"{"Export":{"method":"fetch","args":["5"]}}"#,
             r##"{"Call":{"subtask":"#subtask-5","method":"get","args":["105"]}}"##,
+            r#""WaitableSetNew""#,
+            r##"{"WaitableJoin":"#subtask-5"}"##,
             r#"{"CallbackCode":"Wait"}"#,
             // The callback, with the subtask's return.
             r##"{"Callback":{"source":"#subtask-5","event":{"Subtask":{"ret":"1050"}}}}"##,
+            r##"{"WaitableJoin":"#subtask-5"}"##,
+            r#""WaitableSetDrop""#,
             r#"{"CallbackCode":"Exit"}"#,
             r#"{"ExportRet":{"ret":"1050"}}"#,
         ]
@@ -444,13 +453,13 @@ fn overlapping_exports_record_their_own_turns() -> Result<()> {
     // and task-5's call blocked while the others ran.
     let at = |text| position(&lines, text);
     assert!(
-        at(r##"{"side":{"Guest":"#task-2"},"WaitableSetPoll":null}"##)
+        at(r##"{"side":{"Guest":"#task-2"},"set":"#set-2","WaitableSetPoll":null}"##)
             < at(
-                r##"{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"#subtask-2","event":{"Subtask":{"ret":"1010"}}}}"##
+                r##"{"side":{"Guest":"#task-1"},"set":"#set-1","WaitableSetWaitRet":{"source":"#subtask-2","event":{"Subtask":{"ret":"1010"}}}}"##
             )
     );
     assert!(
-        at(r##"{"side":{"Guest":"#task-4"},"CallbackCode":"Wait"}"##)
+        at(r##"{"side":{"Guest":"#task-4"},"set":"#set-3","CallbackCode":"Wait"}"##)
             < at(r##"{"side":{"Guest":"#task-5"},"Ret":{"subtask":"#subtask-6","ret":"1030"}}"##)
     );
     // The trace reads back as written.
@@ -471,9 +480,14 @@ fn a_call_between_instances_has_no_method() -> Result<()> {
         r##"{"side":{"Guest":"#task-1"},"Export":{"method":"run","args":["41"]}}
 {"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-1","method":null,"args":[]}}
 {"side":{"Guest":"#task-2"},"CallbackCode":"Yield"}
+{"side":{"Guest":"#task-1"},"set":"#set-1","WaitableSetNew":null}
+{"side":{"Guest":"#task-1"},"set":"#set-1","WaitableJoin":"#subtask-1"}
+{"side":{"Guest":"#task-1"},"set":"#set-1","WaitableSetWaitStart":null}
 {"side":{"Guest":"#task-2"},"Callback":null}
 {"side":{"Guest":"#task-2"},"CallbackCode":"Exit"}
-{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"#subtask-1","event":{"Subtask":{"ret":null}}}}
+{"side":{"Guest":"#task-1"},"set":"#set-1","WaitableSetWaitRet":{"source":"#subtask-1","event":{"Subtask":{"ret":null}}}}
+{"side":{"Guest":"#task-1"},"WaitableJoin":"#subtask-1"}
+{"side":{"Guest":"#task-1"},"set":"#set-1","WaitableSetDrop":null}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Exit"}
 {"side":{"Host":"#task-1"},"ExportRet":{"ret":"42"}}
 "##
@@ -503,6 +517,7 @@ mod runtime {
     const LIFT: u32 = 0;
     const LOWER: u32 = 1;
     const WAIT_SITE: u32 = 2;
+    const NEW_SET: u32 = 3;
 
     /// An export `run` that calls `get`, and waits.
     fn recorder() -> Runtime<LocalGamma, Recording> {
@@ -510,6 +525,7 @@ mod runtime {
             site("lift", &["run"]),
             site("lower", &["get"]),
             site("waitable-set.wait", &[]),
+            site("waitable-set.new", &[]),
         ])
     }
 
@@ -529,10 +545,12 @@ mod runtime {
             site("lift", &["run"]),
             site("waitable-set.wait", &[]),
             site("waitable-set.poll", &[]),
+            site("waitable-set.new", &[]),
         ]);
         let task = r.open_export().unwrap();
         r.export(&task, "run".into(), vec![]).unwrap();
         r.before(0, 1, 0, 0, 0).unwrap();
+        r.after(NEW_SET, 1, 0, 0, 0, 9).unwrap();
         r.before(1, 1, 9, 0, 0).unwrap();
         // A read of 3 items on the guest's handle 2 completed.
         r.event(1, 1, 9, 2, (2, 3 << 4)).unwrap();
@@ -542,11 +560,13 @@ mod runtime {
         // A poll finds a future's read complete: its `Ready` alone.
         r.event(2, 1, 9, 4, (5, 0)).unwrap();
         assert_eq!(
-            json(take_lines(&mut r))[1..],
+            json(take_lines(&mut r))[2..],
             [
-                r##"{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"@0:2","event":{"StreamRead":{"count":3,"result":"Completed"}}}}"##,
-                r##"{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"@0:2","event":{"StreamRead":{"count":1,"result":"Dropped"}}}}"##,
-                r##"{"side":{"Guest":"#task-1"},"WaitableSetPoll":{"source":"@0:5","event":{"FutureRead":"Completed"}}}"##,
+                r##"{"side":{"Guest":"#task-1"},"set":"#set-1","WaitableSetWaitStart":null}"##,
+                r##"{"side":{"Guest":"#task-1"},"set":"#set-1","WaitableSetWaitRet":{"source":"@0:2","event":{"StreamRead":{"count":3,"result":"Completed"}}}}"##,
+                r##"{"side":{"Guest":"#task-1"},"set":"#set-1","WaitableSetWaitStart":null}"##,
+                r##"{"side":{"Guest":"#task-1"},"set":"#set-1","WaitableSetWaitRet":{"source":"@0:2","event":{"StreamRead":{"count":1,"result":"Dropped"}}}}"##,
+                r##"{"side":{"Guest":"#task-1"},"set":"#set-1","WaitableSetPoll":{"source":"@0:5","event":{"FutureRead":"Completed"}}}"##,
             ]
         );
     }
@@ -563,6 +583,7 @@ mod runtime {
         let task = r.open_export().unwrap();
         r.export(&task, "run".into(), vec![]).unwrap();
         r.before(LIFT, 1, 0, 0, 0).unwrap();
+        r.after(NEW_SET, 1, 0, 0, 0, 9).unwrap();
         let a = r.call("get".into(), vec!["1".into()]).unwrap();
         r.after(LOWER, 1, 0, 0, 0, started(3)).unwrap();
         let b = r.call("get".into(), vec!["2".into()]).unwrap();
@@ -583,10 +604,12 @@ mod runtime {
         r.after(LIFT, 1, 0, 0, 0, EXIT).unwrap();
         r.export_ret(&task, None).unwrap();
         assert_eq!(
-            json(take_lines(&mut r))[3..],
+            json(take_lines(&mut r))[4..],
             [
-                r##"{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"#subtask-1","event":{"Subtask":{"ret":"10"}}},"called_at":1,"returned_at":6}"##,
-                r##"{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"#subtask-2","event":{"Subtask":{"ret":"20"}}},"called_at":2,"returned_at":5}"##,
+                r##"{"side":{"Guest":"#task-1"},"set":"#set-1","WaitableSetWaitStart":null}"##,
+                r##"{"side":{"Guest":"#task-1"},"set":"#set-1","WaitableSetWaitRet":{"source":"#subtask-1","event":{"Subtask":{"ret":"10"}}},"called_at":1,"returned_at":6}"##,
+                r##"{"side":{"Guest":"#task-1"},"set":"#set-1","WaitableSetWaitStart":null}"##,
+                r##"{"side":{"Guest":"#task-1"},"set":"#set-1","WaitableSetWaitRet":{"source":"#subtask-2","event":{"Subtask":{"ret":"20"}}},"called_at":2,"returned_at":5}"##,
                 r##"{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-3","method":"get","args":["3"]}}"##,
                 r##"{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-3","ret":"30"}}"##,
                 r##"{"side":{"Guest":"#task-1"},"CallbackCode":"Exit"}"##,
@@ -603,6 +626,7 @@ mod runtime {
         let task = r.open_export().unwrap();
         r.export(&task, "run".into(), vec![]).unwrap();
         r.before(LIFT, 1, 0, 0, 0).unwrap();
+        r.after(NEW_SET, 1, 0, 0, 0, 9).unwrap();
         for (i, value) in ["10", "20"].into_iter().enumerate() {
             let sub = r.call("get".into(), vec![]).unwrap();
             r.after(LOWER, 1, 0, 0, 0, started(3)).unwrap();
@@ -614,7 +638,7 @@ mod runtime {
             let source = format!("#subtask-{}", i + 1);
             assert_eq!(
                 delivered.event,
-                Event::WaitableSetWait(Ready {
+                Event::WaitableSetWaitRet(Ready {
                     source,
                     event: WaitableEvent::Subtask(Returned {
                         ret: Some(value.into()),
@@ -655,6 +679,7 @@ mod runtime {
         let task = r.open_export().unwrap();
         r.export(&task, "run".into(), vec![]).unwrap();
         r.before(LIFT, 1, 0, 0, 0).unwrap();
+        r.after(NEW_SET, 1, 0, 0, 0, 9).unwrap();
         r.call("get".into(), vec![]).unwrap();
         r.after(LOWER, 1, 0, 0, 0, started(3)).unwrap();
         r.before(WAIT_SITE, 1, 9, 0, 0).unwrap();

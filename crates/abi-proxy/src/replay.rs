@@ -6,8 +6,8 @@ use crate::{Context, Error, Mode, Op, Runtime, State, fail};
 use futures_channel::oneshot;
 use std::collections::{HashMap, VecDeque};
 use trace::{
-    Call as CallLine, CancelReturn, CopyResult, CopyReturn, Event, ExportCall, ExportRet, HostDone,
-    Line, Ready, Ret, Returned, Side, SubtaskCancel, WaitableEvent,
+    Call as CallLine, CancelReturn, CopyResult, Event, ExportCall, ExportRet, HostDone, Line,
+    Ready, Ret, Returned, Side, SubtaskCancel, WaitableEvent,
 };
 
 /// The trace a replay reads, and its cursor (see `trace::Cursor`).
@@ -72,8 +72,6 @@ pub trait MockEnd: Send {
     fn write(&mut self, items: &str);
     /// Starts reading up to `capacity` items.
     fn read(&mut self, capacity: u32);
-    /// Collect a ready stream write without advancing the trace.
-    fn poll_write(&mut self) {}
     /// The operation started last, once it completed: the count it copied, the items it read
     /// as a WAVE list, and the canonical ABI's copy result.
     /// If `cancel` is set, cancel a still-blocked operation and report its actual result.
@@ -133,28 +131,7 @@ impl<R: Reader> Replay<R> {
 
 impl<C: Context, R: Reader> Mode<C> for Replay<R> {
     fn push(&mut self, line: Line) -> Result<(), Error> {
-        let observed = match &line.event {
-            Event::Read(copy) if copy.len.is_some() && copy.result != CopyReturn::Blocked => {
-                self.trace.next()
-            }
-            _ => None,
-        };
-        self.trace.check(line)?;
-        // A reader drop can turn a pending Completed(n) into Dropped(n).
-        // Collect the write now only if HostDone is next on its chain:
-        // another read may still need the rest of the same buffer.
-        for end in observed.into_iter().flat_map(|read| read.with) {
-            if let Some(mock) = self.mocks.get_mut(&end)
-                && let Some(Line {
-                    event: Event::HostDone(done),
-                    ..
-                }) = self.trace.next_of(&Side::Host(end))
-                && done.result == CopyResult::Completed
-            {
-                mock.poll_write();
-            }
-        }
-        Ok(())
+        self.trace.check(line)
     }
     /// None: a replay takes `with` from the trace. Γ learns of the guest's drop of an end at the
     /// host's time, which a replay may place elsewhere, so its answer could differ.
@@ -193,7 +170,7 @@ impl<C: Context, R: Reader> Mode<C> for Replay<R> {
     fn cancelled(&mut self, subtask: &Subtask) {
         self.parked.remove(subtask);
     }
-    fn turn_ended(rt: &mut Runtime<C, Self>) -> Result<(), Error> {
+    fn publish_due(rt: &mut Runtime<C, Self>) -> Result<(), Error> {
         rt.publish()
     }
 }

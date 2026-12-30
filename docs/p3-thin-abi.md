@@ -24,7 +24,7 @@ Wasmtime's behavior where the spec allows a choice is listed under [Spikes](#spi
 | `abi-shim` core module holding the cursor, bindings and selection | Removed. State lives in the imports proxy, as ordinary Rust. |
 | Proxy component assembled by hand with `ComponentBuilder` (`p3/future.rs`) | The wit-bindgen proxy we already generate, plus a hook interface it exports. |
 | Fixed-width rows in Wasm memory (`trace::abi`) | The JSON Lines trace only. |
-| Hooks on sets and joins, and filtering live producers with `waitable.join` | No set hooks. Replay always owns the peer, so it publishes exactly one event. |
+| Hooks on sets and joins, and filtering live producers with `waitable.join` | Record membership and the delivered event. The runtime chooses among ready members. |
 | Adapter loads the event and the future's value from guest memory | The runtime lifts them: hooks are WIT functions lowered with the guest's memory. |
 | Record and replay rewrite the guest differently | One rewritten guest. The mode is the proxy it is composed with. |
 
@@ -101,7 +101,10 @@ items are not captured from guest memory either, as the relay sees them (see
 | Site | Hooks | Why |
 | --- | --- | --- |
 | Lift entry, callback | before, after | Turn start. The returned `EXIT` / `YIELD` / `WAIT` code is the turn's end. |
-| `waitable-set.wait`, `poll` | before, event | The delivery points. |
+| `waitable-set.new`, `waitable.join`, `waitable-set.drop` | after | Give each set a fresh label and track membership changes. |
+| `waitable-set.wait`, `poll` | before, event | Record wait entry, then the set and delivery. A poll records only its result, including a miss. |
+| `subtask.drop` | after | Detach a still-joined subtask and forget its handle before reuse. |
+| `{stream,future}.drop-{readable,writable}` | before | Identify the live handle and order host completions relative to the drop. |
 | `thread.yield`, `suspend`, `*-then-resume`, `*-then-promote` | before, after | Turn end and turn start. |
 | `thread.new-indirect` | trampoline | Sees a thread's first and last instruction, even if it calls nothing. |
 | `canon lower`, async | after | Binds the subtask slot. |
@@ -109,22 +112,25 @@ items are not captured from guest memory either, as the relay sees them (see
 | `{stream,future}.{read,write}` and `cancel-*` | before, after | What the guest's own copy returned depends on what the host's end had done by then. A sync one also blocks the caller: a turn boundary. |
 | `subtask.cancel` | before, after | Its result is nondeterministic. |
 
-**Not hooked:** `{stream,future}.new`, their drops and
-`forward`, `waitable-set.new` / `drop`,
-`waitable.join`, `thread.resume-later`, `thread.index`, `backpressure.*`, `context.*`,
-`resource.*`, `error-context.*`, `task.cancel`, `subtask.drop`, and sync lowerings of plain
-synchronous functions. These are either deterministic guest actions that replay never has to answer, or
-already visible to the WIT proxies: the other end of every stream and future the guest shares
-with the outside is a relay's (see [Recording](#recording)), which sees its creation where an
-end crosses, and its drop as `DROPPED`. A guest's handle for an end appears only in an event's
-payload, which names it as it is until the guest can name its pair (see
-[Pair identity](#pair-identity)). A subtask's handle is free in Γ once the subtask ends, at its
-delivery or its cancel's result, and the guest can drop it only after that, so its drop has
-nothing to retire.
+The rewriter skips `{stream,future}.new`, `forward`, `thread.resume-later`,
+`thread.index`, `backpressure.*`, `context.*`, `resource.*`, `error-context.*`,
+`task.cancel` and sync lowerings of plain synchronous functions. The WIT proxies
+continue to handle typed calls and resource drops. A relay can see a peer drop
+late or close first, so it cannot supply the guest drop position.
 
-Dropping the set hooks is safe because replay never needs set membership. It means to make at
-most one event pending, the one the trace delivers next, and checks the source of what the guest
-then receives. Mock ends can make two pending at one wait (see [Limits](#limits)).
+The trace uses `WaitableSetNew` and `WaitableSetDrop` with a logical `set`
+such as `#set-1`. Each creation gets a fresh label even when the runtime
+reuses a handle. `WaitableJoin` names the member and the destination `set`.
+Omitting `set` detaches it. A subtask can remain joined after the guest has
+received its result. Keep its label until `subtask.drop` and emit a detach
+there only if it is still joined. Dropping a stream or future end implicitly
+detaches the member in its own `GuestReadableDrop` or `GuestWritableDrop` line.
+
+Waits and polls carry the same `set`. A callback that returns Wait supplies
+the set in the upper bits of its result. Both that `CallbackCode` and the
+corresponding `Callback` name it. Yield and its resumption have no set.
+Readiness snapshots belong to runtime diagnostics. Replay checks the
+membership changes, poll misses and events actually delivered to the guest.
 
 ### Thread trampoline
 
@@ -236,7 +242,7 @@ the relay's are one pair, so with it:
   loopback, which it splices with `forward` instead of relaying it again (see
   [Limits](#limits)).
 
-So no view of a signature, no capture of a result area, and no hook on `stream.new`, a drop or
+So no view of a signature, no capture of a result area, and no hook on `stream.new` or
 `forward` is needed: an identity is asked for where a handle is used, and never goes stale.
 
 Until the built-in exists, the trace names the guest's end by its handle as it is,
@@ -256,24 +262,14 @@ becomes the label, and nothing else in the trace changes.
   an end only when a relay or mock sees it `DROPPED`, at the host's time, and where the replay
   moves host lines (step 6d) Γ would answer otherwise than in the record. So a replay takes
   `with` from the trace and doesn't check it. With the label read from the handle at the line,
-  no Γ state is involved, and a replay checks the end like any value. Until then, hooking the
-  guest's drops of its ends only makes `with` finer.
+  no Γ state is involved, and a replay checks the end like any value. The drop hook establishes the position of the drop but cannot identify the pair by itself.
 - **A label is bound at the first line that needs it**, not at the crossing. A guest can write an
   end before it crosses, as `/wait` does its trailers. The built-in's hook asks for the pair's
   identity, and the runtime binds a label to an identity it has not seen: a fresh one in a record,
   the trace's in a replay. When the end crosses, the relay or mock asks for the same identity and
   gets that label. A pair that never leaves the guest gets a label too, which no host line names.
-- **Todo: retire the guest's end when the guest sees it end.** Γ keeps an end "in the guest"
-  after the guest is done with it, when the relay's or mock's end was gone first and so never
-  sees the guest's drop. Retiring it at the relay's drop is wrong: the guest still holds its
-  end, and its next read sees `DROPPED` because of the host's drop, which is an edge. The point
-  is the guest's terminal observation, after which the canonical ABI lets it only drop the end:
-  a stream copy that ends `DROPPED`, or any completed copy of a future, in a `WaitableSetWait`, `WaitableSetPoll` or `Callback` or a copy
-  that completes at once. That is a guest line, so record and replay agree. With the pair's
-  identity the runtime knows which label it is and retires that end. Until then it would know
-  only when one candidate is left (for a `DROPPED`, those whose host end is gone; for a future,
-  those whose host operation completed), so it is not built. It would take, e.g., the
-  trailers futures of earlier requests out of `/random`'s `with`.
+- **Retire the guest end by pair ID.** A drop hook reports the handle while it is valid. A pair identity would let Γ retire that exact end even when the relay closed first.
+
 
 ### Traits
 
@@ -313,7 +309,7 @@ Nothing is controlled. Hooks and relays only append observations.
   forwarded by an async export of the proxy. The `after` hook of the guest's lowering records
   whether the guest saw `RETURNED` or `STARTED` and binds the subtask slot.
 - **Events.** `event` and callback `before` write each event the guest gets in the line of
-  the built-in that delivered it, `WaitableSetWait`, `WaitableSetPoll` or `Callback`: its source and the event, by its code. A subtask's source is its label and its event
+  the built-in that delivered it, `WaitableSetWaitRet`, `WaitableSetPoll` or `Callback`: its source and the event, by its code. A subtask's source is its label and its event
   carries the result. A stream or future end's source is the guest's handle,
   `@instance:handle` until the guest can name its pair (see [Pair identity](#pair-identity)),
   and its event the count copied, for a stream, and how the copy ended.
@@ -389,13 +385,12 @@ has completed when Rule 2 reaches the line, which checks it: the count of a writ
 a read. A pending operation that several of the guest's served completes once, with their sum,
 as the relay's did.
 
-A host outside the proxy can take a writer's completion as soon as a guest read
-copies data. If the guest drops its reader in the same turn, Wasmtime changes an
-uncollected `Completed(n)` to `Dropped(n)`. After an immediate stream read, replay
-therefore polls a writer whose next line on the object's chain is a completed
-`HostDone`. The mock keeps the actual result for the usual check at `HostDone`.
-A guest line in between on that chain (via `with`) leaves the write pending so
-another read can still take bytes from its buffer.
+Wasmtime can change an uncollected stream write from `Completed(n)`
+to `Dropped(n)` when the guest closes its reader. The hook immediately
+before a guest drop runs the cursor's outstanding host prerequisites.
+A `HostDone` ordered before that drop collects the result while the reader
+is still live. A later `HostDone` sees the close. This leaves the buffer
+available to intervening reads and removes speculative polling after reads.
 
 Rule 2 reproduces the sibling example of the current design without set filtering: the wait
 publishes nothing, the sibling runs, and the sibling's exit publishes B.
@@ -496,7 +491,7 @@ Two kinds of label name Component Model objects:
 | Label | Component Model object | Bound at | Consumed at |
 | --- | --- | --- | --- |
 | `task` field, `#task-N` | The guest's **task**, created by `canon lift` for one export call | `Export` | Its exit, or cancellation. An async task may run on after `ExportRet`. |
-| `subtask` field, `#subtask-N` | The **subtask** of one import call, the caller's side of it | `Call` | `Ret`, or the `WaitableSetWait`, `WaitableSetPoll` or `Callback` of its event |
+| `subtask` field, `#subtask-N` | The **subtask** of one import call, the caller's side of it | `Call` | `Ret`, or the `WaitableSetWaitRet`, `WaitableSetPoll` or `Callback` of its event |
 | `#stream-N`, `#future-N` | A **stream** or **future** the guest shares with the outside: the guest's ends and the relay's | The line where an end first crosses | The drop of its last end |
 
 A `Call` line's `task` is the subtask's supertask, the relation the spec fixes when an import
@@ -531,9 +526,11 @@ no proxy, so its `Ret` or its event has none.
   to the host that holds its writer. Both ends share one object chain.
   In the proxy, the relay records its end's actions and the mock replays them as
   Rule 2 reaches them.
-- **Each built-in the guest calls is one line, named after it, with what it returned**,
-  written when it returns:
-  - `WaitableSetWait`: `waitable-set.wait` returned this event (a `ready`: its source and
+- **Wait entry and delivery.** A stackful wait has two observations with the same
+  guest side and set. Other tasks and host operations may run between them.
+  - `WaitableSetWaitStart` has a null payload. The guest has entered the wait.
+    The result may already be ready. A live recording can end here.
+  - `WaitableSetWaitRet`: `waitable-set.wait` returned this event (a `ready`: its source and
     event).
   - `WaitableSetPoll`: `waitable-set.poll` returned this event, or `null` if nothing was
     pending yet; it doesn't block.
@@ -547,12 +544,11 @@ no proxy, so its `Ret` or its event has none.
   - `Callback`: the runtime called the task's callback with this event, or `null` after a
     `Yield`, which is how a callback-lifted task resumes.
 
-  A built-in that blocks ends the turn when it is called, and the lines of whoever ran
-  meanwhile come before its own: in a cooperative store, another line in between is what says
-  the guest was suspended. So a stackful task's wait is one `WaitableSetWait` line, and a
-  callback-lifted task's is its `CallbackCode` of `Wait` and, later, its `Callback`.
+  A stackful wait ends a turn at entry and begins a new one on delivery.
+  A callback-lifted task records `CallbackCode` of `Wait` and later `Callback`.
+  In both cases the elapsed interval includes scheduling and delivery time.
 - **The guest's own copy is a line**: `Read` or `Write` of its end, `@instance:handle`, with a
-  stream's length and what it returned, as the built-in does: `"Blocked"` for BLOCKED, whose outcome a later `WaitableSetWait`,
+  stream's length and what it returned, as the built-in does: `"Blocked"` for BLOCKED, whose outcome a later `WaitableSetWaitRet`,
   `WaitableSetPoll` or `Callback` gives, and else `Copied` with the count and how it ended. `CancelRead` and `CancelWrite` are its cancels.
   A replay checks them, as it checks every guest line.
 
@@ -575,7 +571,7 @@ no proxy, so its `Ret` or its event has none.
 ```
 
 A turn is a maximal run of lines with the same task and thread. `Export`, `Callback`, a
-`WaitableSetWait` or a `ThreadYield` (each written when the guest runs again) and a thread's `Start` begin one. The host's lines on streams fall between turns.
+`WaitableSetWaitRet` or a `ThreadYield` (each written when the guest runs again) and a thread's `Start` begin one. The host's lines on streams fall between turns.
 
 The task of a hook comes from the current thread index, bound to the task's label at entry.
 Every hooked definition reads it through `thread.index`, which belongs to the threads feature.
@@ -601,7 +597,7 @@ lines, and a line that depends on a stream or future says so in `with`.
 ```jsonl
 {"side":{"Guest":"#task-1"},"with":["#stream-1"],"Write":{"end":"@0:5","len":33,"result":"Blocked"}}
 {"side":{"Host":"#stream-1"},"HostRead":{"capacity":64}}
-{"side":{"Guest":"#task-1"},"with":["#stream-1"],"WaitableSetWait":{"source":"@0:5","event":{"StreamWrite":{"count":33,"result":"Completed"}}}}
+{"side":{"Guest":"#task-1"},"with":["#stream-1"],"WaitableSetWaitRet":{"source":"@0:5","event":{"StreamWrite":{"count":33,"result":"Completed"}}}}
 ```
 
 - **`Guest`**: a line in the guest's chain, with the thread it runs on: its task's, for the
@@ -632,21 +628,21 @@ Only the lines where the guest's end meets the host's have a `with`:
 
 | Line | Hook | What the guest saw |
 | --- | --- | --- |
-| `Read`, `Write` (new) | `after` of `{stream,future}.{read,write}`, async or sync | BLOCKED (`"result":"Blocked"`, and a `WaitableSetWait`, `WaitableSetPoll` or `Callback` delivers it later), or the count and how the copy ended |
+| `Read`, `Write` (new) | `after` of `{stream,future}.{read,write}`, async or sync | BLOCKED (`"result":"Blocked"`, and a `WaitableSetWaitRet`, `WaitableSetPoll` or `Callback` delivers it later), or the count and how the copy ended |
+| `GuestReadableDrop`, `GuestWritableDrop` | `before` the canonical drop | The boundary at which a peer copy can change outcome |
 | `CancelRead`, `CancelWrite` (new) | `after` of `cancel-read` and `cancel-write` | Whether the copy had completed |
-| `WaitableSetWait`, `WaitableSetPoll` or `Callback` of a stream or future event | as today | The count and how the copy ended |
+| `WaitableSetWaitRet`, `WaitableSetPoll` or `Callback` of a stream or future event | as today | The count and how the copy ended |
 
 A poll is one line, `WaitableSetPoll`, with the event it returned, or `null`. The old `Poll` line named a
 hit's source, which the `Ready` after it repeated, only so that the cursor could look one line
 ahead for what to complete before the poll. Now the poll's `before` hook finds the
-`WaitableSetPoll` as the guest's next line, as a wait's finds its `WaitableSetWait`.
+`WaitableSetPoll` as the guest's next line, as a wait's finds its `WaitableSetWaitRet`.
 
-`"WaitableSetPoll":null` is the one line that says what had *not* happened yet: no event of the set was
-pending. It has no `with`, since no hook sees which ends are in the set (`waitable.join` is not
-hooked). The replay below keeps it anyway, because it does a host line only once the guest's
-next line follows from it, never early, so it never makes an event pending before a poll that
-found none. A replay that ran the host's lines in another linearization would need the set's
-ends in the poll's `with`, and so a hook on `waitable.join`.
+A `"WaitableSetPoll":null` records a miss on the named set. Membership
+comes from the preceding join and detach lines. The cursor publishes host
+work only when required by the next guest observation. A different schedule
+can cause a hit, which fails the recorded poll check. A recording does not
+constrain which other waitables happened to be ready at a successful delivery.
 
 These are what make the order **sound**: each is something the guest saw that depends on what
 the host's end had done by then. Without the new lines a turn that reads at once or cancels
@@ -665,14 +661,11 @@ and direction at once, as two overlapping requests that each write a body do. A 
 of an end at the host's time, which a replay may place elsewhere, so Γ could answer otherwise.
 A hand-written trace may name the one end it means.
 
-As built, Γ also keeps ends the guest has dropped: it learns of the guest's drop only from a
-relay that sees it `DROPPED`, and a relay whose own end is gone first sees nothing. A stream the
-host dropped, or a future the relay read and dropped, stays "in the guest" for the rest of the
-run, so `with` grows with every such end: `/random` in `make test-http` has the trailers futures
-of the requests before it. Still sound, but coarse. Hooking the guest's drops of its ends
-(`{stream,future}.drop-{readable,writable}`, a `before` row each) would retire them where the
-dropped handle can be one end only. Both this and the ambiguity go with pair identities (see
-[Pair identity](#pair-identity), "Clean-up once the built-in exists").
+A guest drop gives an exact position but the proxy still has no pair ID.
+A guest-private end may be absent from Γ even when it lists a single
+candidate of the right kind. Retiring that candidate would risk deleting
+an unrelated live pair. If the relay closed first, Γ can retain stale
+candidates. This adds conservative ordering edges until pair IDs are available.
 
 What is deliberately no edge:
 
@@ -693,8 +686,6 @@ What is deliberately no edge:
   trace's result with the call (`export-call.expected-ret`), checks the guest's against it, which makes
   the mocks, and only then reports the return (`export-ret`), when the host's lines on them may
   run.
-- **The guest's drop of an end.** The guest sees nothing by it. It must have cancelled or
-  received a copy in flight first, or the drop traps, and those are lines.
 - **The host's `HostDrop` of a guest resource** runs the guest's destructor, in a task of
   its own: `{"side":{"Guest":"#task-9"},"HostDrop":"#counter-2"}`, a line of the guest's chain. The host can drop only what an `ExportRet` gave it, so the replay also holds it until
   no `ExportRet` before it is left. That, and that an `Export` may be called before the tasks
@@ -820,9 +811,8 @@ What this changes elsewhere:
 - **Relays** still lift and convert the items and bind the labels. Their lines no longer carry
   the order, so they need not fall at turn boundaries. A relay's `HostDone` checks the
   copy result and, for reads, what the guest wrote.
-- **`waitable.join` stays unhooked.** Which set an end is in is the guest's own deterministic
-  state. Only a fuzzer that lists what the runtime could have picked needs it, and
-  `thread.resume-later` with it.
+- **`waitable.join`** records the member and its destination. A fuzzer can
+  use the live runtime to find other ready members at a delivery point.
 - **`task.return` stays unhooked.** A replay's exports proxy gets a result when the guest
   returns it. A hook would only place a divergence at its turn, and tell a fuzzer the earliest
   point the host may use a result.
@@ -1371,7 +1361,7 @@ linear cursor.
   `HostDone`, `HostReadableDrop` and `HostWritableDrop`, the task on `ExportRet`, whose
   `task` goes. The two end drops have no payload. Only `HostDrop` takes a resource handle.
   Each built-in the guest calls is one line named after it, written when it
-  returns, with what it returned: `WaitableSetWait`, `WaitableSetPoll`, `ThreadYield`,
+  returns, with what it returned: `WaitableSetWaitRet`, `WaitableSetPoll`, `ThreadYield`,
   `CallbackCode` (a lift's or callback's code, `Exit` included) and `Callback` replace `Wait`,
   `Poll`, `Yield`, `Resume` and `Ready`. The copies and cancels stay `Read`, `Write`,
   `CancelRead` and `CancelWrite` for streams and futures alike: a copy's `len` tells them
@@ -1424,10 +1414,8 @@ linear cursor.
   have the count of each copy (a `Read` that completed at once, or the event of one that
   blocked), so the host's `HostDone` of a write repeats it, and the mock could collect the
   completion when it starts its next operation. This leaves `HostWritableDrop` unchanged. It stays: a
-  write's `HostDone` is the only line for a copy the guest never completes. When the guest drops
-  its end unread, the host's write ends `Dropped`, and no guest line says so, since a drop of an
-  end is not hooked (the `/wait` trace's `#future-2`). Without it the check of that drop goes,
-  and the mock needs a rule for when to collect a completion no line names. One line per write
-  is not worth that.
+  write's `HostDone` records what the host collected. A guest reader
+  drop alone cannot tell whether the host collected a completed write
+  before the close or received a dropped result afterward.
 
 S1 and S4 gated step 2, and both pass. S2, S3, S5, S6, S9 and S10 gate step 3, and all pass.

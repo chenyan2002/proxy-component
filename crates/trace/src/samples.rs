@@ -78,7 +78,13 @@ shapes!(event, EVENTS, Event {
     Event::Call(Call { method: None, .. }) => "Call, internal",
     Event::Ret(_) => "Ret",
     Event::GuestDrop(_) => "GuestDrop",
-    Event::WaitableSetWait(_) => "WaitableSetWait",
+    Event::GuestReadableDrop(_) => "GuestReadableDrop",
+    Event::GuestWritableDrop(_) => "GuestWritableDrop",
+    Event::WaitableSetNew => "WaitableSetNew",
+    Event::WaitableSetDrop => "WaitableSetDrop",
+    Event::WaitableJoin(_) => "WaitableJoin",
+    Event::WaitableSetWaitStart => "WaitableSetWaitStart",
+    Event::WaitableSetWaitRet(_) => "WaitableSetWaitRet",
     Event::WaitableSetPoll(Some(_)) => "WaitableSetPoll",
     Event::WaitableSetPoll(None) => "WaitableSetPoll, none",
     Event::ThreadYield => "ThreadYield",
@@ -132,12 +138,19 @@ fn the_samples_have_every_shape() {
         let Line {
             side: _,
             with,
+            set,
             event: e,
             at,
             overhead,
             called_at,
             returned_at,
         } = &line;
+        if matches!(
+            e,
+            Event::WaitableSetNew | Event::WaitableSetDrop | Event::WaitableSetWaitStart
+        ) {
+            assert!(set.is_some());
+        }
         recorded |= !with.is_empty() && at.is_some() && overhead.is_some();
         returned |= called_at.is_some() && returned_at.is_some();
         seen.insert(event(e));

@@ -355,7 +355,7 @@ mod tests {
 {"side":{"Guest":"#task-1"},"Write":{"end":"@0:2","len":6,"result":"Blocked"}}
 {"side":{"Host":"#task-1"},"with":["#stream-1"],"ExportRet":{"ret":"#stream-1"}}
 {"side":{"Host":"#stream-1"},"HostRead":{"capacity":64}}
-{"side":{"Guest":"#task-1"},"with":["#stream-1"],"WaitableSetWait":{"source":"@0:2","event":{"StreamWrite":{"count":6,"result":"Completed"}}}}
+{"side":{"Guest":"#task-1"},"with":["#stream-1"],"WaitableSetWaitRet":{"source":"@0:2","event":{"StreamWrite":{"count":6,"result":"Completed"}}}}
 "##,
         );
         let mut cursor = Cursor::new(lines.clone());

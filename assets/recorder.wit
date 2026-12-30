@@ -106,14 +106,17 @@ interface types {
     ret(ret),
     /// The guest drops a host resource.
     guest-drop(string),
-    // The canonical built-ins whose outcome depends on the host or on what else runs: one line for
-    // each call, written when it returns, with what it returned. One that blocks ends the guest's
-    // turn when it is called; the lines of others that run meanwhile come before its own. The
-    // other built-ins, e.g. `stream.new` or `waitable.join`, do the same in a replay, and have no
-    // line.
-
+    /// Ends are named as in read and write. The hook runs before the handle is released.
+    guest-readable-drop(string),
+    guest-writable-drop(string),
+    /// Set operations use the line's set label. Joining without a set detaches the member.
+    waitable-set-new,
+    waitable-join(string),
+    waitable-set-drop,
+    /// Entered a stackful wait on this set. A ready event may return immediately.
+    waitable-set-wait-start,
     /// `waitable-set.wait` returned the event it waited for (its `event` hook).
-    waitable-set-wait(ready),
+    waitable-set-wait-ret(ready),
     /// `waitable-set.poll` returned an event, or none if nothing was pending yet (its `event`
     /// hook). It doesn't block.
     waitable-set-poll(option<ready>),
@@ -175,10 +178,12 @@ interface types {
     /// Who did it.
     side: side,
     /// The streams and futures this line has to stay in order with, besides its own `side`. For
-    /// the guest's copy, its cancel or its event, these are all the ones its handle could mean.
+    /// the guest's copy, its cancel, drop or event, these are all the ones its handle could mean.
     /// For an `export-ret`, they are the ones in the result. Empty for any other line. See "The
     /// trace as a DAG" in `docs/p3-thin-abi.md`.
     %with: list<string>,
+    /// The set created, joined, dropped, or used for a wait, poll or callback.
+    set: option<string>,
     /// What happened.
     event: event,
 

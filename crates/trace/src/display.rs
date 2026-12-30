@@ -52,6 +52,11 @@ impl fmt::Display for Event {
         match self {
             // As component-ui writes drops, e.g. `drop #x-1`
             Event::HostDrop(handle) | Event::GuestDrop(handle) => write!(f, "drop {handle}"),
+            Event::GuestReadableDrop(end) => write!(f, "drop reader {end}"),
+            Event::GuestWritableDrop(end) => write!(f, "drop writer {end}"),
+            Event::WaitableSetNew => f.write_str("waitable-set.new"),
+            Event::WaitableSetDrop => f.write_str("waitable-set.drop"),
+            Event::WaitableJoin(member) => write!(f, "waitable.join {member}"),
             Event::HostReadableDrop => f.write_str("drop reader"),
             Event::HostWritableDrop => f.write_str("drop writer"),
             Event::Export(ExportCall { method, args }) => f.write_str(&display_call(method, args)),
@@ -70,7 +75,8 @@ impl fmt::Display for Event {
                 ret(f, r)
             }
             // The built-ins, by their canonical names, e.g. `waitable-set.wait -> #subtask-1 -> 3`.
-            Event::WaitableSetWait(ready) => {
+            Event::WaitableSetWaitStart => f.write_str("waitable-set.wait"),
+            Event::WaitableSetWaitRet(ready) => {
                 f.write_str("waitable-set.wait -> ")?;
                 display_ready(f, ready)
             }
@@ -148,6 +154,12 @@ impl fmt::Display for Line {
         match &self.side {
             Side::Host(object) => write!(f, "host {object}: {}", self.event),
             Side::Guest(thread) => write!(f, "{thread}: {}", self.event),
+        }?;
+        if let Some(set) = &self.set {
+            write!(f, " [{set}]")?;
+        } else if matches!(self.event, Event::WaitableJoin(_)) {
+            f.write_str(" [detach]")?;
         }
+        Ok(())
     }
 }

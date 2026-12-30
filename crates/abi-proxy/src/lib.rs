@@ -133,8 +133,8 @@ pub trait Mode<C: Context>: Sized {
     fn running(entering: &VecDeque<(Task, String)>) -> Option<&Task>;
     /// The call `subtask` of the guest ended without a result.
     fn cancelled(&mut self, subtask: &Subtask);
-    /// The guest's turn ended.
-    fn turn_ended(rt: &mut Runtime<C, Self>) -> Result<(), Error>;
+    /// Publish prerequisites at a turn boundary or immediately before a poll or end drop.
+    fn publish_due(rt: &mut Runtime<C, Self>) -> Result<(), Error>;
 }
 
 /// Where a line runs: its task and thread labels, without `#`.
@@ -203,6 +203,11 @@ pub struct Runtime<C: Context, M: Mode<C>> {
     entering: VecDeque<(Task, String)>,
     /// The thread of the current turn, between a turn start and a turn end.
     current: Option<Slot>,
+    next_set: u64,
+    sets: HashMap<Slot, String>,
+    callback_sets: HashMap<Slot, String>,
+    /// A delivered subtask can remain joined after Γ retires its call.
+    subtask_handles: HashMap<Slot, (Subtask, bool)>,
     /// The task of the host's drop of a guest resource, while its destructor runs.
     dropping: Option<Task>,
     /// The open calls.
@@ -223,6 +228,10 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
             exported: HashSet::new(),
             entering: VecDeque::new(),
             current: None,
+            next_set: 1,
+            sets: HashMap::new(),
+            callback_sets: HashMap::new(),
+            subtask_handles: HashMap::new(),
             dropping: None,
             calls: HashMap::new(),
             sync_caller: None,
@@ -250,6 +259,16 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
 
     /// The same, of a line that meets the host's ends `with`.
     fn push_with(&mut self, at: &At, with: Vec<String>, event: Event) -> Result<(), Error> {
+        self.push_in_set(at, with, event, None)
+    }
+
+    fn push_in_set(
+        &mut self,
+        at: &At,
+        with: Vec<String>,
+        event: Event,
+        set: Option<String>,
+    ) -> Result<(), Error> {
         let Some(side) = at.side() else {
             fail!("the guest did {event} in no task");
         };
@@ -257,6 +276,7 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
         self.mode.push(Line {
             side,
             with,
+            set,
             event,
             at: None,
             overhead: None,

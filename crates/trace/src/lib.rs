@@ -32,6 +32,9 @@ pub struct Line {
     /// guest's handle can be. Left out when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub with: Vec<String>,
+    /// Logical waitable set, independent of handle allocation and reuse.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set: Option<String>,
     #[serde(flatten)]
     pub event: Event,
     /// In a record, when the line was written, in nanoseconds on a monotonic clock.
@@ -79,7 +82,7 @@ impl Event {
     /// The event a wait, a poll or a callback delivered to the guest, if this is one that did.
     pub fn ready(&self) -> Option<&Ready> {
         match self {
-            Event::WaitableSetWait(ready)
+            Event::WaitableSetWaitRet(ready)
             | Event::WaitableSetPoll(Some(ready))
             | Event::Callback(Some(ready)) => Some(ready),
             _ => None,
@@ -94,6 +97,7 @@ impl Line {
         Line {
             side: Side::Guest(thread.into()),
             with: vec![],
+            set: None,
             event,
             at: None,
             overhead: None,
@@ -107,6 +111,7 @@ impl Line {
         Line {
             side: Side::Host(object.into()),
             with: vec![],
+            set: None,
             event,
             at: None,
             overhead: None,
@@ -168,7 +173,7 @@ mod tests {
 {"side":{"Guest":"#task-1"},"ThreadYield":null}
 {"side":{"Host":"#task-1"},"ExportRet":{"ret":"4"}}
 {"side":{"Guest":"#task-2"},"HostDrop":"#x-1"}
-{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"@0:3","event":{"StreamRead":{"count":2,"result":"Completed"}}}}
+{"side":{"Guest":"#task-1"},"WaitableSetWaitRet":{"source":"@0:3","event":{"StreamRead":{"count":2,"result":"Completed"}}}}
 {"side":{"Guest":"#task-1"},"WaitableSetPoll":{"source":"@0:4","event":{"FutureWrite":"Dropped"}}}
 {"side":{"Host":"#stream-1"},"HostWrite":{"items":"[1, 2]"}}
 {"side":{"Host":"#stream-2"},"HostRead":{"capacity":64}}
@@ -178,7 +183,7 @@ mod tests {
 {"side":{"Guest":"#task-1"},"Write":{"end":"@0:4","len":null,"result":{"Copied":{"count":0,"result":"Completed"}}}}
 {"side":{"Guest":"#task-1"},"CancelRead":{"end":"@0:3","result":{"Copied":{"count":2,"result":"Cancelled"}}}}
 {"side":{"Guest":"#task-1"},"SubtaskCancel":{"subtask":"#subtask-3","result":"Blocked"}}
-{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"#subtask-3","event":"SubtaskCancelled"}}
+{"side":{"Guest":"#task-1"},"WaitableSetWaitRet":{"source":"#subtask-3","event":"SubtaskCancelled"}}
 {"side":{"Guest":"#task-1"},"SubtaskCancel":{"subtask":"#subtask-4","result":{"Returned":{"ret":"5"}}}}
 {"side":{"Guest":"#task-1"},"SubtaskCancel":{"subtask":"#subtask-5","result":"CancelledBeforeReturned"}}
 "##;

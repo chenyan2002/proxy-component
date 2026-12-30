@@ -81,6 +81,11 @@ function states(name, trace, want) {
   }
   return m;
 }
+states('guest reader closes before host collection', text([
+  h('#future-1', 'HostWrite', { items: '[ok]' }),
+  g('GuestReadableDrop', '@0:5', '#future-1'),
+  h('#future-1', 'HostDone', { count: 0, items: null, result: 'Dropped' }),
+]), { '#future-1': 'host:flight 1-2 host:done 2-3' });
 states('ex-wait', ex('ex-wait'), {
   // The second read finds the write used up, and is in flight until the guest's drop.
   '#stream-1': 'guest:flight 3-7 guest:done 7-18 host:done 7-8 host:flight 9-20',
@@ -118,7 +123,7 @@ states('one guest write, two host reads', text([
   g('Write', copy('@0:1', 88, 'Blocked'), '#stream-1'),
   h('#stream-1', 'HostRead', { capacity: 64 }), h('#stream-1', 'HostDone', readDone(64)),
   h('#stream-1', 'HostRead', { capacity: 64 }), h('#stream-1', 'HostDone', readDone(24)),
-  g('WaitableSetWait', event('@0:1', 'StreamWrite', 88), '#stream-1'),
+  g('WaitableSetWaitRet', event('@0:1', 'StreamWrite', 88), '#stream-1'),
 ]), { '#stream-1': 'guest:flight 1-2 guest:done 2-6 host:done 2-3 host:done 4-5' });
 states('cancels', text([
   g('Read', copy('@0:1', 8, 'Blocked'), '#stream-1'),
@@ -128,12 +133,12 @@ states('cancels', text([
   g('CancelRead', { end: '@0:1', result: copied(1) }, '#stream-1'), // too late
   g('Read', copy('@0:1', 8, 'Blocked'), '#stream-1'),
   g('CancelRead', { end: '@0:1', result: 'Blocked' }, '#stream-1'), // told by the event
-  g('WaitableSetWait', event('@0:1', 'StreamRead', 0, 'Cancelled'), '#stream-1'),
+  g('WaitableSetWaitRet', event('@0:1', 'StreamRead', 0, 'Cancelled'), '#stream-1'),
 ]), { '#stream-1': 'guest:flight 1-2 guest:flight 3-4 guest:done 4-6 guest:flight 7-9 host:done 4-5' });
 states('host drop, and copies the trace never ends', text([
   g('Read', copy('@0:1', 8, 'Blocked'), '#stream-1'),
   h('#stream-1', 'HostWritableDrop'),
-  g('WaitableSetWait', event('@0:1', 'StreamRead', 0, 'Dropped'), '#stream-1'),
+  g('WaitableSetWaitRet', event('@0:1', 'StreamRead', 0, 'Dropped'), '#stream-1'),
   g('Read', copy('@0:2', null, 'Blocked'), '#future-1'),
   g('Write', copy('@0:3', 1, 'Blocked'), '#stream-2'),
   h('#stream-2', 'HostRead', { capacity: 64 }),
@@ -148,11 +153,11 @@ const early = states('written before the hand-over', text([
   g('Write', copy('@0:7', null, 'Blocked')),
   g('Call', { subtask: '#subtask-1', method: 'm.f', args: ['#future-1'] }),
   h('#future-1', 'HostRead', { capacity: 1 }), h('#future-1', 'HostDone', readDone(1)),
-  g('WaitableSetWait', event('@0:7', 'FutureWrite'), '#future-1'),
+  g('WaitableSetWaitRet', event('@0:7', 'FutureWrite'), '#future-1'),
   g('Write', copy('@0:7', null, 'Blocked'), '#future-1'),
   g('Call', { subtask: '#subtask-2', method: 'm.f', args: ['#future-2'] }),
   h('#future-2', 'HostRead', { capacity: 1 }), h('#future-2', 'HostDone', readDone(1)),
-  g('WaitableSetWait', event('@0:7', 'FutureWrite'), '#future-1', '#future-2'),
+  g('WaitableSetWaitRet', event('@0:7', 'FutureWrite'), '#future-1', '#future-2'),
 ]), {
   '#future-1': 'guest:flight 1-3 guest:done 3-5 host:done 3-4',
   '#future-2': 'guest:flight 6-8 guest:done 8-10 host:done 8-9',
@@ -163,7 +168,7 @@ const both = ['#stream-1', '#stream-2'];
 const pairOf = (...w) => text([
   g('Read', copy('@0:1', 8, 'Blocked'), ...w), g('Read', copy('@0:2', 8, 'Blocked'), ...both),
   h('#stream-1', 'HostWrite', { items: '[1]' }), h('#stream-2', 'HostWrite', { items: '[1]' }),
-  g('WaitableSetWait', event('@0:1', 'StreamRead', 1), ...w), g('WaitableSetWait', event('@0:2', 'StreamRead', 1), ...both),
+  g('WaitableSetWaitRet', event('@0:1', 'StreamRead', 1), ...w), g('WaitableSetWaitRet', event('@0:2', 'StreamRead', 1), ...both),
 ]);
 const amb = states('two ends, ambiguous', pairOf(...both), {
   '#stream-1': 'guest:flight 1-3? guest:done 3-5? guest:flight 2-3? guest:done 3-6? host:done 3-end?',
@@ -174,7 +179,7 @@ check(amb.findings.ambiguous.length === 4, 'four lines stay ambiguous');
 const one = states('two ends, one written', text([
   g('Read', copy('@0:1', 8, 'Blocked'), ...both), g('Read', copy('@0:2', 8, 'Blocked'), ...both),
   h('#stream-2', 'HostWritableDrop'), h('#stream-1', 'HostWrite', { items: '[1]' }),
-  g('WaitableSetWait', event('@0:1', 'StreamRead', 1), ...both), g('WaitableSetWait', event('@0:2', 'StreamRead', 0, 'Dropped'), ...both),
+  g('WaitableSetWaitRet', event('@0:1', 'StreamRead', 1), ...both), g('WaitableSetWaitRet', event('@0:2', 'StreamRead', 0, 'Dropped'), ...both),
 ]), {
   '#stream-1': 'guest:flight 1-4 guest:done 4-5 host:done 4-end',
   '#stream-2': 'guest:flight 2-3 guest:done 3-6',
@@ -187,18 +192,18 @@ const atOnce = M.build(M.parse(text([
 check(atOnce.lines[1].meets.join() === '#future-2', 'a future read at once is narrowed');
 // A stream inside the guest: no end fits, so all stay.
 const inner = M.build(M.parse(text([
-  g('Read', copy('@0:3', 8, 'Blocked'), ...both), g('WaitableSetWait', event('@0:3', 'StreamRead', 1), ...both),
+  g('Read', copy('@0:3', 8, 'Blocked'), ...both), g('WaitableSetWaitRet', event('@0:3', 'StreamRead', 1), ...both),
 ])).lines);
 check(inner.lines.every(l => l.meets.length === 2), 'a copy no host line explains keeps its ends');
 // The host's write comes after the guest saw its read end, so it did not complete that read.
 states('no line completed it', text([
   g('Read', copy('@0:1', 8, 'Blocked'), '#stream-1'),
-  g('WaitableSetWait', event('@0:1', 'StreamRead', 1), '#stream-1'),
+  g('WaitableSetWaitRet', event('@0:1', 'StreamRead', 1), '#stream-1'),
   h('#stream-1', 'HostWrite', { items: '[1]' }),
 ]), { '#stream-1': 'guest:flight 1-2 host:flight 3-end' });
 states('starts after the copy did', text([
   h('#stream-1', 'HostWrite', { items: '[1]' }), h('#stream-1', 'HostDone', done(1)),
-  g('WaitableSetWait', event('@0:1', 'StreamRead', 1), '#stream-1'),
+  g('WaitableSetWaitRet', event('@0:1', 'StreamRead', 1), '#stream-1'),
 ]), { '#stream-1': 'guest:done 1-3 host:done 1-2' });
 
 // Times: a result at the call site, one a wait gave the guest late, and one a cancel did.
@@ -251,8 +256,8 @@ const strips = M.build(M.parse(text([
   g('Read', { end: '@0:2', len: 4, result: 'Blocked' }, '#stream-2'),
   h('#stream-1', 'HostWrite', { items: '[1]' }), h('#stream-1', 'HostDone', { count: 1, items: null, result: 'Completed' }),
   h('#stream-2', 'HostWrite', { items: '[1]' }), h('#stream-2', 'HostDone', { count: 1, items: null, result: 'Completed' }),
-  g('WaitableSetWait', event('@0:2', 'StreamRead', 1), '#stream-2'),
-  g('WaitableSetWait', event('@0:1', 'StreamRead', 1), '#stream-1'),
+  g('WaitableSetWaitRet', event('@0:2', 'StreamRead', 1), '#stream-2'),
+  g('WaitableSetWaitRet', event('@0:1', 'StreamRead', 1), '#stream-1'),
   g('Read', { end: '@0:1', len: 4, result: 'Blocked' }, '#stream-1'),
   g('Call', { subtask: '#subtask-1', method: 'm.f', args: [] }),
 ].map((l, i) => ({ ...l, at: i * 100, overhead: i ? 10 : 0 })))).lines);

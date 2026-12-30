@@ -153,7 +153,7 @@ test-p3-stream:
 	# A stream the host makes: its relay's writes to the guest, which reads them, and its drop
 	grep -q '"Ret":{"subtask":"#subtask-1","ret":"#stream-1"' $(P3S_OUT)/trace.out
 	grep -q '{"side":{"Host":"#stream-1"},"HostWrite":{"items":"\[1, 2, 3\]"}' $(P3S_OUT)/trace.out
-	grep -q '"WaitableSetWait":{"source":"@0:1","event":{"StreamRead":{"count":3,"result":"Completed"}}}' $(P3S_OUT)/trace.out
+	grep -q '"WaitableSetWaitRet":{"source":"@0:1","event":{"StreamRead":{"count":3,"result":"Completed"}}}' $(P3S_OUT)/trace.out
 	grep -q '{"side":{"Host":"#stream-1"},"HostWritableDrop":null' $(P3S_OUT)/trace.out
 	# The second stream's end gets the first one's handle
 	grep -q '{"side":{"Host":"#stream-2"},"HostWrite":{"items":"\[1, 2, 3\]"}' $(P3S_OUT)/trace.out
@@ -165,7 +165,7 @@ test-p3-stream:
 	# The guest's own write, which blocks until the relay reads it, meets the stream it sent,
 	# the one stream whose writable end is in the guest
 	grep -q '{"side":{"Guest":"#task-2"},"with":\["#stream-3"\],"Write":{"end":"@0:2","len":4,"result":"Blocked"}' $(P3S_OUT)/trace.out
-	grep -q '{"side":{"Guest":"#task-2"},"with":\["#stream-3"\],"WaitableSetWait":{"source":"@0:2","event":{"StreamWrite":{"count":4,"result":"Completed"}}}' $(P3S_OUT)/trace.out
+	grep -q '{"side":{"Guest":"#task-2"},"with":\["#stream-3"\],"set":"#set-[0-9]*","WaitableSetWaitRet":{"source":"@0:2","event":{"StreamWrite":{"count":4,"result":"Completed"}}}' $(P3S_OUT)/trace.out
 	# A read of a future meets the futures alone
 	grep -q '{"side":{"Guest":"#task-3"},"with":\["#future-1"\],"Read":{"end":"@0:1","len":null,"result":"Blocked"}' $(P3S_OUT)/trace.out
 	# A future the host resolves
@@ -183,7 +183,7 @@ test-p3-stream:
 	# A blocked write can complete before peek drops its reader or include the drop.
 	# In the second call, count must read both chunks before the host takes the result.
 	$(REPLAY) < $(P3S)/host-write.trace
-	sed '/#stream-1.*HostDone/s/Completed/Dropped/' $(P3S)/host-write.trace > $(P3S_OUT)/reader-drop.out
+	sed -n '/#stream-1.*HostDone/{s/Completed/Dropped/;h;d;}; /#stream-1.*HostWritableDrop/{H;d;}; p; /#stream-1.*GuestReadableDrop/{x;p;}' $(P3S)/host-write.trace > $(P3S_OUT)/reader-drop.out
 	$(REPLAY) < $(P3S_OUT)/reader-drop.out
 	# Cancel blocked host copies before the guest copies, then retry with the recorded data.
 	sed -f $(P3S)/host-cancel.sed $(P3S_OUT)/trace.out > $(P3S_OUT)/host-cancel.out
@@ -236,7 +236,8 @@ test-p3:
 	grep '^{' $(P3_OUT)/record.out > $(P3_OUT)/trace.out
 	# A result at once, one delivered by a wait, one the caller blocked for, and a poll that hits
 	grep -q '"Ret":{"subtask":"#subtask-1","ret":"10"},"at":[0-9]*,"overhead":[0-9]*}' $(P3_OUT)/trace.out
-	grep -q '"WaitableSetWait":{"source":"#subtask-2","event":{"Subtask":{"ret":"1010"}}}' $(P3_OUT)/trace.out
+	grep -q '"WaitableSetWaitStart":null' $(P3_OUT)/trace.out
+	grep -q '"WaitableSetWaitRet":{"source":"#subtask-2","event":{"Subtask":{"ret":"1010"}}}' $(P3_OUT)/trace.out
 	grep -q '"Ret":{"subtask":"#subtask-6","ret":"1030"}' $(P3_OUT)/trace.out
 	grep -q '"WaitableSetPoll":{"source":"#subtask-7"' $(P3_OUT)/trace.out
 	# A callback-lifted task's wait: its callback code, then the callback with the event
@@ -269,14 +270,14 @@ test-p3:
 	$(REPLAY_FAILS) $(P3_OUT)/longer -q 'the run ended before the trace.s {"side":{"Guest":"#task-1"},"ThreadYield":null}'
 	# A guest that waits where its trace has it do something else fails there: the wait's line
 	# is written when it returns, which this trace would never let it do
-	grep -v '"WaitableSetWait":{"source":"#subtask-2"' $(P3_OUT)/trace.out > $(P3_OUT)/nowait.out
+	grep -v '"WaitableSetWaitRet":{"source":"#subtask-2"' $(P3_OUT)/trace.out > $(P3_OUT)/nowait.out
 	$(REPLAY_FAILS) $(P3_OUT)/nowait -q 'the guest called waitable-set.wait, but the trace has'
 	# Overlapping exports lent a borrow: #c is lent to task 1 and, once task 1 has returned, to
 	# task 3, while #d is lent to task 2
 	$(REPLAY) < $(P3)/lend.trace
 	# Lending #c to task 3 before task 1 has returned fails
-	sed -e '5,7d' $(P3)/lend.trace > $(P3_OUT)/twice.out
-	sed -n '5,7p' $(P3)/lend.trace >> $(P3_OUT)/twice.out
+	sed -e '11,15d' $(P3)/lend.trace > $(P3_OUT)/twice.out
+	sed -n '11,15p' $(P3)/lend.trace >> $(P3_OUT)/twice.out
 	$(REPLAY_FAILS) $(P3_OUT)/twice -q '#c is already bound'
 
 test-dialog:

@@ -6,115 +6,144 @@
 6 [5] #task-1: #subtask-3 = wasi:http/types/fields@0.3.2.from-list([("content-type", b"text/plain")])
 7 [6] #task-1: #subtask-3 -> ok(#fields-1)
 8 [7] #task-1: future.write @0:6 -> blocked
-9 [8] #task-1: #subtask-4 = wasi:http/types/response@0.3.2.new(#fields-1, some(#stream-1), #future-1)
-10 [9] #task-1: #subtask-4 -> (#response-1, #future-2)
-11 [10] #task-1: #subtask-5 = wasi:http/types/response@0.3.2.set-status-code(#borrow-response-1, 200)
-12 [11] #task-1: #subtask-5 -> ok
-13 [12] #task-1: drop #request-1
-14 [13] #task-1: stream.write @0:4 88 -> blocked
-15 [14] #task-1: waitable-set.poll -> none
-16 [15] #task-1: -> CallbackCode::Yield
-17 [] host #task-1: ok(#response-1)
-18 [14] host #stream-1: read 64
-19 [18] host #stream-1: done b"routes: GET /, POST /echo, GET /wait?ms=250, GET /random, GET /f"
-20 [19] host #stream-1: read 64
-21 [20] host #stream-1: done b"etch/<authority>/<path>\n"
-22 [] host #future-1: read 1
-23 [22] host #future-1: done [ok(none)]
-24 [23] host #future-1: drop reader
-25 [21] host #stream-1: read 64
-26 [] host #future-2: write [ok]
-27 [26] host #future-2: done 0, dropped
-28 [27] host #future-2: drop writer
-29 [16] #task-1: resume
-30 [29] #task-1: -> CallbackCode::Wait
-31 [25 30] #task-1: callback @0:4 write 88
-32 [31] #task-1: -> CallbackCode::Wait
-33 [31] host #stream-1: done [], dropped
-34 [33] host #stream-1: drop reader
-35 [24 32] #task-1: callback @0:6 write
-36 [35] #task-1: -> CallbackCode::Exit
-37 [36] #task-2: wasi:http/handler@0.3.2.handle(#request-2)
-38 [37] #task-2: #subtask-6 = wasi:http/types/request@0.3.2.get-method(#borrow-request-2)
-39 [38] #task-2: #subtask-6 -> get
-40 [39] #task-2: #subtask-7 = wasi:http/types/request@0.3.2.get-path-with-query(#borrow-request-2)
-41 [40] #task-2: #subtask-7 -> some("/wait?ms=10")
-42 [41] #task-2: #subtask-8 = wasi:clocks/monotonic-clock@0.3.2.now()
-43 [42] #task-2: #subtask-8 -> 30337292
-44 [43] #task-2: #subtask-9 = wasi:clocks/monotonic-clock@0.3.2.wait-for(10000000)
-45 [44] #task-2: waitable-set.poll -> none
-46 [45] #task-2: -> CallbackCode::Yield
-47 [46] #task-2: resume
-48 [47] #task-2: -> CallbackCode::Wait
-49 [48] #task-2: callback #subtask-9 -> ()
-50 [49] #task-2: #subtask-10 = wasi:clocks/monotonic-clock@0.3.2.now()
-51 [50] #task-2: #subtask-10 -> 43589875
-52 [51] #task-2: #subtask-11 = wasi:http/types/fields@0.3.2.from-list([("content-type", b"text/plain")])
-53 [52] #task-2: #subtask-11 -> ok(#fields-2)
-54 [35 53] #task-2: future.write @0:2 -> blocked
-55 [54] #task-2: #subtask-12 = wasi:http/types/response@0.3.2.new(#fields-2, some(#stream-2), #future-3)
-56 [55] #task-2: #subtask-12 -> (#response-2, #future-4)
-57 [56] #task-2: #subtask-13 = wasi:http/types/response@0.3.2.set-status-code(#borrow-response-2, 200)
-58 [57] #task-2: #subtask-13 -> ok
-59 [58] #task-2: drop #request-2
-60 [59] #task-2: stream.write @0:1 31 -> blocked
-61 [60] #task-2: waitable-set.poll -> none
-62 [61] #task-2: -> CallbackCode::Yield
-63 [] host #task-2: ok(#response-2)
-64 [60] host #stream-2: read 64
-65 [64] host #stream-2: done b"asked for 10ms, slept 13.253ms\n"
-66 [65] host #stream-2: read 64
-67 [] host #future-3: read 1
-68 [67] host #future-3: done [ok(none)]
-69 [68] host #future-3: drop reader
-70 [] host #future-4: write [ok]
-71 [70] host #future-4: done 0, dropped
-72 [71] host #future-4: drop writer
-73 [62] #task-2: resume
-74 [73] #task-2: -> CallbackCode::Wait
-75 [54 69 74] #task-2: callback @0:2 write
-76 [75] #task-2: -> CallbackCode::Wait
-77 [66 76] #task-2: callback @0:1 write 31
-78 [77] #task-2: -> CallbackCode::Exit
-79 [77] host #stream-2: done [], dropped
-80 [79] host #stream-2: drop reader
-81 [78] #task-3: wasi:http/handler@0.3.2.handle(#request-3)
-82 [81] #task-3: #subtask-14 = wasi:http/types/request@0.3.2.get-method(#borrow-request-3)
-83 [82] #task-3: #subtask-14 -> get
-84 [83] #task-3: #subtask-15 = wasi:http/types/request@0.3.2.get-path-with-query(#borrow-request-3)
-85 [84] #task-3: #subtask-15 -> some("/random")
-86 [85] #task-3: #subtask-16 = wasi:random/random@0.3.2.get-random-bytes(16)
-87 [86] #task-3: #subtask-16 -> [56, 25, 249, 52, 0, 146, 230, 210, 193, 73, 228, 219, 153, 35, 162, 223]
-88 [87] #task-3: #subtask-17 = wasi:clocks/system-clock@0.3.2.now()
-89 [88] #task-3: #subtask-17 -> {seconds: 1798155685, nanoseconds: 93579000}
-90 [89] #task-3: #subtask-18 = wasi:http/types/fields@0.3.2.from-list([("content-type", b"text/plain")])
-91 [90] #task-3: #subtask-18 -> ok(#fields-3)
-92 [75 91] #task-3: future.write @0:5 -> blocked
-93 [92] #task-3: #subtask-19 = wasi:http/types/response@0.3.2.new(#fields-3, some(#stream-3), #future-5)
-94 [93] #task-3: #subtask-19 -> (#response-3, #future-6)
-95 [94] #task-3: #subtask-20 = wasi:http/types/response@0.3.2.set-status-code(#borrow-response-3, 200)
-96 [95] #task-3: #subtask-20 -> ok
-97 [96] #task-3: drop #request-3
-98 [97] #task-3: stream.write @0:3 73 -> blocked
-99 [98] #task-3: waitable-set.poll -> none
-100 [99] #task-3: -> CallbackCode::Yield
-101 [] host #task-3: ok(#response-3)
-102 [98] host #stream-3: read 64
-103 [102] host #stream-3: done b"random: 3819f9340092e6d2c149e4db9923a2df\nunix time: 1798155685.0"
-104 [103] host #stream-3: read 64
-105 [104] host #stream-3: done b"93579000\n"
-106 [] host #future-5: read 1
-107 [106] host #future-5: done [ok(none)]
-108 [107] host #future-5: drop reader
-109 [105] host #stream-3: read 64
-110 [] host #future-6: write [ok]
-111 [110] host #future-6: done 0, dropped
-112 [111] host #future-6: drop writer
-113 [100] #task-3: resume
-114 [113] #task-3: -> CallbackCode::Wait
-115 [92 108 114] #task-3: callback @0:5 write
-116 [115] #task-3: -> CallbackCode::Wait
-117 [109 116] #task-3: callback @0:3 write 73
-118 [117] #task-3: -> CallbackCode::Exit
-119 [117] host #stream-3: done [], dropped
-120 [119] host #stream-3: drop reader
+9 [8] #task-1: waitable-set.new [#set-1]
+10 [9] #task-1: waitable.join @0:6 [#set-1]
+11 [10] #task-1: #subtask-4 = wasi:http/types/response@0.3.2.new(#fields-1, some(#stream-1), #future-1)
+12 [11] #task-1: #subtask-4 -> (#response-1, #future-2)
+13 [12] #task-1: #subtask-5 = wasi:http/types/response@0.3.2.set-status-code(#borrow-response-1, 200)
+14 [13] #task-1: #subtask-5 -> ok
+15 [14] #task-1: drop reader @0:3
+16 [15] #task-1: drop #request-1
+17 [16] #task-1: stream.write @0:4 88 -> blocked
+18 [17] #task-1: waitable.join @0:4 [#set-1]
+19 [18] #task-1: waitable-set.poll -> none [#set-1]
+20 [19] #task-1: -> CallbackCode::Yield
+21 [] host #task-1: ok(#response-1)
+22 [17] host #stream-1: read 64
+23 [22] host #stream-1: done b"routes: GET /, POST /echo, GET /wait?ms=250, GET /random, GET /f"
+24 [23] host #stream-1: read 64
+25 [24] host #stream-1: done b"etch/<authority>/<path>\n"
+26 [] host #future-1: read 1
+27 [26] host #future-1: done [ok(none)]
+28 [27] host #future-1: drop reader
+29 [25] host #stream-1: read 64
+30 [15] host #future-2: write [ok]
+31 [30] host #future-2: done 0, dropped
+32 [31] host #future-2: drop writer
+33 [20] #task-1: resume
+34 [33] #task-1: -> CallbackCode::Wait [#set-1]
+35 [29 34] #task-1: callback @0:4 write 88 [#set-1]
+36 [35] #task-1: waitable.join @0:4 [detach]
+37 [35 36] #task-1: drop writer @0:4
+38 [37] #task-1: -> CallbackCode::Wait [#set-1]
+39 [37] host #stream-1: done [], dropped
+40 [39] host #stream-1: drop reader
+41 [28 38] #task-1: callback @0:6 write [#set-1]
+42 [41] #task-1: waitable.join @0:6 [detach]
+43 [41 42] #task-1: drop writer @0:6
+44 [43] #task-1: waitable-set.drop [#set-1]
+45 [44] #task-1: -> CallbackCode::Exit
+46 [45] #task-2: wasi:http/handler@0.3.2.handle(#request-2)
+47 [46] #task-2: #subtask-6 = wasi:http/types/request@0.3.2.get-method(#borrow-request-2)
+48 [47] #task-2: #subtask-6 -> get
+49 [48] #task-2: #subtask-7 = wasi:http/types/request@0.3.2.get-path-with-query(#borrow-request-2)
+50 [49] #task-2: #subtask-7 -> some("/wait?ms=10")
+51 [50] #task-2: #subtask-8 = wasi:clocks/monotonic-clock@0.3.2.now()
+52 [51] #task-2: #subtask-8 -> 32944459
+53 [52] #task-2: #subtask-9 = wasi:clocks/monotonic-clock@0.3.2.wait-for(10000000)
+54 [53] #task-2: waitable-set.new [#set-2]
+55 [54] #task-2: waitable.join #subtask-9 [#set-2]
+56 [55] #task-2: waitable-set.poll -> none [#set-2]
+57 [56] #task-2: -> CallbackCode::Yield
+58 [57] #task-2: resume
+59 [58] #task-2: -> CallbackCode::Wait [#set-2]
+60 [59] #task-2: callback #subtask-9 -> () [#set-2]
+61 [60] #task-2: waitable.join #subtask-9 [detach]
+62 [61] #task-2: #subtask-10 = wasi:clocks/monotonic-clock@0.3.2.now()
+63 [62] #task-2: #subtask-10 -> 46019000
+64 [63] #task-2: #subtask-11 = wasi:http/types/fields@0.3.2.from-list([("content-type", b"text/plain")])
+65 [64] #task-2: #subtask-11 -> ok(#fields-2)
+66 [43 65] #task-2: future.write @0:2 -> blocked
+67 [66] #task-2: waitable.join @0:2 [#set-2]
+68 [67] #task-2: #subtask-12 = wasi:http/types/response@0.3.2.new(#fields-2, some(#stream-2), #future-3)
+69 [68] #task-2: #subtask-12 -> (#response-2, #future-4)
+70 [69] #task-2: #subtask-13 = wasi:http/types/response@0.3.2.set-status-code(#borrow-response-2, 200)
+71 [70] #task-2: #subtask-13 -> ok
+72 [71] #task-2: drop reader @0:5
+73 [72] #task-2: drop #request-2
+74 [73] #task-2: stream.write @0:1 31 -> blocked
+75 [74] #task-2: waitable.join @0:1 [#set-2]
+76 [75] #task-2: waitable-set.poll -> none [#set-2]
+77 [76] #task-2: -> CallbackCode::Yield
+78 [] host #task-2: ok(#response-2)
+79 [74] host #stream-2: read 64
+80 [79] host #stream-2: done b"asked for 10ms, slept 13.075ms\n"
+81 [80] host #stream-2: read 64
+82 [] host #future-3: read 1
+83 [82] host #future-3: done [ok(none)]
+84 [83] host #future-3: drop reader
+85 [72] host #future-4: write [ok]
+86 [85] host #future-4: done 0, dropped
+87 [86] host #future-4: drop writer
+88 [77] #task-2: resume
+89 [88] #task-2: -> CallbackCode::Wait [#set-2]
+90 [66 84 89] #task-2: callback @0:2 write [#set-2]
+91 [90] #task-2: waitable.join @0:2 [detach]
+92 [90 91] #task-2: drop writer @0:2
+93 [92] #task-2: -> CallbackCode::Wait [#set-2]
+94 [81 93] #task-2: callback @0:1 write 31 [#set-2]
+95 [94] #task-2: waitable.join @0:1 [detach]
+96 [94 95] #task-2: drop writer @0:1
+97 [96] #task-2: waitable-set.drop [#set-2]
+98 [97] #task-2: -> CallbackCode::Exit
+99 [96] host #stream-2: done [], dropped
+100 [99] host #stream-2: drop reader
+101 [98] #task-3: wasi:http/handler@0.3.2.handle(#request-3)
+102 [101] #task-3: #subtask-14 = wasi:http/types/request@0.3.2.get-method(#borrow-request-3)
+103 [102] #task-3: #subtask-14 -> get
+104 [103] #task-3: #subtask-15 = wasi:http/types/request@0.3.2.get-path-with-query(#borrow-request-3)
+105 [104] #task-3: #subtask-15 -> some("/random")
+106 [105] #task-3: #subtask-16 = wasi:random/random@0.3.2.get-random-bytes(16)
+107 [106] #task-3: #subtask-16 -> [127, 179, 36, 139, 190, 108, 101, 183, 183, 229, 199, 6, 15, 228, 137, 106]
+108 [107] #task-3: #subtask-17 = wasi:clocks/system-clock@0.3.2.now()
+109 [108] #task-3: #subtask-17 -> {seconds: 1798594705, nanoseconds: 313730000}
+110 [109] #task-3: #subtask-18 = wasi:http/types/fields@0.3.2.from-list([("content-type", b"text/plain")])
+111 [110] #task-3: #subtask-18 -> ok(#fields-3)
+112 [92 111] #task-3: future.write @0:5 -> blocked
+113 [112] #task-3: waitable-set.new [#set-3]
+114 [113] #task-3: waitable.join @0:5 [#set-3]
+115 [114] #task-3: #subtask-19 = wasi:http/types/response@0.3.2.new(#fields-3, some(#stream-3), #future-5)
+116 [115] #task-3: #subtask-19 -> (#response-3, #future-6)
+117 [116] #task-3: #subtask-20 = wasi:http/types/response@0.3.2.set-status-code(#borrow-response-3, 200)
+118 [117] #task-3: #subtask-20 -> ok
+119 [118] #task-3: drop reader @0:2
+120 [119] #task-3: drop #request-3
+121 [120] #task-3: stream.write @0:3 73 -> blocked
+122 [121] #task-3: waitable.join @0:3 [#set-3]
+123 [122] #task-3: waitable-set.poll -> none [#set-3]
+124 [123] #task-3: -> CallbackCode::Yield
+125 [] host #task-3: ok(#response-3)
+126 [121] host #stream-3: read 64
+127 [126] host #stream-3: done b"random: 7fb3248bbe6c65b7b7e5c7060fe4896a\nunix time: 1798594705.3"
+128 [127] host #stream-3: read 64
+129 [128] host #stream-3: done b"13730000\n"
+130 [] host #future-5: read 1
+131 [130] host #future-5: done [ok(none)]
+132 [131] host #future-5: drop reader
+133 [129] host #stream-3: read 64
+134 [119] host #future-6: write [ok]
+135 [134] host #future-6: done 0, dropped
+136 [135] host #future-6: drop writer
+137 [124] #task-3: resume
+138 [137] #task-3: -> CallbackCode::Wait [#set-3]
+139 [112 132 138] #task-3: callback @0:5 write [#set-3]
+140 [139] #task-3: waitable.join @0:5 [detach]
+141 [139 140] #task-3: drop writer @0:5
+142 [141] #task-3: -> CallbackCode::Wait [#set-3]
+143 [133 142] #task-3: callback @0:3 write 73 [#set-3]
+144 [143] #task-3: waitable.join @0:3 [detach]
+145 [143 144] #task-3: drop writer @0:3
+146 [145] #task-3: waitable-set.drop [#set-3]
+147 [146] #task-3: -> CallbackCode::Exit
+148 [145] host #stream-3: done [], dropped
+149 [148] host #stream-3: drop reader

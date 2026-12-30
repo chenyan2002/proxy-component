@@ -174,10 +174,14 @@ fn future_wait_inline() -> Result<()> {
         thread.new-indirect after t1 0 1 0 -> 0x2
         future.read before t1 1 8 0
         future.read after t1 1 8 0 -> 0x0
+        future.drop-readable before t1 1 0 0
+        waitable-set.new after t1 0 0 0 -> 0x1
         future.read before t1 3 0 0
         future.read after t1 3 0 0 -> 0xffffffff
+        waitable.join after t1 3 1 0 -> 0x0
         future.read before t1 2 4 0
         future.read after t1 2 4 0 -> 0xffffffff
+        waitable.join after t1 2 1 0 -> 0x0
         waitable-set.poll before t1 1 16 0
         waitable-set.poll event t1 set=1 code=0 0 0
         waitable-set.wait before t1 1 16 0
@@ -188,6 +192,9 @@ fn future_wait_inline() -> Result<()> {
         thread-start before t2 1 0 0
         thread-start after t2 1 0 0 -> 0x0
         waitable-set.wait event t1 set=1 code=4 2 0
+        future.drop-readable before t1 3 0 0
+        future.drop-readable before t1 2 0 0
+        waitable-set.drop after t1 1 0 0 -> 0x0
         lift after t1 0 0 0 -> 0x0
         ",
     );
@@ -204,10 +211,14 @@ fn future_callback() -> Result<()> {
         thread.new-indirect after t1 0 1 0 -> 0x2
         future.read before t1 1 8 0
         future.read after t1 1 8 0 -> 0x0
+        future.drop-readable before t1 1 0 0
+        waitable-set.new after t1 0 0 0 -> 0x1
         future.read before t1 3 0 0
         future.read after t1 3 0 0 -> 0xffffffff
+        waitable.join after t1 3 1 0 -> 0x0
         future.read before t1 2 4 0
         future.read after t1 2 4 0 -> 0xffffffff
+        waitable.join after t1 2 1 0 -> 0x0
         waitable-set.poll before t1 1 16 0
         waitable-set.poll event t1 set=1 code=0 0 0
         lift after t1 0 0 0 -> 0x12
@@ -218,6 +229,9 @@ fn future_callback() -> Result<()> {
         thread-start before t2 1 0 0
         thread-start after t2 1 0 0 -> 0x0
         waitable-set.wait event t1 set=1 code=4 3 0
+        future.drop-readable before t1 3 0 0
+        future.drop-readable before t1 2 0 0
+        waitable-set.drop after t1 1 0 0 -> 0x0
         callback after t1 4 2 0 -> 0x0
         ",
     );
@@ -234,10 +248,14 @@ fn future_yield_runs_the_sibling() -> Result<()> {
         thread.new-indirect after t1 0 1 0 -> 0x2
         future.read before t1 1 8 0
         future.read after t1 1 8 0 -> 0x0
+        future.drop-readable before t1 1 0 0
+        waitable-set.new after t1 0 0 0 -> 0x1
         future.read before t1 3 0 0
         future.read after t1 3 0 0 -> 0xffffffff
+        waitable.join after t1 3 1 0 -> 0x0
         future.read before t1 2 4 0
         future.read after t1 2 4 0 -> 0xffffffff
+        waitable.join after t1 2 1 0 -> 0x0
         waitable-set.poll before t1 1 16 0
         waitable-set.poll event t1 set=1 code=0 0 0
         thread.yield before t1 0 0 0
@@ -250,6 +268,9 @@ fn future_yield_runs_the_sibling() -> Result<()> {
         waitable-set.poll event t1 set=1 code=0 0 0
         waitable-set.wait before t1 1 16 0
         waitable-set.wait event t1 set=1 code=4 2 0
+        future.drop-readable before t1 3 0 0
+        future.drop-readable before t1 2 0 0
+        waitable-set.drop after t1 1 0 0 -> 0x0
         callback after t1 4 3 0 -> 0x0
         ",
     );
@@ -265,10 +286,12 @@ fn stream_with_cancel_and_retry() -> Result<()> {
         "
         lift before t1 0 0 0
         thread.new-indirect@1 after t1 0 2 0 -> 0x2
+        waitable-set.new after t1 0 0 0 -> 0x2
         stream.read before t1 1 0 2
         stream.read after t1 1 0 2 -> 0xffffffff
         stream.cancel-read before t1 1 0 0
         stream.cancel-read after t1 1 0 0 -> 0x2
+        waitable.join after t1 1 2 0 -> 0x0
         thread.yield before t1 0 0 0
         thread-start@1 before t2 2 0 0
         stream.write@1 before t2 2 0 2
@@ -281,8 +304,11 @@ fn stream_with_cancel_and_retry() -> Result<()> {
         stream.write@1 after t2 2 0 2 -> 0x20
         stream.write@1 before t2 2 8 1
         stream.write@1 after t2 2 8 1 -> 0x10
+        stream.drop-writable@1 before t2 2 0 0
         thread-start@1 after t2 2 0 0 -> 0x0
         waitable-set.wait event t1 set=2 code=2 1 17
+        stream.drop-readable before t1 1 0 0
+        waitable-set.drop after t1 2 0 0 -> 0x0
         lift after t1 0 0 0 -> 0x0
         ",
     );
@@ -295,10 +321,15 @@ const CALL_LOG: &str = "
     lift@1 before t1 0 0 0
     lift@1 after t1 0 0 0 -> 0x1
     lower after t1 0 0 0 -> 0x11
+    waitable-set.new after t1 0 0 0 -> 0x2
+    waitable.join after t1 1 2 0 -> 0x0
     waitable-set.wait before t1 2 16 0
     callback@1 before t1 0 0 0
     callback@1 after t1 0 0 0 -> 0x0
     waitable-set.wait event t1 set=2 code=1 1 2
+    waitable.join after t1 1 0 0 -> 0x0
+    subtask.drop after t1 1 0 0 -> 0x0
+    waitable-set.drop after t1 2 0 0 -> 0x0
     lift after t1 0 0 0 -> 0x0
 ";
 
@@ -328,7 +359,11 @@ fn each_instance_of_a_definition_gets_its_own_sites() -> Result<()> {
         at,
         [
             (0, 0, "lower"),
+            (0, 0, "waitable-set.new"),
+            (0, 0, "waitable.join"),
             (0, 0, "waitable-set.wait"),
+            (0, 0, "subtask.drop"),
+            (0, 0, "waitable-set.drop"),
             (0, 0, "lift"),
             (1, 1, "lift"),
             (1, 1, "callback"),
@@ -368,7 +403,21 @@ fn instances_nested_twice_add_their_bases() -> Result<()> {
         .iter()
         .map(|s| (s.instance, s.definition))
         .collect();
-    assert_eq!(bases, [(0, 0), (1, 1), (1, 1), (1, 1), (2, 2), (2, 2)]);
+    assert_eq!(
+        bases,
+        [
+            (0, 0),
+            (1, 1),
+            (1, 1),
+            (1, 1),
+            (1, 1),
+            (1, 1),
+            (1, 1),
+            (1, 1),
+            (2, 2),
+            (2, 2)
+        ]
+    );
     let ((result,), lines) = compare::<_, (u32,)>(&wat, |_| Ok(()), (41u32,))?;
     assert_eq!(result, 42);
     let expected = CALL_LOG
@@ -634,8 +683,12 @@ fn site_list_names_each_hooked_operation() -> Result<()> {
             "thread.suspend",
             "thread.yield",
             "future.read",
+            "future.drop-readable",
+            "waitable-set.new",
+            "waitable.join",
             "waitable-set.wait",
             "waitable-set.poll",
+            "waitable-set.drop",
             "lift",
             "callback",
         ]

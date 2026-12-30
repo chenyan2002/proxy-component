@@ -26,9 +26,18 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
         self.mode.expect(&side, op)
     }
 
+    fn set_name(&self, key: Slot) -> Result<String, Error> {
+        self.sets.get(&key).cloned().ok_or_else(|| {
+            Error(format!(
+                "unknown waitable set {} in instance {}",
+                key.index, key.instance
+            ))
+        })
+    }
+
     fn end_turn(&mut self) -> Result<(), Error> {
         self.current = None;
-        M::turn_ended(self)
+        M::publish_due(self)
     }
 
     pub fn before(&mut self, site: u32, thread: u32, a: u32, b: u32, c: u32) -> Result<(), Error> {
@@ -63,13 +72,14 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
                 self.current = Some(slot);
                 let at = self.at(slot)?;
                 let (ready, with) = self.delivered(slot, a, b, c)?;
-                self.push_with(&at, with, Event::Callback(ready))?;
+                let set = self.callback_sets.remove(&slot);
+                self.push_in_set(&at, with, Event::Callback(ready), set)?;
             }
             Op::LowerSync => {
                 self.current = Some(slot);
                 self.sync_caller = Some(slot);
             }
-            // They may block: the turn ends, and their lines are written when they return. An
+            // These can end a turn. A wait also records entry before other tasks can run. An
             // async copy or cancel doesn't block, and Rule 2 then has nothing to do. A
             // synchronous `subtask.cancel` blocks until the callee has ended: the trace's result
             // tells Rule 2 whether the call returned before the cancel.
@@ -78,10 +88,36 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
             | Op::Copy { .. }
             | Op::Cancel { .. }
             | Op::SubtaskCancel) => {
+                if matches!(op, Op::Wait) {
+                    let set = self.set_name(Slot::new(slot.instance, a))?;
+                    self.push_in_set(
+                        &self.at(slot)?,
+                        vec![],
+                        Event::WaitableSetWaitStart,
+                        Some(set),
+                    )?;
+                }
                 self.expect(slot, &op)?;
                 self.end_turn()?;
             }
-            Op::Poll => M::turn_ended(self)?,
+            Op::Drop { stream, write } => {
+                let at = self.here()?;
+                let name = end_name(slot, a);
+                let event = if write {
+                    Event::GuestWritableDrop(name)
+                } else {
+                    Event::GuestReadableDrop(name)
+                };
+                // A reader drop can change a pending Completed(n) to Dropped(n).
+                // Collect exactly the host lines that precede this drop in the DAG.
+                M::publish_due(self)?;
+                let with = self.mode.ends(&self.ctx, stream, write);
+                self.push_with(&at, with, event)?;
+            }
+            Op::SetNew | Op::SetDrop | Op::Join | Op::SubtaskDrop => {
+                fail!("set changes have only an after hook")
+            }
+            Op::Poll => M::publish_due(self)?,
             Op::Lower => fail!("an async lowering has no before hook"),
             Op::Other(name) => fail!("{name} is not supported yet"),
         }
@@ -93,11 +129,49 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
         site: u32,
         thread: u32,
         a: u32,
-        _b: u32,
+        b: u32,
         c: u32,
         result: u64,
     ) -> Result<(), Error> {
         let (site, slot) = self.site(site, thread)?;
+        // Set operations do not switch tasks. They can also occur in synchronous exports.
+        let key = |handle| Slot::new(slot.instance, handle);
+        match site.op {
+            Op::SetNew => {
+                let set = format!("#set-{}", self.next_set);
+                self.next_set += 1;
+                self.sets.insert(key(result as u32), set.clone());
+                return self.push_in_set(&self.here()?, vec![], Event::WaitableSetNew, Some(set));
+            }
+            Op::SetDrop => {
+                let Some(set) = self.sets.remove(&key(a)) else {
+                    fail!("unknown waitable set {a}");
+                };
+                return self.push_in_set(&self.here()?, vec![], Event::WaitableSetDrop, Some(set));
+            }
+            Op::SubtaskDrop => {
+                // Dropping a waitable implicitly detaches it, even after delivery.
+                if let Some((subtask, true)) = self.subtask_handles.remove(&key(a)) {
+                    return self.push(&self.here()?, Event::WaitableJoin(subtask.to_string()));
+                }
+                return Ok(());
+            }
+            Op::Join => {
+                let set = match b {
+                    0 => None,
+                    _ => Some(self.set_name(key(b))?),
+                };
+                let name = match self.subtask_handles.get_mut(&key(a)) {
+                    Some((subtask, joined)) => {
+                        *joined = set.is_some();
+                        subtask.to_string()
+                    }
+                    None => end_name(slot, a),
+                };
+                return self.push_in_set(&self.here()?, vec![], Event::WaitableJoin(name), set);
+            }
+            _ => {}
+        }
         // What returned to the guest starts or continues its turn, but for a lift or a callback,
         // which returned to the runtime.
         self.current = Some(slot);
@@ -110,7 +184,15 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
                     WAIT => CallbackCode::Wait,
                     code => fail!("callback code {code} is not supported yet"),
                 };
-                self.push(&at, Event::CallbackCode(code))?;
+                let set = if code == CallbackCode::Wait {
+                    Some(self.set_name(key((result >> 4) as u32))?)
+                } else {
+                    None
+                };
+                if let Some(name) = &set {
+                    self.callback_sets.insert(slot, name.clone());
+                }
+                self.push_in_set(&at, vec![], Event::CallbackCode(code), set)?;
                 match code {
                     CallbackCode::Exit => label::close(&mut self.ctx, at.task.as_ref().unwrap())?,
                     // The runtime calls the callback back, which is the thread's next line.
@@ -179,7 +261,8 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
                 };
                 self.push(&at, Event::SubtaskCancel(cancel))?;
             }
-            Op::Wait | Op::Poll => {
+            Op::SetNew | Op::SetDrop | Op::Join | Op::SubtaskDrop => unreachable!(),
+            Op::Wait | Op::Poll | Op::Drop { .. } => {
                 fail!("{:?} has no after hook", site.op)
             }
             Op::Other(name) => fail!("{name} is not supported yet"),
@@ -204,8 +287,9 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
             RETURNED => self.returned(&subtask),
             STARTED => {
                 self.calls.get_mut(&subtask).unwrap().state = State::Started;
-                let handle = Location::GuestHandle(Slot::new(caller.instance, handle));
-                label::attach(&mut self.ctx, &subtask, handle)?;
+                let handle = Slot::new(caller.instance, handle);
+                label::attach(&mut self.ctx, &subtask, Location::GuestHandle(handle))?;
+                self.subtask_handles.insert(handle, (subtask, false));
                 Ok(())
             }
             _ => fail!("subtask state {state} is not supported yet"),
@@ -217,7 +301,7 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
         &mut self,
         site: u32,
         thread: u32,
-        _set: u32,
+        set: u32,
         code: u32,
         payload: (u32, u32),
     ) -> Result<(), Error> {
@@ -226,12 +310,13 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
         let at = self.at(slot)?;
         let (ready, with) = self.delivered(slot, code, payload.0, payload.1)?;
         let event = match (site.op, ready) {
-            (Op::Wait, Some(ready)) => Event::WaitableSetWait(ready),
+            (Op::Wait, Some(ready)) => Event::WaitableSetWaitRet(ready),
             (Op::Wait, None) => fail!("a wait returned no event"),
             (Op::Poll, ready) => Event::WaitableSetPoll(ready),
             (op, _) => fail!("{op:?} has no event hook"),
         };
-        self.push_with(&at, with, event)
+        let set = self.set_name(Slot::new(slot.instance, set))?;
+        self.push_in_set(&at, with, event, Some(set))
     }
 
     /// The label of the object an event is about.

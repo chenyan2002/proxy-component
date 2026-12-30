@@ -42,10 +42,10 @@ fn is_async(options: &[CanonicalOption]) -> bool {
 }
 
 /// The hooks of a site, or `None` if it isn't observed. Not hooked: deterministic guest
-/// operations that replay never answers (sets, joins, `resume-later`, `thread.index`,
+/// operations that replay never answers (`resume-later`, `thread.index`,
 /// backpressure, context, resources, error contexts, `task.cancel`), synchronous calls
-/// and exports, which the WIT proxies see, the creation, forwarding and drops of stream and
-/// future ends, which a relay sees from its own end, and post-return, which may not call
+/// and exports, which the WIT proxies see, the creation and forwarding of stream and
+/// future ends, and post-return, which may not call
 /// imports.
 pub(crate) fn row(site: &Site) -> Result<Option<Row>> {
     Ok(Some(match (site.kind, &site.op) {
@@ -66,6 +66,18 @@ pub(crate) fn row(site: &Site) -> Result<Option<Row>> {
             params: false,
             ..AROUND
         },
+        (_, Op::WaitableSetNew | Op::WaitableJoin | Op::WaitableSetDrop | Op::SubtaskDrop) => Row {
+            after: true,
+            ..NONE
+        },
+        // Observe a live handle and drain the recorded prerequisites before releasing it.
+        (
+            _,
+            Op::StreamDropReadable { .. }
+            | Op::StreamDropWritable { .. }
+            | Op::FutureDropReadable { .. }
+            | Op::FutureDropWritable { .. },
+        ) => BEFORE,
         (_, Op::WaitableSetWait { .. } | Op::WaitableSetPoll { .. }) => Row {
             event: true,
             ..BEFORE
@@ -109,6 +121,14 @@ pub(crate) fn name(site: &Site) -> &'static str {
         (_, Op::Lower { options, .. }) if is_async(options) => "lower",
         // Only a synchronous call of an async function is hooked.
         (_, Op::Lower { .. }) => "lower-sync",
+        (_, Op::SubtaskDrop) => "subtask.drop",
+        (_, Op::WaitableSetNew) => "waitable-set.new",
+        (_, Op::WaitableJoin) => "waitable.join",
+        (_, Op::WaitableSetDrop) => "waitable-set.drop",
+        (_, Op::StreamDropReadable { .. }) => "stream.drop-readable",
+        (_, Op::StreamDropWritable { .. }) => "stream.drop-writable",
+        (_, Op::FutureDropReadable { .. }) => "future.drop-readable",
+        (_, Op::FutureDropWritable { .. }) => "future.drop-writable",
         (_, Op::WaitableSetWait { .. }) => "waitable-set.wait",
         (_, Op::WaitableSetPoll { .. }) => "waitable-set.poll",
         (_, Op::ThreadYield) => "thread.yield",

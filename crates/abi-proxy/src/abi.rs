@@ -17,6 +17,14 @@ pub enum Op {
     LowerSync,
     Wait,
     Poll,
+    SetNew,
+    Join,
+    SetDrop,
+    SubtaskDrop,
+    Drop {
+        stream: bool,
+        write: bool,
+    },
     /// `thread.yield` and the other built-ins that yield and come back.
     Yield,
     /// `subtask.cancel`, async or not.
@@ -41,7 +49,7 @@ impl Op {
     pub(crate) fn line(&self) -> (&'static str, fn(&Event) -> bool) {
         match self {
             Op::Wait => ("waitable-set.wait", |e| {
-                matches!(e, Event::WaitableSetWait(_))
+                matches!(e, Event::WaitableSetWaitRet(_))
             }),
             Op::Yield => ("thread.yield", |e| matches!(e, Event::ThreadYield)),
             Op::SubtaskCancel => ("subtask.cancel", |e| matches!(e, Event::SubtaskCancel(_))),
@@ -65,6 +73,17 @@ impl Op {
             "callback" => Op::Callback,
             "lower" => Op::Lower,
             "lower-sync" => Op::LowerSync,
+            "subtask.drop" => Op::SubtaskDrop,
+            "waitable-set.new" => Op::SetNew,
+            "waitable.join" => Op::Join,
+            "waitable-set.drop" => Op::SetDrop,
+            "stream.drop-readable"
+            | "stream.drop-writable"
+            | "future.drop-readable"
+            | "future.drop-writable" => Op::Drop {
+                stream: name.starts_with("stream"),
+                write: name.ends_with("writable"),
+            },
             "waitable-set.wait" => Op::Wait,
             "waitable-set.poll" => Op::Poll,
             "thread.yield" | "thread.yield-then-resume" | "thread.yield-then-promote" => Op::Yield,

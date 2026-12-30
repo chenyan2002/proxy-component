@@ -276,15 +276,15 @@ svg text.in{font:11px var(--ui);pointer-events:none}
 {"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-1","method":"test:p3/host.read","args":["#borrow-c"]}}
 {"side":{"Guest":"#task-2"},"Export":{"method":"test:p3/api.peek","args":["#borrow-d"]}}
 {"side":{"Guest":"#task-2"},"Call":{"subtask":"#subtask-2","method":"test:p3/host.read","args":["#borrow-d"]}}
-{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"#subtask-1","event":{"Subtask":{"ret":"10"}}}}
+{"side":{"Guest":"#task-1"},"WaitableSetWaitRet":{"source":"#subtask-1","event":{"Subtask":{"ret":"10"}}}}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Exit"}
 {"side":{"Host":"#task-1"},"ExportRet":{"ret":"10"}}
 {"side":{"Guest":"#task-3"},"Export":{"method":"test:p3/api.peek","args":["#borrow-c"]}}
 {"side":{"Guest":"#task-3"},"Call":{"subtask":"#subtask-3","method":"test:p3/host.read","args":["#borrow-c"]}}
-{"side":{"Guest":"#task-2"},"WaitableSetWait":{"source":"#subtask-2","event":{"Subtask":{"ret":"20"}}}}
+{"side":{"Guest":"#task-2"},"WaitableSetWaitRet":{"source":"#subtask-2","event":{"Subtask":{"ret":"20"}}}}
 {"side":{"Guest":"#task-2"},"CallbackCode":"Exit"}
 {"side":{"Host":"#task-2"},"ExportRet":{"ret":"20"}}
-{"side":{"Guest":"#task-3"},"WaitableSetWait":{"source":"#subtask-3","event":{"Subtask":{"ret":"30"}}}}
+{"side":{"Guest":"#task-3"},"WaitableSetWaitRet":{"source":"#subtask-3","event":{"Subtask":{"ret":"30"}}}}
 {"side":{"Guest":"#task-3"},"CallbackCode":"Exit"}
 {"side":{"Host":"#task-3"},"ExportRet":{"ret":"30"}}
 </script>
@@ -294,7 +294,7 @@ svg text.in{font:11px var(--ui);pointer-events:none}
 // turns, subtask spans, timing windows and findings, and display() prints a line.
 const TraceModel = (() => {
   'use strict';
-  const TURN_START = new Set(['Export', 'Callback', 'WaitableSetWait', 'ThreadYield']);
+  const TURN_START = new Set(['Export', 'Callback', 'WaitableSetWaitRet', 'ThreadYield']);
 
   const time = t => typeof t === 'number' ? t : null;
 
@@ -318,7 +318,7 @@ const TraceModel = (() => {
         side: host ? 'host' : 'guest',
         who: host ? o.side.Host : o.side.Guest,
         with: Array.isArray(o.with) ? o.with.filter(w => typeof w === 'string') : [],
-        kind, data: o[kind], at: time(o.at), overhead: time(o.overhead), calledAt: time(o.called_at), returnedAt: time(o.returned_at), raw: s,
+        set: o.set, kind, data: o[kind], at: time(o.at), overhead: time(o.overhead), calledAt: time(o.called_at), returnedAt: time(o.returned_at), raw: s,
       });
     });
     return { lines, skipped };
@@ -327,7 +327,7 @@ const TraceModel = (() => {
   // The event a wait, a poll or a callback delivered, if the line delivered one.
   function ready(l) {
     if (l.side !== 'guest') return null;
-    if (l.kind !== 'WaitableSetWait' && l.kind !== 'WaitableSetPoll' && l.kind !== 'Callback') return null;
+    if (l.kind !== 'WaitableSetWaitRet' && l.kind !== 'WaitableSetPoll' && l.kind !== 'Callback') return null;
     return l.data && typeof l.data === 'object' && 'source' in l.data ? l.data : null;
   }
   function eventKind(r) {
@@ -356,7 +356,13 @@ const TraceModel = (() => {
     Call: d => `${d.subtask} = ${call(d.method == null ? '<internal>' : d.method, d.args)}`,
     Ret: d => `${d.subtask} -> ${ret(d.ret)}`,
     GuestDrop: d => `drop ${d}`,
-    WaitableSetWait: d => `waitable-set.wait -> ${delivered(d)}`,
+    GuestReadableDrop: d => `drop reader ${d}`,
+    GuestWritableDrop: d => `drop writer ${d}`,
+    WaitableSetNew: () => 'waitable-set.new',
+    WaitableSetDrop: () => 'waitable-set.drop',
+    WaitableJoin: d => `waitable.join ${d}`,
+    WaitableSetWaitStart: () => 'waitable-set.wait',
+    WaitableSetWaitRet: d => `waitable-set.wait -> ${delivered(d)}`,
     WaitableSetPoll: d => `waitable-set.poll -> ${d == null ? 'none' : delivered(d)}`,
     ThreadYield: () => 'thread.yield',
     Read: d => copy('read', d),
@@ -374,13 +380,15 @@ const TraceModel = (() => {
   function display(l) {
     let text;
     try { text = EVENTS[l.kind](l.data); } catch (e) { text = `${l.kind} ${JSON.stringify(l.data)}`; } // the crate would skip it
+    if (l.set) text += ` [${l.set}]`;
+    else if (l.kind === 'WaitableJoin') text += ' [detach]';
     return `${l.side === 'host' ? 'host ' : ''}${l.who}: ${text}`;
   }
   const isGuestHostDrop = l => l.side === 'guest' && l.kind === 'HostDrop';
   // Lines that keep their file order in every layout: the guest's, and export returns.
   const pinned = l => l.side === 'guest' || l.kind === 'ExportRet';
   const isWaitPoint = l => l.side === 'guest' &&
-    (l.kind === 'WaitableSetWait' || l.kind === 'WaitableSetPoll' || (l.kind === 'Callback' && ready(l)));
+    (l.kind === 'WaitableSetWaitRet' || l.kind === 'WaitableSetPoll' || (l.kind === 'Callback' && ready(l)));
   const isControl = l => l.kind === 'CallbackCode' || l.kind === 'ThreadYield' ||
     ((l.kind === 'Callback' || l.kind === 'WaitableSetPoll') && !ready(l));
   const isEndDrop = kind => kind === 'HostReadableDrop' || kind === 'HostWritableDrop';
@@ -492,8 +500,16 @@ const TraceModel = (() => {
       return Object.assign({}, c, { done: done === undefined ? null : done, amb: c.ends.length > 1 });
     });
     for (const h of host) {
-      // Nothing was copied, so no copy of the guest's completed it.
-      if (h.result === 'Cancelled' || (h.result === 'Dropped' && !h.count)) continue;
+      if (h.result === 'Cancelled') continue;
+      if (h.result === 'Dropped') {
+        const kind = h.op === 'HostWrite' ? 'GuestReadableDrop' : 'GuestWritableDrop';
+        const drops = o.chain.filter(i => i < h.seen && lines[i].kind === kind && lines[i].with.includes(o.label));
+        if (drops.length === 1) {
+          h.done = Math.max(h.start, drops[0]);
+          h.amb = lines[drops[0]].with.length > 1;
+        }
+        continue;
+      }
       const before = h.seen == null ? Infinity : h.seen;
       // The guest's copy was there first: the host's completes as it starts.
       const met = guest.filter(g => (g.start == null ? g.done === h.start : g.start < h.start) &&
@@ -865,7 +881,9 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
 
   // ---------- naming ----------
   const SHORT = {
-    Export: 'Export', Call: 'Call', Ret: 'Ret', GuestDrop: 'Drop', WaitableSetWait: 'Wait', WaitableSetPoll: 'Poll',
+    Export: 'Export', Call: 'Call', Ret: 'Ret', GuestDrop: 'Drop',
+    GuestReadableDrop: 'DropR', GuestWritableDrop: 'DropW',
+    WaitableSetNew: 'New set', WaitableJoin: 'Join', WaitableSetDrop: 'Drop set', WaitableSetWaitStart: 'Wait', WaitableSetWaitRet: 'Delivery', WaitableSetPoll: 'Poll',
     ThreadYield: 'Yield', Read: 'Read', Write: 'Write', CancelRead: 'CxlRd', CancelWrite: 'CxlWr', SubtaskCancel: 'CxlSub',
     Callback: 'Cb', HostWrite: 'HWrite', HostRead: 'HRead', HostDone: 'HDone', HostDrop: 'HDrop', HostReadableDrop: 'DropR', HostWritableDrop: 'DropW', ExportRet: 'ExpRet',
   };
@@ -882,7 +900,7 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
   // Why no line shows what completed a copy, if none does.
   const noDone = c => c.done != null || c.seen == null ? '' :
     c.result === 'Cancelled' ? 'the cancel ended it' :
-    c.result === 'Dropped' ? `the ${c.side === 'guest' ? 'host' : 'guest'} dropped its end, which the trace does not show` : 'the trace does not show what completed it';
+    c.result === 'Dropped' ? `the ${c.side === 'guest' ? 'host' : 'guest'} dropped its end, without an identifiable drop in the trace` : 'the trace does not show what completed it';
   // A strip in words, for its tooltip.
   function stateText(s, o) {
     const c = s.copy, took = s.time == null ? '' : ns(s.time), other = s.side === 'guest' ? 'host' : 'guest';

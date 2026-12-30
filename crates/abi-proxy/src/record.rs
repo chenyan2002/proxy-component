@@ -62,7 +62,7 @@ impl<C: Context, W: Writer> Mode<C> for Record<W> {
         entering.back().map(|(task, _)| task)
     }
     fn cancelled(&mut self, _subtask: &Subtask) {}
-    fn turn_ended(_rt: &mut Runtime<C, Self>) -> Result<(), Error> {
+    fn publish_due(_rt: &mut Runtime<C, Self>) -> Result<(), Error> {
         Ok(())
     }
 }
