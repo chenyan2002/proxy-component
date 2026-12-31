@@ -86,7 +86,9 @@ interface types {
   variant event {
     /// The host calls an export function.
     %export(export-call),
-    /// The export function returned to the host.
+    /// The guest called `task.return`. The task may continue running.
+    task-return,
+    /// The host collected the export result and its binding effects.
     export-ret(export-ret),
     /// The host drops a guest resource by handle. The line belongs to the new guest task
     /// that runs the resource's destructor.

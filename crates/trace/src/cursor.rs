@@ -1,34 +1,11 @@
 use crate::*;
-use std::collections::HashMap;
 
-/// A replay's position in its trace, a DAG over its lines (`docs/p3-thin-abi.md`, "The trace as
-/// a DAG"). Two lines are ordered if they name a common object, in file order:
-/// - the guest's lines are one chain;
-/// - each host object is a chain, including pair handoffs;
-/// - resource transfers and drops wait for all outstanding uses. Shared
-///   borrows need not finish in the same order in which they started.
-///
-/// A replay consumes lines out of file order once their predecessors are consumed.
+/// A replay consumes lines in any order allowed by [`predecessors`].
 pub struct Cursor {
     lines: Vec<Line>,
     /// Each line's predecessors.
-    pub(crate) preds: Vec<Vec<usize>>,
+    preds: Vec<Vec<usize>>,
     consumed: Vec<bool>,
-}
-
-/// A chain of the DAG.
-#[derive(PartialEq, Eq, Hash)]
-enum Chain<'a> {
-    Guest,
-    Object(&'a str),
-    Resource(&'a str),
-}
-
-/// The last change to an object and the uses since then.
-#[derive(Default)]
-struct Access {
-    change: Option<usize>,
-    uses: Vec<usize>,
 }
 
 /// Replay takes pair candidates and typed effects from the record. It checks
@@ -48,74 +25,6 @@ fn untimed(line: &Line) -> Line {
 /// exports proxy reports when it sees the return.
 fn is_end_line(line: &Line) -> bool {
     line.host_object().is_some() && line.event.host_end().is_some()
-}
-
-/// Direct predecessors of each observation, indexed from zero. This is the
-/// same graph used by the replay cursor. Callers can inspect it without
-/// cloning the observations or creating a replay.
-pub fn predecessors(lines: &[Line]) -> Vec<Vec<usize>> {
-    let mut last: HashMap<Chain, Access> = HashMap::new();
-    let mut scopes = HashMap::new();
-    let mut preds = Vec::with_capacity(lines.len());
-    for (i, line) in lines.iter().enumerate() {
-        let mut p = Vec::new();
-        let mut access = |chain, write| {
-            let prior = last.entry(chain).or_default();
-            let mut after = |j| {
-                if j != i && !p.contains(&j) {
-                    p.push(j);
-                }
-            };
-            if let Some(j) = prior.change {
-                after(j);
-            }
-            if write {
-                prior.uses.drain(..).for_each(after);
-                prior.change = Some(i);
-            } else {
-                prior.uses.push(i);
-            }
-        };
-        access(
-            match &line.side {
-                Side::Host(object) => Chain::Object(object),
-                Side::Guest(_) => Chain::Guest,
-            },
-            true,
-        );
-        for pair in line.pairs() {
-            access(Chain::Object(pair), true);
-        }
-        let mut ending = &[][..];
-        match (&line.side, &line.event) {
-            (Side::Guest(task), Event::Export(_)) => {
-                scopes.insert(task, line.effects.as_slice());
-            }
-            (Side::Host(task), Event::ExportRet(_)) => {
-                // The proxy can still use a borrowed argument until it
-                // reports the result. A lend also expires here.
-                ending = scopes.remove(task).unwrap_or_default();
-            }
-            (_, Event::HostDrop(label) | Event::GuestDrop(label)) => {
-                access(Chain::Resource(label), true)
-            }
-            _ => {}
-        }
-        let scoped = ending
-            .iter()
-            .filter(|e| matches!(e, Effect::Borrow(_) | Effect::Lend(_)));
-        for effect in line.effects.iter().chain(scoped) {
-            match effect {
-                Effect::Bind(label) | Effect::Move(label) | Effect::Lend(label) => {
-                    access(Chain::Resource(label), true)
-                }
-                Effect::Borrow(label) => access(Chain::Resource(label), false),
-                Effect::Readable(_) | Effect::Writable(_) => {}
-            }
-        }
-        preds.push(p);
-    }
-    preds
 }
 
 impl Cursor {
@@ -159,29 +68,27 @@ impl Cursor {
     /// to the same prerequisites. For `ExportRet`, wait for the exports proxy
     /// to report the return that hands over a resource or an end.
     pub fn pending(&self) -> Option<&Line> {
-        self.pending_index().map(|i| &self.lines[i])
-    }
-
-    fn pending_index(&self) -> Option<usize> {
         // A final read or drop can still depend on the return that creates its mock.
         let head = self.head().or_else(|| self.first(is_end_line))?;
-        // A consumed line's ancestors are all consumed, so the search stops at one.
-        let mut seen = vec![false; self.lines.len()];
-        let mut stack = vec![head];
+        // Every earlier guest line is consumed. Any outstanding ancestor
+        // is therefore a host line, and a consumed one ends the search on its path.
         let mut found = is_end_line(&self.lines[head]).then_some(head);
+        if self.preds[head].iter().all(|&j| self.consumed[j]) {
+            return found.map(|i| &self.lines[i]);
+        }
+        let mut seen = vec![false; head];
+        let mut stack = vec![head];
         while let Some(i) = stack.pop() {
             for &j in &self.preds[i] {
                 if self.consumed[j] || seen[j] {
                     continue;
                 }
                 seen[j] = true;
-                if matches!(self.lines[j].side, Side::Host(_)) {
-                    found = Some(found.map_or(j, |f| f.min(j)));
-                }
+                found = Some(found.map_or(j, |f| f.min(j)));
                 stack.push(j);
             }
         }
-        found
+        found.map(|i| &self.lines[i])
     }
 
     /// Checks a line the run would write against the trace, and consumes the trace's: the next
@@ -246,22 +153,29 @@ mod tests {
     }
 
     #[test]
-    fn a_callback_uses_its_event_to_interpret_effects() {
+    fn collection_follows_resolution_but_can_precede_later_guest_work() {
         let lines = parse(
-            r##"{"side":{"Host":"#p"},"HostWrite":{"items":"[1]"}}
-{"side":{"Guest":"#t"},"effects":[{"Writable":"#p"}],"Callback":{"source":"#s","event":{"Subtask":{"ret":"#p"}}}}
-{"side":{"Guest":"#t"},"effects":[{"Writable":"#p"}],"Callback":{"source":"@0:4","event":{"StreamRead":{"count":1,"result":"Completed"}}}}
-{"side":{"Guest":"#t"},"GuestReadableDrop":"#p"}
-{"side":{"Host":"#p"},"HostWritableDrop":null}
+            r##"{"side":{"Guest":"#a"},"Export":{"method":"a","args":[]}}
+{"side":{"Guest":"#b"},"Export":{"method":"b","args":[]}}
+{"side":{"Guest":"#a"},"TaskReturn":null}
+{"side":{"Guest":"#a"},"ThreadYield":null}
+{"side":{"Host":"#a"},"ExportRet":{"ret":null}}
+{"side":{"Host":"#b"},"ExportRet":{"ret":null}}
+{"side":{"Guest":"#a"},"CallbackCode":"Exit"}
 "##,
         );
-        // The relay can run before subtask delivery. The guest's copy
-        // meets it via a candidate, and the named drop needs no candidate.
-        let preds = predecessors(&lines);
-        assert!(preds[1].is_empty());
-        assert_eq!(preds[2], [1, 0]);
-        assert_eq!(lines[2].pair_end(), None);
-        assert_eq!(preds[4], [3]);
+        let mut cursor = Cursor::new(lines.clone());
+        // The synchronous invocation alone enables b's collection.
+        cursor.push(&lines[0]).unwrap();
+        assert!(cursor.push(&lines[5]).is_err());
+        cursor.push(&lines[1]).unwrap();
+        cursor.push(&lines[5]).unwrap();
+        // a needs its explicit return, but can still be running.
+        assert!(cursor.push(&lines[4]).unwrap_err().contains("before it"));
+        for i in [2, 4, 3, 6] {
+            cursor.push(&lines[i]).unwrap();
+        }
+        cursor.finish().unwrap();
     }
 
     /// A task that writes a stream and a future the host reads, and gets their events at two

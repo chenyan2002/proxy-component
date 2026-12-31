@@ -75,6 +75,11 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
                 let set = self.callback_sets.remove(&slot);
                 self.push_in_set(&at, Event::Callback(ready), set)?;
             }
+            Op::TaskReturn => {
+                // Resolution belongs to the task, even on a spawned thread.
+                let task = self.at(slot)?.task;
+                self.push(&crate::At::task(task), Event::TaskReturn)?;
+            }
             Op::LowerSync => {
                 self.current = Some(slot);
                 self.sync_caller = Some(slot);
@@ -257,7 +262,7 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
                 self.push(&at, Event::SubtaskCancel(cancel))?;
             }
             Op::SetNew | Op::SetDrop | Op::Join | Op::SubtaskDrop => unreachable!(),
-            Op::Wait | Op::Poll | Op::Drop { .. } => {
+            Op::TaskReturn | Op::Wait | Op::Poll | Op::Drop { .. } => {
                 fail!("{:?} has no after hook", site.op)
             }
             Op::Other(name) => fail!("{name} is not supported yet"),

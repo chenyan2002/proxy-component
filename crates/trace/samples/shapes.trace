@@ -6,7 +6,7 @@
 {"side":{"Guest":"#thread-1"},"ThreadYield":null}
 {"side":{"Guest":"#task-1"},"Callback":{"source":"#subtask-2","event":{"Subtask":{"ret":"3"}}},"at":9,"called_at":2,"returned_at":5}
 {"side":{"Guest":"#task-1"},"WaitableSetPoll":null}
-{"side":{"Guest":"#task-1"},"ThreadYield":null}
+{"side":{"Guest":"#task-1"},"TaskReturn":null}
 {"side":{"Host":"#task-1"},"ExportRet":{"ret":"4"}}
 {"side":{"Guest":"#task-2"},"HostDrop":"#x-1"}
 {"side":{"Guest":"#task-1"},"WaitableSetWaitRet":{"source":"@0:3","event":{"StreamRead":{"count":2,"result":"Completed"}}}}

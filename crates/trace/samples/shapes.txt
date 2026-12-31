@@ -6,8 +6,8 @@
 6 [5] #thread-1: thread.yield
 7 [6] #task-1: callback #subtask-2 -> 3
 8 [7] #task-1: waitable-set.poll -> none
-9 [8] #task-1: thread.yield
-10 [] host #task-1: 4
+9 [1 8] #task-1: task.return
+10 [9] host #task-1: 4
 11 [9] #task-2: drop #x-1
 12 [11] #task-1: waitable-set.wait -> @0:3 read 2
 13 [12] #task-1: waitable-set.poll -> @0:4 write, dropped

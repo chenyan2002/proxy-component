@@ -97,12 +97,16 @@ states('guest reader closes before host collection', text([
   g('GuestReadableDrop', '@0:5', '#future-1'),
   h('#future-1', 'HostDone', { count: 0, items: null, result: 'Dropped' }),
 ]), { '#future-1': 'host:flight 1-2 host:done 2-3' });
-states('ex-wait', ex('ex-wait'), {
+const response = states('ex-wait', ex('ex-wait'), {
   // The second read finds the write used up, and is in flight until the guest's drop.
-  '#stream-1': 'guest:flight 3-7 guest:done 7-18 host:done 7-8 host:flight 9-20',
-  '#future-1': 'guest:flight 4-10 guest:done 10-22 host:done 10-11',
-  '#future-2': 'host:flight 13-14',
+  '#stream-1': 'guest:flight 4-8 guest:done 8-19 host:done 8-9 host:flight 10-21',
+  '#future-1': 'guest:flight 5-11 guest:done 11-23 host:done 11-12',
+  '#future-2': 'host:flight 14-15',
 });
+const collected = response.lines.find(l => l.kind === 'ExportRet').i;
+const resolved = response.lines.find(l => l.kind === 'TaskReturn').i;
+check(response.preds[collected].includes(resolved) && !response.soft[collected].includes(collected - 1),
+  'export collection follows task.return independently of later guest work');
 states('ex-handler', ex('ex-handler'), { '#stream-1': 'host:flight 8-9' });
 states('ex-lend', ex('ex-lend'), {});
 // A whole request, recorded: the guest slept 253.1 ms by its own clock, which it read around the wait.

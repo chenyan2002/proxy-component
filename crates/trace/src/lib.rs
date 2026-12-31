@@ -11,14 +11,17 @@
 
 use serde::{Deserialize, Serialize};
 
-/// A replay's cursor: only the recorder, which holds the trace, needs it. A crate that only
-/// passes lines around, like the proxy runtime, leaves it out.
+// The runtime that only passes lines around needs neither analysis nor replay.
+#[cfg(feature = "logic")]
+mod analysis;
 #[cfg(feature = "logic")]
 mod cursor;
 mod display;
 mod semantics;
 #[cfg(feature = "logic")]
-pub use cursor::{Cursor, predecessors};
+pub use analysis::predecessors;
+#[cfg(feature = "logic")]
+pub use cursor::Cursor;
 pub use semantics::End;
 #[cfg(all(test, feature = "logic"))]
 mod samples;

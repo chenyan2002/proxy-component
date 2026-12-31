@@ -32,9 +32,8 @@ fn samples() -> Vec<(PathBuf, String)> {
 fn the_samples_read_and_order_as_written() {
     for (path, text) in samples() {
         let lines = parse(&text);
-        let cursor = Cursor::new(lines.clone());
         let mut got = String::new();
-        for (i, (line, preds)) in lines.iter().zip(&cursor.preds).enumerate() {
+        for (i, (line, preds)) in lines.iter().zip(predecessors(&lines)).enumerate() {
             let preds: BTreeSet<usize> = preds.iter().map(|j| j + 1).collect();
             let preds: Vec<String> = preds.iter().map(usize::to_string).collect();
             got += &format!("{} [{}] {line}\n", i + 1, preds.join(" "));
@@ -87,6 +86,7 @@ shapes!(event, EVENTS, Event {
     Event::WaitableSetWaitRet(_) => "WaitableSetWaitRet",
     Event::WaitableSetPoll(Some(_)) => "WaitableSetPoll",
     Event::WaitableSetPoll(None) => "WaitableSetPoll, none",
+    Event::TaskReturn => "TaskReturn",
     Event::ThreadYield => "ThreadYield",
     Event::Read(GuestCopy { len: Some(_), .. }) => "Read of a stream",
     Event::Read(GuestCopy { len: None, .. }) => "Read of a future",

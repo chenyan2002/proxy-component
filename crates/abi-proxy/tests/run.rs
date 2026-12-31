@@ -407,6 +407,7 @@ fn overlapping_exports_record_their_own_turns() -> Result<()> {
             r##"{"WaitableSetWaitRet":{"source":"#subtask-2","event":{"Subtask":{"ret":"1010"}}}}"##,
             r##"{"WaitableJoin":"#subtask-2"}"##,
             r#""WaitableSetDrop""#,
+            r#""TaskReturn""#,
             r#"{"CallbackCode":"Exit"}"#,
             r#"{"ExportRet":{"ret":"1020"}}"#,
         ]
@@ -418,6 +419,7 @@ fn overlapping_exports_record_their_own_turns() -> Result<()> {
             r#"{"CallbackCode":"Yield"}"#,
             // The callback, with no event.
             r#"{"Callback":null}"#,
+            r#""TaskReturn""#,
             r#"{"CallbackCode":"Exit"}"#,
             r#"{"ExportRet":{"ret":"8"}}"#,
         ]
@@ -434,6 +436,7 @@ fn overlapping_exports_record_their_own_turns() -> Result<()> {
             r##"{"Callback":{"source":"#subtask-5","event":{"Subtask":{"ret":"1050"}}}}"##,
             r##"{"WaitableJoin":"#subtask-5"}"##,
             r#""WaitableSetDrop""#,
+            r#""TaskReturn""#,
             r#"{"CallbackCode":"Exit"}"#,
             r#"{"ExportRet":{"ret":"1050"}}"#,
         ]
@@ -445,6 +448,7 @@ fn overlapping_exports_record_their_own_turns() -> Result<()> {
             // A synchronous call: the result at the call site, after the caller blocked.
             r##"{"Call":{"subtask":"#subtask-6","method":"get","args":["103"]}}"##,
             r##"{"Ret":{"subtask":"#subtask-6","ret":"1030"}}"##,
+            r#""TaskReturn""#,
             r#"{"CallbackCode":"Exit"}"#,
             r#"{"ExportRet":{"ret":"1030"}}"#,
         ]
@@ -484,10 +488,12 @@ fn a_call_between_instances_has_no_method() -> Result<()> {
 {"side":{"Guest":"#task-1"},"set":"#set-1","WaitableJoin":"#subtask-1"}
 {"side":{"Guest":"#task-1"},"set":"#set-1","WaitableSetWaitStart":null}
 {"side":{"Guest":"#task-2"},"Callback":null}
+{"side":{"Guest":"#task-2"},"TaskReturn":null}
 {"side":{"Guest":"#task-2"},"CallbackCode":"Exit"}
 {"side":{"Guest":"#task-1"},"set":"#set-1","WaitableSetWaitRet":{"source":"#subtask-1","event":{"Subtask":{"ret":null}}}}
 {"side":{"Guest":"#task-1"},"WaitableJoin":"#subtask-1"}
 {"side":{"Guest":"#task-1"},"set":"#set-1","WaitableSetDrop":null}
+{"side":{"Guest":"#task-1"},"TaskReturn":null}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Exit"}
 {"side":{"Host":"#task-1"},"ExportRet":{"ret":"42"}}
 "##

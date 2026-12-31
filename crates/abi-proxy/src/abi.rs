@@ -15,6 +15,7 @@ pub enum Op {
     Lower,
     /// A synchronous lowering of an async function.
     LowerSync,
+    TaskReturn,
     Wait,
     Poll,
     SetNew,
@@ -73,6 +74,7 @@ impl Op {
             "callback" => Op::Callback,
             "lower" => Op::Lower,
             "lower-sync" => Op::LowerSync,
+            "task.return" => Op::TaskReturn,
             "subtask.drop" => Op::SubtaskDrop,
             "waitable-set.new" => Op::SetNew,
             "waitable.join" => Op::Join,

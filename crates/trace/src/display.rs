@@ -93,6 +93,7 @@ impl fmt::Display for Event {
             }
             // A callback with no event: the task runs again after it yielded.
             Event::Callback(None) => f.write_str("resume"),
+            Event::TaskReturn => f.write_str("task.return"),
             Event::ThreadYield => f.write_str("thread.yield"),
             Event::CallbackCode(code) => write!(f, "-> {code:?}"),
             // A stream's copy has its length, a future's none.

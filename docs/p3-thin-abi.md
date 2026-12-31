@@ -527,6 +527,9 @@ no proxy, so its `Ret` or its event has none.
     event).
   - `WaitableSetPoll`: `waitable-set.poll` returned this event, or `null` if nothing was
     pending yet; it doesn't block.
+  - `TaskReturn` marks the guest calling `task.return` on its task. The
+    `before` hook passes no result values. Only `ExportRet` carries an
+    export's result and the effects of its handoff to the host.
   - `ThreadYield`: `thread.yield`, or another built-in that yields and comes back, returned.
   - `Read`, `Write`, `CancelRead` and `CancelWrite`: a stream's or a future's, which the
     copy's `len` tells apart (see below).
@@ -559,6 +562,7 @@ no proxy, so its `Ret` or its event has none.
 {"side":{"Guest":"#task-1"},"WaitableSetPoll":null}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Wait"}
 {"side":{"Guest":"#task-1"},"Callback":{"source":"#subtask-1","event":{"Subtask":{"ret":"()"}}}}
+{"side":{"Guest":"#task-1"},"TaskReturn":null}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Exit"}
 {"side":{"Host":"#task-1"},"effects":[{"Move":"#response-1"}],"ExportRet":{"ret":"ok(#response-1)"}}
 ```
@@ -574,7 +578,7 @@ and the Makefile's `wasmtime` do.
 
 ## The trace as a DAG
 
-**Proposed, not built.** The file above is one linearization of a partial order. Hooks are
+The file above is one linearization of a partial order. Hooks are
 synchronous and the store is cooperative, so the file order is the order things happened in, but
 part of it is accident: where a relay happened to run between two turns, or when the exports
 proxy was next scheduled. A replay that follows the file line by line reproduces the accidents
@@ -594,14 +598,24 @@ possible host ends. Both cases use the host's direction.
 {"side":{"Guest":"#task-1"},"effects":[{"Readable":"#stream-1"}],"WaitableSetWaitRet":{"source":"@0:5","event":{"StreamWrite":{"count":33,"result":"Completed"}}}}
 ```
 
-Guest lines form one chain, including export calls and host destructors.
-A host line names the pair it acts on or the task returning an export
-result. Each host object has its own chain, which includes guest
-operations on the pair and the handoffs that make its host end available.
+### Causal order
 
-The cursor tracks the last change to each resource and the uses since
-then. A use follows the last change. A change follows the last change
-and all intervening uses. Independent borrows can return in either order.
+`trace::predecessors` builds the replay graph in one pass over the recording.
+For each location a read follows the last write. A write follows the last
+write and all reads since it. The graph keeps one edge per pair of lines.
+
+| Location | Writes | Reads |
+| --- | --- | --- |
+| Guest order | Every guest line, including exports and host destructors | — |
+| Task | `Export`, `TaskReturn` and `ExportRet` for the same task | — |
+| Pair order | Host actions, guest operations on the pair and handoffs that make the host end available | — |
+| Resource binding | `Bind`, `Move`, `Lend`, expiry of a lend and either party's drop | `Borrow` and the return of an export that borrowed it |
+
+The last write to the task gives `Export → TaskReturn → ExportRet` when
+the guest explicitly returns. A synchronous export gives `Export → ExportRet`
+by the same rule. The guest can keep running after `TaskReturn`. Collecting
+the result need not wait for those later guest lines or for task exit.
+An internal guest call can have a `TaskReturn` without an exports proxy.
 
 Guest operations that meet the host's end use `effects` as follows.
 
@@ -687,6 +701,7 @@ they presumably fell:
 ```jsonl
 {"side":{"Guest":"#task-1"},"effects":[{"Move":"#fields-1"},{"Readable":"#stream-1"},{"Readable":"#future-1"}],"Call":{"subtask":"#subtask-7","method":"wasi:http/types/response@0.3.2.new","args":["#fields-1","some(#stream-1)","#future-1"]}}
 {"side":{"Guest":"#task-1"},"effects":[{"Bind":"#response-1"},{"Writable":"#future-2"}],"Ret":{"subtask":"#subtask-7","ret":"(#response-1, #future-2)"}}
+{"side":{"Guest":"#task-1"},"TaskReturn":null}
 {"side":{"Guest":"#task-1"},"effects":[{"Readable":"#stream-1"}],"Write":{"end":"@0:5","len":33,"result":"Blocked"}}
 {"side":{"Guest":"#task-1"},"effects":[{"Readable":"#future-1"}],"Write":{"end":"@0:7","len":null,"result":"Blocked"}}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Yield"}
@@ -709,7 +724,8 @@ they presumably fell:
 {"side":{"Guest":"#task-1"},"effects":[{"Readable":"#future-1"}],"Callback":{"source":"@0:7","event":{"FutureWrite":"Completed"}}}
 ```
 
-One row per chain, and a vertical edge at each pair dependency (`Code:` is a `CallbackCode`):
+The pair dependencies below start at the writes following `TaskReturn`. The task edge from
+`TaskReturn` to `ExportRet` is omitted. `Code` abbreviates `CallbackCode`.
 
 ```text
 guest      Write ─────── Write ─────── Code:Yield ─ Callback ─ Code:Wait ─ Callback ─ Code:Wait ───────────────────────── Callback
@@ -796,9 +812,6 @@ What this changes elsewhere:
   copy result and, for reads, what the guest wrote.
 - **`waitable.join`** records the member and its destination. A fuzzer can
   use the live runtime to find other ready members at a delivery point.
-- **`task.return` stays unhooked.** A replay's exports proxy gets a result when the guest
-  returns it. A hook would only place a divergence at its turn, and tell a fuzzer the earliest
-  point the host may use a result.
 - **Fuzz** chooses the host's lines instead of reading them, one event at a time, so it
   explores the host's values, orders and timings, and writes a trace this replay reproduces.
   It cannot steer the guest's own picks without the gate or the private set of
@@ -1034,8 +1047,8 @@ own work, and a Γ call from the exports proxy never interleaves with a hook. *B
 still remain at the end of the call") unless it has dropped the borrow, even if it drops it
 later in the same turn or the next. **Decision:** the imports proxy serves Γ to the exports
 proxy with no locking beyond the runtime's. A task's lend scope ends at its `ExportRet`, which
-the exports proxy reports with the task's label (`export-ret`), so Γ needs no `end-scope` of
-its own, and no hook. Γ calls from the exports proxy name their task, since exports overlap.
+the exports proxy reports with the task's label (`export-ret`). The guest must already have
+dropped the borrows by `TaskReturn`. Γ retains the bindings through collection.
 
 **S6 result** (Wasmtime 51.0.1, wit-bindgen 0.63 with `async-spawn`; its tests were removed
 with the spawned-task relays once S10 replaced them). The proxy returns each stream at once
@@ -1358,9 +1371,8 @@ linear cursor.
   thread. So every line names one of the two: the host's `HostDrop` of a guest resource opens a task, which
   the destructor's lines are in, and which `host-dropped` (in `export-record` and
   `export-replay`) ends once the drop returns.
-- **d. The DAG cursor**, in `trace`. `Cursor::new` gives each line its chain (the guest's, or
-  `host`'s) and its predecessors: the last earlier line of its chain and of each object in its
-  `effects`, where an object's chain is its host lines and the lines that name it in `effects`.
+- **d. The DAG cursor**, in `trace`. `Cursor::new` uses the same
+  [causal order](#causal-order) as readers that call `trace::predecessors` directly.
   `check` takes the first line left of the run line's chain, which must be enabled. `next` is
   the guest's first line left, `next_of` the first of a host chain, and `pending` the first
   host line left that `next` follows from. After the last guest line, `pending` selects the
