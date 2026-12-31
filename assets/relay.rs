@@ -137,6 +137,24 @@ impl Side {
             Sender::Host
         }
     }
+    /// A relay can convert more values than the guest accepts. Keep the
+    /// effects of host offers separate per item until the write completes.
+    fn values<T: Relate>(&self, items: &[T]) -> Vec<Value> {
+        let sender = self.sender();
+        if self.from_guest || !T::HAS {
+            return values(items, sender);
+        }
+        let end = format!("#{}", self.label);
+        items
+            .iter()
+            .map(|item| {
+                let value = item.synth(sender, None);
+                abi_proxy::component::offer_item::<Io>(&end);
+                value
+            })
+            .collect()
+    }
+
     /// The guest dropped its end.
     fn guest_dropped(&self) {
         dropped(&self.label, guest_end(self.from_guest));

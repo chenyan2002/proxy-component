@@ -1,6 +1,12 @@
 package proxy:recorder@0.1.0;
 
 interface types {
+  /// Resource occurrences name the underlying binding, including for
+  /// borrows. Pair occurrences name the end held by the host.
+  variant effect {
+    bind(string), lend(string), move(string), %borrow(string),
+    readable(string), writable(string),
+  }
   record export-call { method: string, args: list<string> }
   record export-ret { ret: option<string> }
   record call { subtask: string, method: option<string>, args: list<string> }
@@ -40,13 +46,12 @@ interface types {
   record subtask-cancel { subtask: string, %result: cancel-return }
   /// What an async lift or its callback returns to the runtime: the callback code.
   enum callback-code { exit, %yield, wait }
-  /// The guest got `event` about the waitable `source`. A subtask's source is its label. A
-  /// stream or future end's is the guest's handle, `@instance:handle`, until the guest can
-  /// name an end's pair (`docs/p3-thin-abi.md`, "Pair identity").
+  /// The guest got `event` about `source`. A subtask or an identified
+  /// pair uses its label. An unresolved end uses `@instance:handle`.
   record ready { source: string, event: waitable-event }
   /// The guest's own read or write on its end of a stream or future, and what it returned.
   record guest-copy {
-    /// The guest's handle, `@instance:handle`, as a `ready`'s source.
+    /// The pair label or unresolved handle, as in a `ready`'s source.
     end: string,
     /// A stream operation's length in items. None for a future's.
     len: option<u32>,
@@ -66,9 +71,9 @@ interface types {
   record host-write { items: string }
   /// The host starts reading up to `capacity` items from the guest's end.
   record host-read { capacity: u32 }
-  /// The host's operation on its end completed: the count of items copied, for a read also the
-  /// `items` as a WAVE list, and how it ended. A write's `items` are none: its `host-write` has
-  /// them.
+  /// The count and outcome of the copy. Reads carry a WAVE list of
+  /// exactly the items received, including an empty list for zero items.
+  /// Writes carry no list. Only the first `count` offered items transferred.
   record host-done {
     count: u32,
     items: option<string>,
@@ -177,11 +182,10 @@ interface types {
   record line {
     /// Who did it.
     side: side,
-    /// The streams and futures this line has to stay in order with, besides its own `side`. For
-    /// the guest's copy, its cancel, drop or event, these are all the ones its handle could mean.
-    /// For an `export-ret`, they are the ones in the result. Empty for any other line. See "The
-    /// trace as a DAG" in `docs/p3-thin-abi.md`.
-    %with: list<string>,
+    /// Typed occurrences in delivered values. On a guest operation
+    /// with an unresolved end, these are possible host ends instead.
+    /// The event's logical pair name takes precedence when present.
+    effects: list<effect>,
     /// The set created, joined, dropped, or used for a wait, poll or callback.
     set: option<string>,
     /// What happened.
@@ -227,7 +231,9 @@ interface types {
 
 /// What the runtime in the imports proxy (crates/abi-proxy) gives the recorder in a record.
 interface %record {
-  use types.{line};
+  use types.{line, effect};
+  /// Begin collecting Γ's effects and take those since the last call.
+  take-effects: func() -> list<effect>;
   /// Writes `line` to the trace.
   write: func(line: line);
 }
@@ -245,7 +251,7 @@ interface replay {
   next: func() -> option<line>;
   /// The next line of `side`: of a guest's thread, e.g. `guest("#task-1")`, or of the host's
   /// object, e.g. `host("#task-1")` for the task's `export-ret`. A stream or future
-  /// also meets guest lines that name it in `with`.
+  /// also meets guest operations and handoffs on the pair.
   next-of: func(side: side) -> option<line>;
 
   /// The earliest outstanding host prerequisite of the next guest line.

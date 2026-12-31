@@ -76,7 +76,14 @@ serde_json = "1"
 wit-bindgen = { workspace = true, features = ["macros"] }
 "#,
         // The WIT has `proxy:recorder/types`, which it generates.
-        sources!["trace": "src/display.rs", "src/lib.rs", "wit/recorder.wit", "wit/util.wit"],
+        sources![
+            "trace":
+            "src/display.rs",
+            "src/lib.rs",
+            "src/semantics.rs",
+            "wit/recorder.wit",
+            "wit/util.wit",
+        ],
     ),
 ];
 

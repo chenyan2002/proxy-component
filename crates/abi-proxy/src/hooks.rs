@@ -71,9 +71,9 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
             Op::Callback => {
                 self.current = Some(slot);
                 let at = self.at(slot)?;
-                let (ready, with) = self.delivered(slot, a, b, c)?;
+                let ready = self.delivered(slot, a, b, c)?;
                 let set = self.callback_sets.remove(&slot);
-                self.push_in_set(&at, with, Event::Callback(ready), set)?;
+                self.push_in_set(&at, Event::Callback(ready), set)?;
             }
             Op::LowerSync => {
                 self.current = Some(slot);
@@ -90,12 +90,7 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
             | Op::SubtaskCancel) => {
                 if matches!(op, Op::Wait) {
                     let set = self.set_name(Slot::new(slot.instance, a))?;
-                    self.push_in_set(
-                        &self.at(slot)?,
-                        vec![],
-                        Event::WaitableSetWaitStart,
-                        Some(set),
-                    )?;
+                    self.push_in_set(&self.at(slot)?, Event::WaitableSetWaitStart, Some(set))?;
                 }
                 self.expect(slot, &op)?;
                 self.end_turn()?;
@@ -111,8 +106,8 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
                 // A reader drop can change a pending Completed(n) to Dropped(n).
                 // Collect exactly the host lines that precede this drop in the DAG.
                 M::publish_due(self)?;
-                let with = self.mode.ends(&self.ctx, stream, write);
-                self.push_with(&at, with, event)?;
+                self.delivery.effects = self.mode.candidates(&self.ctx, stream, write);
+                self.push(&at, event)?;
             }
             Op::SetNew | Op::SetDrop | Op::Join | Op::SubtaskDrop => {
                 fail!("set changes have only an after hook")
@@ -141,13 +136,13 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
                 let set = format!("#set-{}", self.next_set);
                 self.next_set += 1;
                 self.sets.insert(key(result as u32), set.clone());
-                return self.push_in_set(&self.here()?, vec![], Event::WaitableSetNew, Some(set));
+                return self.push_in_set(&self.here()?, Event::WaitableSetNew, Some(set));
             }
             Op::SetDrop => {
                 let Some(set) = self.sets.remove(&key(a)) else {
                     fail!("unknown waitable set {a}");
                 };
-                return self.push_in_set(&self.here()?, vec![], Event::WaitableSetDrop, Some(set));
+                return self.push_in_set(&self.here()?, Event::WaitableSetDrop, Some(set));
             }
             Op::SubtaskDrop => {
                 // Dropping a waitable implicitly detaches it, even after delivery.
@@ -168,7 +163,7 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
                     }
                     None => end_name(slot, a),
                 };
-                return self.push_in_set(&self.here()?, vec![], Event::WaitableJoin(name), set);
+                return self.push_in_set(&self.here()?, Event::WaitableJoin(name), set);
             }
             _ => {}
         }
@@ -192,7 +187,7 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
                 if let Some(name) = &set {
                     self.callback_sets.insert(slot, name.clone());
                 }
-                self.push_in_set(&at, vec![], Event::CallbackCode(code), set)?;
+                self.push_in_set(&at, Event::CallbackCode(code), set)?;
                 match code {
                     CallbackCode::Exit => label::close(&mut self.ctx, at.task.as_ref().unwrap())?,
                     // The runtime calls the callback back, which is the thread's next line.
@@ -226,8 +221,8 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
                     Event::Read(copy)
                 };
                 let at = self.at(slot)?;
-                let with = self.mode.ends(&self.ctx, stream, write);
-                self.push_with(&at, with, event)?;
+                self.delivery.effects = self.mode.candidates(&self.ctx, stream, write);
+                self.push(&at, event)?;
             }
             Op::Cancel { write, stream } => {
                 let cancel = GuestCancel {
@@ -239,8 +234,8 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
                     false => Event::CancelRead(cancel),
                 };
                 let at = self.at(slot)?;
-                let with = self.mode.ends(&self.ctx, stream, write);
-                self.push_with(&at, with, event)?;
+                self.delivery.effects = self.mode.candidates(&self.ctx, stream, write);
+                self.push(&at, event)?;
             }
             Op::SubtaskCancel => {
                 let at = self.at(slot)?;
@@ -308,7 +303,7 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
         let (site, slot) = self.site(site, thread)?;
         self.current = Some(slot);
         let at = self.at(slot)?;
-        let (ready, with) = self.delivered(slot, code, payload.0, payload.1)?;
+        let ready = self.delivered(slot, code, payload.0, payload.1)?;
         let event = match (site.op, ready) {
             (Op::Wait, Some(ready)) => Event::WaitableSetWaitRet(ready),
             (Op::Wait, None) => fail!("a wait returned no event"),
@@ -316,7 +311,7 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
             (op, _) => fail!("{op:?} has no event hook"),
         };
         let set = self.set_name(Slot::new(slot.instance, set))?;
-        self.push_in_set(&at, with, event, Some(set))
+        self.push_in_set(&at, event, Some(set))
     }
 
     /// The label of the object an event is about.
@@ -337,7 +332,7 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
     }
 
     /// The event `code` with payload `p1`, `p2` that the guest's thread `slot` got by a wait, a
-    /// poll or a callback, none for `EVENT_NONE`, and the ends it meets, the line's `with`. A
+    /// poll or a callback, none for `EVENT_NONE`, and the candidate ends in `effects`. A
     /// subtask's event retires its label.
     fn delivered(
         &mut self,
@@ -345,9 +340,9 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
         code: u32,
         p1: u32,
         p2: u32,
-    ) -> Result<(Option<Ready>, Vec<String>), Error> {
+    ) -> Result<Option<Ready>, Error> {
         if code == EVENT_NONE {
-            return Ok((None, vec![]));
+            return Ok(None);
         }
         if let EVENT_STREAM_READ..=EVENT_FUTURE_WRITE = code {
             let ready = Ready {
@@ -356,7 +351,8 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
             };
             let stream = matches!(code, EVENT_STREAM_READ | EVENT_STREAM_WRITE);
             let write = matches!(code, EVENT_STREAM_WRITE | EVENT_FUTURE_WRITE);
-            return Ok((Some(ready), self.mode.ends(&self.ctx, stream, write)));
+            self.delivery.effects = self.mode.candidates(&self.ctx, stream, write);
+            return Ok(Some(ready));
         }
         let subtask = self.source(slot, code, p1)?;
         let event = match self.ended(&subtask, p2)? {
@@ -368,7 +364,7 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
             source: subtask.to_string(),
             event,
         };
-        Ok((Some(ready), vec![]))
+        Ok(Some(ready))
     }
 
     /// The guest learned that `subtask` ended in `state`, by an event or by its cancel: retires
@@ -385,7 +381,7 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
                     // No proxy sees a call between two instances of the guest.
                     (false, _) => None,
                 };
-                self.times = call.times;
+                self.delivery = call.delivery;
                 Some(Returned { ret })
             }
             CANCELLED_BEFORE_STARTED | CANCELLED_BEFORE_RETURNED => {

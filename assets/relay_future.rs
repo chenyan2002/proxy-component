@@ -89,7 +89,7 @@ where
                 self.side.note(|end| Note::Done {
                     end,
                     count: 0,
-                    items: None,
+                    items: Some(wave::<T>(&[])),
                     result,
                 });
                 self.side.guest_dropped();
@@ -99,7 +99,7 @@ where
         }
         let value = unsafe { (self.src().lift)(self.read.at(0)) };
         let sender = self.side.sender();
-        self.values = values(std::slice::from_ref(&value), sender);
+        self.values = self.side.values(std::slice::from_ref(&value));
         if self.side.from_guest {
             let items = Some(wave::<T>(&self.values));
             self.side.note(|end| Note::Done {

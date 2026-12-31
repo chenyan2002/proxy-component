@@ -572,6 +572,148 @@ mod runtime {
     }
 
     #[test]
+    fn gamma_records_pairs_and_resources_in_conversion_order() {
+        use gamma::{EndKind, Kind, Owner, ResourceType, Sender};
+        use trace::{CopyResult, Effect::*, End, HostDone};
+        let mut r = recorder();
+        let task = r.open_export().unwrap();
+        let counter = ResourceType::new(Owner::Host, "counter");
+        let g = &mut r.ctx_mut().0;
+        g.open(Kind::Stream, Some("in"), None).unwrap();
+        g.attach_end("in", &Kind::Stream, EndKind::Readable)
+            .unwrap();
+        let lent = g
+            .relate(&counter, 1, true, Sender::Host, None, Some(&task))
+            .unwrap();
+        r.export(&task, "run".into(), vec!["#in".into(), format!("#{lent}")])
+            .unwrap();
+        r.before(LIFT, 1, 0, 0, 0).unwrap();
+
+        let g = &mut r.ctx_mut().0;
+        g.open(Kind::Stream, Some("out"), None).unwrap();
+        g.attach_end("out", &Kind::Stream, EndKind::Writable)
+            .unwrap();
+        let borrowed = g
+            .relate(&counter, 1, true, Sender::Guest, None, None)
+            .unwrap();
+        let call = r
+            .call("get".into(), vec!["#out".into(), format!("#{borrowed}")])
+            .unwrap();
+        r.ret(&call, None, None).unwrap();
+        let g = &mut r.ctx_mut().0;
+        let guest = ResourceType::new(Owner::Guest, "session");
+        let session = g
+            .relate(&guest, 2, false, Sender::Guest, None, None)
+            .unwrap();
+        g.open(Kind::Future, Some("f"), None).unwrap();
+        g.attach_end("f", &Kind::Future, EndKind::Writable).unwrap();
+        r.host_copy(
+            "#out".into(),
+            Event::HostDone(HostDone {
+                count: 1,
+                items: Some(format!("[(#{session}, #f)]")),
+                result: CopyResult::Dropped,
+            }),
+        );
+        r.export_ret(&task, None).unwrap();
+        let lines = take_lines(&mut r);
+        assert_eq!(
+            lines[0].effects,
+            [Writable("#in".into()), Lend("#counter-1".into())]
+        );
+        assert_eq!(
+            lines[1].effects,
+            [Readable("#out".into()), Borrow("#counter-1".into())]
+        );
+        assert!(lines[2].effects.is_empty());
+        assert_eq!(lines[3].pair_end(), Some(("#out", End::Readable)));
+        assert_eq!(
+            lines[3].effects,
+            [Bind("#session-1".into()), Readable("#f".into())]
+        );
+        assert!(lines[4].effects.is_empty());
+        assert!(r.ctx().0.binding("counter-1").is_none());
+        assert_eq!(trace::parse(&trace::print(&lines)), lines);
+    }
+
+    #[test]
+    fn deferred_results_keep_their_own_effects() {
+        use gamma::{Owner, ResourceType, Sender};
+        let mut r = recorder();
+        let task = r.open_export().unwrap();
+        r.export(&task, "run".into(), vec![]).unwrap();
+        r.before(LIFT, 1, 0, 0, 0).unwrap();
+        r.after(NEW_SET, 1, 0, 0, 0, 9).unwrap();
+        let a = r.call("get".into(), vec![]).unwrap();
+        r.after(LOWER, 1, 0, 0, 0, started(3)).unwrap();
+        let b = r.call("get".into(), vec![]).unwrap();
+        r.after(LOWER, 1, 0, 0, 0, started(4)).unwrap();
+        let ty = ResourceType::new(Owner::Host, "counter");
+        for (id, call) in [(2, b), (1, a)] {
+            let handle = r
+                .ctx_mut()
+                .0
+                .relate(&ty, id, false, Sender::Host, None, None)
+                .unwrap();
+            r.ret(&call, Some(format!("#{handle}")), None).unwrap();
+        }
+        for handle in [3, 4] {
+            r.before(WAIT_SITE, 1, 9, 0, 0).unwrap();
+            r.event(WAIT_SITE, 1, 9, EVENT_SUBTASK, (handle, RETURNED))
+                .unwrap();
+        }
+        let lines = take_lines(&mut r);
+        assert!(
+            lines
+                .iter()
+                .all(|l| l.event.subtask_result().is_some() || l.effects.is_empty())
+        );
+        assert_eq!(lines[5].effects, [trace::Effect::Bind("#counter-2".into())]);
+        assert_eq!(lines[7].effects, [trace::Effect::Bind("#counter-1".into())]);
+    }
+
+    #[test]
+    fn a_write_delivers_only_the_accepted_prefix() {
+        use gamma::{Owner, ResourceType, Sender};
+        use trace::{CopyResult, Effect, HostDone, HostWrite};
+        let mut r = recorder();
+        let ty = ResourceType::new(Owner::Host, "counter");
+        for id in 1..=3 {
+            r.ctx_mut()
+                .0
+                .relate(&ty, id, false, Sender::Host, None, None)
+                .unwrap();
+            r.offer_item("#s");
+        }
+        for (items, result) in [
+            (
+                "[#counter-1, #counter-2, #counter-3]",
+                CopyResult::Completed,
+            ),
+            ("[#counter-2, #counter-3]", CopyResult::Dropped),
+        ] {
+            r.host_copy(
+                "#s".into(),
+                Event::HostWrite(HostWrite {
+                    items: items.into(),
+                }),
+            );
+            r.host_copy(
+                "#s".into(),
+                Event::HostDone(HostDone {
+                    count: 1,
+                    items: None,
+                    result,
+                }),
+            );
+        }
+        let lines = take_lines(&mut r);
+        assert!(lines[0].effects.is_empty() && lines[2].effects.is_empty());
+        assert_eq!(lines[1].effects, [Effect::Bind("#counter-1".into())]);
+        assert_eq!(lines[3].effects, [Effect::Bind("#counter-2".into())]);
+    }
+
+    #[test]
     fn results_are_delivered_in_the_order_the_guest_observes_them() {
         let times = |called_at, returned_at| {
             Some(Times {

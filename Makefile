@@ -96,6 +96,10 @@ test-fixture:
 	$(INSTRUMENT) -m record $(FIXTURE_WASM)/proxy_guest.wasm
 	wac compose $(FIXTURE)/compose.wac -d test:mockhost=$(FIXTURE_WASM)/proxy_host.wasm -d test:driver=$(FIXTURE_WASM)/proxy_driver.wasm -d test:main=composed.wasm -o $(FIXTURE_OUT)/record.wasm
 	$(WASMTIME) --invoke 'run()' $(FIXTURE_OUT)/record.wasm > $(FIXTURE_OUT)/trace.out
+	# Γ records the underlying labels even for borrowed arguments.
+	grep -Fq '"effects":[{"Bind":"#session-1"}],"ExportRet"' $(FIXTURE_OUT)/trace.out
+	grep -Fq '"effects":[{"Borrow":"#counter-1"},{"Move":"#counter-2"}],"Call"' $(FIXTURE_OUT)/trace.out
+	grep -Fq '"effects":[{"Borrow":"#session-2"}],"Export"' $(FIXTURE_OUT)/trace.out
 	# the host's drops of the guest's resources: two sessions and a tally counter
 	grep -c '"HostDrop"' $(FIXTURE_OUT)/trace.out | grep -qx 3
 	$(INSTRUMENT) -m replay $(FIXTURE_WASM)/proxy_guest.wasm
@@ -158,24 +162,24 @@ test-p3-stream:
 	# The second stream's end gets the first one's handle
 	grep -q '{"side":{"Host":"#stream-2"},"HostWrite":{"items":"\[1, 2, 3\]"}' $(P3S_OUT)/trace.out
 	# A stream the guest makes and sends: its relay reads the guest's writes, then its drop
-	grep -q '"args":\["#stream-3"\]' $(P3S_OUT)/trace.out
+	grep -q '"effects":\[{"Readable":"#stream-3"}\],"Call":{.*"args":\["#stream-3"\]' $(P3S_OUT)/trace.out
 	grep -q '{"side":{"Host":"#stream-3"},"HostDone":{"count":4,"items":"\[1, 2, 3, 4\]","result":"Completed"}' $(P3S_OUT)/trace.out
 	grep -q '{"side":{"Host":"#stream-3"},"HostDone":{"count":0,"items":"\[\]","result":"Dropped"}' $(P3S_OUT)/trace.out
 	grep -q '{"side":{"Host":"#stream-3"},"HostReadableDrop":null' $(P3S_OUT)/trace.out
 	# The guest's own write, which blocks until the relay reads it, meets the stream it sent,
 	# the one stream whose writable end is in the guest
-	grep -q '{"side":{"Guest":"#task-2"},"with":\["#stream-3"\],"Write":{"end":"@0:2","len":4,"result":"Blocked"}' $(P3S_OUT)/trace.out
-	grep -q '{"side":{"Guest":"#task-2"},"with":\["#stream-3"\],"set":"#set-[0-9]*","WaitableSetWaitRet":{"source":"@0:2","event":{"StreamWrite":{"count":4,"result":"Completed"}}}' $(P3S_OUT)/trace.out
+	grep -q '{"side":{"Guest":"#task-2"},"effects":\[{"Readable":"#stream-3"}\],"Write":{"end":"@0:2","len":4,"result":"Blocked"}' $(P3S_OUT)/trace.out
+	grep -q '{"side":{"Guest":"#task-2"},"effects":\[{"Readable":"#stream-3"}\],"set":"#set-[0-9]*","WaitableSetWaitRet":{"source":"@0:2","event":{"StreamWrite":{"count":4,"result":"Completed"}}}' $(P3S_OUT)/trace.out
 	# A read of a future meets the futures alone
-	grep -q '{"side":{"Guest":"#task-3"},"with":\["#future-1"\],"Read":{"end":"@0:1","len":null,"result":"Blocked"}' $(P3S_OUT)/trace.out
+	grep -q '{"side":{"Guest":"#task-3"},"effects":\[{"Writable":"#future-1"}\],"Read":{"end":"@0:1","len":null,"result":"Blocked"}' $(P3S_OUT)/trace.out
 	# A future the host resolves
 	grep -q '{"side":{"Host":"#future-1"},"HostWrite":{"items":"\[70\]"}' $(P3S_OUT)/trace.out
 	# A stream the caller passes to an export, which the exports proxy hands to a relay
-	grep -q '"Export":{"method":"test:p3s/api.count","args":\["#stream-4"\]}' $(P3S_OUT)/trace.out
+	grep -q '"effects":\[{"Writable":"#stream-4"}\],"Export":{"method":"test:p3s/api.count","args":\["#stream-4"\]}' $(P3S_OUT)/trace.out
 	grep -q '{"side":{"Host":"#stream-4"},"HostWrite":{"items":"\[1, 2, 3, 4, 5\]"}' $(P3S_OUT)/trace.out
 	# A stream an export returns, which the guest writes after it returned: the return hands the
 	# host its end, so it meets the stream
-	grep -q '{"side":{"Host":"#task-5"},"with":\["#stream-5"\],"ExportRet":{"ret":"#stream-5"' $(P3S_OUT)/trace.out
+	grep -q '{"side":{"Host":"#task-5"},"effects":\[{"Readable":"#stream-5"}\],"ExportRet":{"ret":"#stream-5"' $(P3S_OUT)/trace.out
 	# A cancel of a read that the host's bytes reached first returns them, and the host's drop
 	grep -q '"CancelRead":{"end":"@0:2","result":{"Copied":{"count":3,"result":"Dropped"}}}' $(P3S_OUT)/trace.out
 	$(INSTRUMENT) -m replay $(P3S_OUT)/guest.wasm
@@ -210,11 +214,11 @@ test-p3-stream:
 	sed -e 's/"Write":{"end":"@0:2","len":4,"result":"Blocked"}/"Write":{"end":"@0:2","len":4,"result":{"Copied":{"count":4,"result":"Completed"}}}/' $(P3S_OUT)/trace.out > $(P3S_OUT)/copy.out
 	$(REPLAY_FAILS) $(P3S_OUT)/copy -q 'the run has {"side":{"Guest":"#task-2"},"Write":{"end":"@0:2","len":4,"result":"Blocked"}}'
 	# A replay orders lines by the ends they meet, from the trace, and doesn't check them
-	sed -e 's/"with":\["#stream-3"\],"Write"/"with":["#stream-2"],"Write"/' $(P3S_OUT)/trace.out > $(P3S_OUT)/with.out
-	$(REPLAY) < $(P3S_OUT)/with.out
-	# Without that `with`, the host's lines on the stream would come before the return, when the
+	sed -e 's/"effects":\[{"Readable":"#stream-3"}\],"Write"/"effects":[{"Readable":"#stream-2"}],"Write"/' $(P3S_OUT)/trace.out > $(P3S_OUT)/effects.out
+	$(REPLAY) < $(P3S_OUT)/effects.out
+	# Without the handoff effect, the host's lines on the stream would come before the return, when the
 	# replay has no mock of its end yet
-	sed -e 's/"with":\["#stream-5"\],"ExportRet"/"ExportRet"/' $(P3S_OUT)/trace.out > $(P3S_OUT)/handed.out
+	sed -e 's/"effects":\[{"Readable":"#stream-5"}\],"ExportRet"/"ExportRet"/' $(P3S_OUT)/trace.out > $(P3S_OUT)/handed.out
 	$(REPLAY_FAILS) $(P3S_OUT)/handed -q 'the trace has the host use #stream-5, which is no end the guest shares'
 	# A replay does the host's lines a cancel meets before it, so its count is checked
 	sed -e 's/"CancelRead":{"end":"@0:2","result":{"Copied":{"count":3,/"CancelRead":{"end":"@0:2","result":{"Copied":{"count":2,/' $(P3S_OUT)/trace.out > $(P3S_OUT)/cancel.out

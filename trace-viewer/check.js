@@ -64,7 +64,11 @@ for (const id of ['ex-wait', 'ex-handler', 'ex-lend']) {
 }
 
 // The pair states, against ones derived by hand. A lane that is not listed must have none.
-const g = (kind, data, ...w) => ({ side: { Guest: '#task-1' }, with: w, [kind]: data });
+const g = (kind, data, ...pairs) => {
+  const op = Object.keys(data?.event ?? {})[0] ?? kind;
+  const end = /Write$|WritableDrop$/.test(op) ? 'Readable' : 'Writable';
+  return { side: { Guest: '#task-1' }, effects: pairs.map(label => ({ [end]: label })), [kind]: data };
+};
 const h = (obj, kind, data = null) => ({ side: { Host: obj }, [kind]: data });
 const copy = (end, len, result) => ({ end, len, result });
 const copied = (count, result = 'Completed') => ({ Copied: { count, result } });
@@ -72,6 +76,13 @@ const event = (source, kind, count, result = 'Completed') => ({ source, event: {
 const done = (count, items = null) => ({ count, items, result: 'Completed' });
 const readDone = count => done(count, JSON.stringify(Array(count).fill(1)));
 const text = lines => lines.map(l => JSON.stringify(l)).join('\n');
+const exact = M.parse(text([
+  g('Read', copy('#p', 1, 'Blocked'), '#stale'),
+  g('Callback', event('#p', 'StreamRead', 1)),
+  g('CancelRead', { end: '@0:1', result: 'Blocked' }, '#p', '@0:2'),
+  g('Callback', { source: '#subtask-1', event: { Subtask: { ret: null } } }),
+])).lines;
+check(exact.map(l => l.pairs.join()).join('|') === '#p|#p|#p|', 'logical pairs, raw handles and subtask deliveries');
 function states(name, trace, want) {
   const m = M.build(M.parse(trace).lines);
   invariants(name, m);

@@ -137,7 +137,7 @@ fn the_samples_have_every_shape() {
         // No `..`: a new field needs a sample too.
         let Line {
             side: _,
-            with,
+            effects,
             set,
             event: e,
             at,
@@ -151,7 +151,7 @@ fn the_samples_have_every_shape() {
         ) {
             assert!(set.is_some());
         }
-        recorded |= !with.is_empty() && at.is_some() && overhead.is_some();
+        recorded |= !effects.is_empty() && at.is_some() && overhead.is_some();
         returned |= called_at.is_some() && returned_at.is_some();
         seen.insert(event(e));
         seen.extend(e.ready().map(|r| delivered(&r.event)));

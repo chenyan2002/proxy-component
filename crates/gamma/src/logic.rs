@@ -1,6 +1,7 @@
 //! Γ's bindings and rules, and the glue that exports them as `proxy:util/gamma`.
 use std::collections::BTreeMap;
 use std::fmt;
+use trace::Effect;
 
 use crate::*;
 
@@ -239,11 +240,19 @@ pub struct Gamma {
     /// Per prefix, the highest number of a fresh label, or of a bound label of that form.
     /// Never reused.
     last: BTreeMap<String, u32>,
+    /// Enabled only by a recorder, before it converts its first value.
+    effects: Option<Vec<Effect>>,
 }
 
 impl Gamma {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Start collecting typed occurrences and return those since the
+    /// previous call. The caller associates them with the value it converted.
+    pub fn take_effects(&mut self) -> Vec<Effect> {
+        self.effects.replace(Vec::new()).unwrap_or_default()
     }
 
     // The bindings, whatever their type.
@@ -537,7 +546,11 @@ impl Gamma {
 
     /// Moves a live end from outside the guest into the guest.
     pub fn attach_end(&mut self, label: &str, kind: &Kind, end: EndKind) -> Result<(), Error> {
-        self.move_end(label, kind, end, Place::Out, Place::Guest)
+        self.move_end(label, kind, end, Place::Out, Place::Guest)?;
+        if let Some(effects) = &mut self.effects {
+            effects.push(Effect::host_end(label, end == EndKind::Writable));
+        }
+        Ok(())
     }
 
     /// Moves a live end out of the guest without changing the label or its other end.
@@ -664,6 +677,15 @@ impl Gamma {
                     self.bindings.remove(&label);
                 }
             }
+        }
+        if let Some(effects) = &mut self.effects {
+            let label = format!("#{label}");
+            effects.push(match rule {
+                Rule::Bind => Effect::Bind(label),
+                Rule::Lend => Effect::Lend(label),
+                Rule::Move => Effect::Move(label),
+                Rule::Borrow => Effect::Borrow(label),
+            });
         }
         Ok(handle(&label, borrow))
     }

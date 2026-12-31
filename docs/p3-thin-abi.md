@@ -252,17 +252,10 @@ so a replay can compare them as they are. What the trace lacks is the link betwe
 lines on a handle and the relay's lines on a label. Once the built-in exists, `@instance:handle`
 becomes the label, and nothing else in the trace changes.
 
-**Clean-up once the built-in exists.** Two stopgaps of the DAG trace (see
-[The trace as a DAG](#the-trace-as-a-dag)) go with it:
-- **Γ's `ends-in-guest`.** A guest's line on an end names that end's one label, from its
-  pair's identity, so the runtime no longer lists every end of the kind and direction that is
-  in the guest. `with` is then that label, which the event's `end` already is, so `with` on
-  stream and future lines goes too.
-- **`with` from the trace.** A replay can't recompute `with`: Γ learns of the guest's drop of
-  an end only when a relay or mock sees it `DROPPED`, at the host's time, and where the replay
-  moves host lines (step 6d) Γ would answer otherwise than in the record. So a replay takes
-  `with` from the trace and doesn't check it. With the label read from the handle at the line,
-  no Γ state is involved, and a replay checks the end like any value. The drop hook establishes the position of the drop but cannot identify the pair by itself.
+**Once the built-in exists**, guest operations can name their pair
+directly. The runtime can remove `ends-in-guest` and stop emitting
+candidate entries. Value transfers still use `effects`.
+
 - **A label is bound at the first line that needs it**, not at the crossing. A guest can write an
   end before it crosses, as `/wait` does its trailers. The built-in's hook asks for the pair's
   identity, and the runtime binds a label to an identity it has not seen: a fresh one in a record,
@@ -567,7 +560,7 @@ no proxy, so its `Ret` or its event has none.
 {"side":{"Guest":"#task-1"},"CallbackCode":"Wait"}
 {"side":{"Guest":"#task-1"},"Callback":{"source":"#subtask-1","event":{"Subtask":{"ret":"()"}}}}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Exit"}
-{"side":{"Host":"#task-1"},"ExportRet":{"ret":"ok(#response-1)"}}
+{"side":{"Host":"#task-1"},"effects":[{"Move":"#response-1"}],"ExportRet":{"ret":"ok(#response-1)"}}
 ```
 
 A turn is a maximal run of lines with the same task and thread. `Export`, `Callback`, a
@@ -590,41 +583,27 @@ would do, and leaves the pick to the runtime (see [Limits](#limits)).
 
 ### Format
 
-The file stays JSON Lines, with today's lines, and no ids and no edge lists. Three things are
-added: a host's line names its object in its `side`, the guest's own reads, writes and cancels are
-lines, and a line that depends on a stream or future says so in `with`.
+Each JSON line names its side and event. The optional `effects` list carries
+typed effects. Its meaning follows from the event. A value transfer lists
+the bindings it delivers. A guest operation on an unresolved handle lists
+possible host ends. Both cases use the host's direction.
 
 ```jsonl
-{"side":{"Guest":"#task-1"},"with":["#stream-1"],"Write":{"end":"@0:5","len":33,"result":"Blocked"}}
+{"side":{"Guest":"#task-1"},"effects":[{"Readable":"#stream-1"}],"Write":{"end":"@0:5","len":33,"result":"Blocked"}}
 {"side":{"Host":"#stream-1"},"HostRead":{"capacity":64}}
-{"side":{"Guest":"#task-1"},"with":["#stream-1"],"WaitableSetWaitRet":{"source":"@0:5","event":{"StreamWrite":{"count":33,"result":"Completed"}}}}
+{"side":{"Guest":"#task-1"},"effects":[{"Readable":"#stream-1"}],"WaitableSetWaitRet":{"source":"@0:5","event":{"StreamWrite":{"count":33,"result":"Completed"}}}}
 ```
 
-- **`Guest`**: a line in the guest's chain, with the thread it runs on: its task's, for the
-  implicit one.
-- **`Host`**: a line of the host's, with the one object it acts on: its end of a stream or
-  future (`HostWrite`, `HostRead`, `HostDone`, `HostReadableDrop`, `HostWritableDrop`), or the export call whose return it
-  saw (`ExportRet`). The event no longer repeats the object: `end` is gone from it.
-- **`with`**: the streams and futures the line depends on. Only a line with `with` is a join.
+Guest lines form one chain, including export calls and host destructors.
+A host line names the pair it acts on or the task returning an export
+result. Each host object has its own chain, which includes guest
+operations on the pair and the handoffs that make its host end available.
 
-A `Host` line is the host's, and a `Guest` line is in the guest's chain. That is the whole
-test, and it replaces the cursor's rules for single events.
+The cursor tracks the last change to each resource and the uses since
+then. A use follows the last change. A change follows the last change
+and all intervening uses. Independent borrows can return in either order.
 
-So the dependencies of a line can be read off it, and the code that orders lines never looks
-at an event:
-
-1. The guest's lines are one chain, in file order. Turns of one instance share memory no hook
-   sees, so their order is input, not accident. (One chain per instance, once a line says
-   which.)
-2. The host's lines on one object are one chain, in file order.
-3. A line is also in the chain of every stream and future in its `with`.
-
-Nothing else is ordered. The DAG is each line's immediate predecessors: the last earlier line
-of its own chain, and of each chain in its `with`. The partial order is the transitive closure.
-A recorder writes the lines as they happen, which is one topological order; a person writes any
-topological order, and need not decide where an independent host line falls.
-
-Only the lines where the guest's end meets the host's have a `with`:
+Guest operations that meet the host's end use `effects` as follows.
 
 | Line | Hook | What the guest saw |
 | --- | --- | --- |
@@ -651,63 +630,67 @@ the same adapter: the handle in, the result code out, no memory read. A replay n
 too, to do the host's lines the operation depends on first. The items still come from the
 relay.
 
-`with` holds labels, and the guest names its end by a handle. Until the guest can name an end's
-pair (see [Pair identity](#pair-identity)), the runtime writes every stream or future the
-handle could be: those of the operation's kind whose end of that direction is in the guest,
-which Γ knows (`end-pair`). The handle stays in the event, as a value the replay checks. Extra
-labels are extra edges, so this is sound, and exact unless the guest holds two ends of one kind
-and direction at once, as two overlapping requests that each write a body do. A replay takes
-`with` from the trace and doesn't check it, as it doesn't the times: Γ learns of the guest's drop
-of an end at the host's time, which a replay may place elsewhere, so Γ could answer otherwise.
-A hand-written trace may name the one end it means.
+A guest read on `@0:3` may carry `"effects":[{"Writable":"#stream-1"}]`.
+A write on the same pair would name a possible host reader. Γ supplies
+candidates by kind and direction. Replay checks the raw handle and takes
+candidates from the trace because the relay may observe a drop at a
+different point in replay.
 
-A guest drop gives an exact position but the proxy still has no pair ID.
-A guest-private end may be absent from Γ even when it lists a single
-candidate of the right kind. Retiring that candidate would risk deleting
-an unrelated live pair. If the relay closed first, Γ can retain stale
-candidates. This adds conservative ordering edges until pair IDs are available.
+A raw handle never identifies a pair. Even a singleton list can omit a
+guest-private pair or include a stale label. Each candidate adds an
+ordering constraint. An empty list leaves identity unknown. When the
+event itself names a logical pair, that name takes precedence over
+candidates. A delivered subtask result is a value transfer, even when
+the same wait, poll or callback could have delivered a pair event.
 
-What is deliberately no edge:
+#### Binding effects
 
-- **A subtask.** Its `Call` and its `Ret` or event are both the guest's, so the chain orders
-  them. `subtask` and `source` stay in the event.
-- **A resource, and a guest's line that hands over a stream or future.** A label must be
-  bound before it is used, which Γ checks as the replay runs. A `Call`, a `Ret` or an `Export`
-  is in the guest's chain, so the host's lines on an end it hands over come after it anyway.
-  `Export`'s rule stays `Cursor`'s.
+Γ collects one effect per typed occurrence during conversion, in value
+order. All effects use logical labels. For example, a method call with
+receiver `#borrow-counter-1` that consumes `#counter-2` carries
+`"effects":[{"Borrow":"#counter-1"},{"Move":"#counter-2"}]`.
 
-  The one hand-over that is an edge is an `ExportRet` that gives the host an end:
-  `{"side":{"Host":"#task-5"},"with":["#stream-5"],"ExportRet":{"ret":"#stream-5"}}`. It is
-  no guest line, so without its `with` the host's lines on the end would follow nothing of the
-  return, and a guest that writes the stream after returning would have the replay read it
-  from a mock that the exports proxy makes only when it checks the result. The record's
-  exports proxy converts the result before it reports the return, so the relays the
-  conversion starts give the runtime the ends (`handed`). A replay's exports proxy gets the
-  trace's result with the call (`export-call.expected-ret`), checks the guest's against it, which makes
-  the mocks, and only then reports the return (`export-ret`), when the host's lines on them may
-  run.
-- **The host's `HostDrop` of a guest resource** runs the guest's destructor, in a task of
-  its own: `{"side":{"Guest":"#task-9"},"HostDrop":"#counter-2"}`, a line of the guest's chain. The host can drop only what an `ExportRet` gave it, so the replay also holds it until
-  no `ExportRet` before it is left. That, and that an `Export` may be called before the tasks
-  before it return, are the two rules of the exports proxy's lines that stay in code.
+| Effect | Meaning |
+| --- | --- |
+| `Bind` | The owner sends a resource and creates a binding. |
+| `Lend` | The host lends a resource to an export. Its binding expires at that task's `ExportRet`. |
+| `Borrow` | Use an existing binding. A borrowed export argument remains in use through `ExportRet`. |
+| `Move` | Return the resource to its owner and consume the binding. |
+| `Readable`, `Writable` | The host holds that end of the named pair. |
 
-The trace is then **complete** for streams and futures: the host's lines hold every value, and
-the guest's every outcome, so a replay can place each host line. The order is not the true one
-in two places, both harmless. The guest's chain orders turns that may commute, which a replay
-never needs to reorder, since the run drives them. And an ambiguous handle adds edges, which
-can leave two events pending as today. What the trace still lacks is unrelated to the order
-and belongs to step 4: the host cancelling an export.
+A `GuestDrop` or `HostDrop` already names the binding it consumes.
+A host destructor therefore waits for the return that supplied its
+resource and the exports borrowing that resource. Unrelated returns
+impose no such dependency.
+
+Arguments appear on `Export` and external `Call`. Export results appear on
+`ExportRet`. These handoffs and a completed host read make the host ends in
+their values available to replay. For example,
+`{"side":{"Host":"#task-5"},"effects":[{"Readable":"#stream-5"}],"ExportRet":{"ret":"#stream-5"}}`
+lets replay create the mock before its first read. The task may keep running.
+
+An import result keeps its effects until the guest receives it at `Ret`,
+a wait, a poll, a callback or a cancellation that lost the race. A void
+return still delivers a result. Successful cancellation discards the
+pending effects.
+
+A read `HostDone` carries an item list even when empty. A write `HostDone`
+carries no list. Its effects come only from the accepted prefix of
+`HostWrite`, in item order. The relay retains effects for a retry and
+discards the suffix on a peer drop. A relay for a nested pair may already
+exist before the guest receives the item or import result. Delivery of
+those values imposes no creation edge on that pair.
 
 The end of a trace of `tests/wasi_http_p3.wasm`'s `/wait?ms=250` in this format, with the guest's two writes where
 they presumably fell:
 
 ```jsonl
-{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-7","method":"wasi:http/types/response@0.3.2.new","args":["#fields-1","some(#stream-1)","#future-1"]}}
-{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-7","ret":"(#response-1, #future-2)"}}
-{"side":{"Guest":"#task-1"},"with":["#stream-1"],"Write":{"end":"@0:5","len":33,"result":"Blocked"}}
-{"side":{"Guest":"#task-1"},"with":["#future-1"],"Write":{"end":"@0:7","len":null,"result":"Blocked"}}
+{"side":{"Guest":"#task-1"},"effects":[{"Move":"#fields-1"},{"Readable":"#stream-1"},{"Readable":"#future-1"}],"Call":{"subtask":"#subtask-7","method":"wasi:http/types/response@0.3.2.new","args":["#fields-1","some(#stream-1)","#future-1"]}}
+{"side":{"Guest":"#task-1"},"effects":[{"Bind":"#response-1"},{"Writable":"#future-2"}],"Ret":{"subtask":"#subtask-7","ret":"(#response-1, #future-2)"}}
+{"side":{"Guest":"#task-1"},"effects":[{"Readable":"#stream-1"}],"Write":{"end":"@0:5","len":33,"result":"Blocked"}}
+{"side":{"Guest":"#task-1"},"effects":[{"Readable":"#future-1"}],"Write":{"end":"@0:7","len":null,"result":"Blocked"}}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Yield"}
-{"side":{"Host":"#task-1"},"ExportRet":{"ret":"ok(#response-1)"}}
+{"side":{"Host":"#task-1"},"effects":[{"Move":"#response-1"}],"ExportRet":{"ret":"ok(#response-1)"}}
 {"side":{"Host":"#stream-1"},"HostRead":{"capacity":64}}
 {"side":{"Host":"#stream-1"},"HostDone":{"count":33,"items":"[97, …]","result":"Completed"}}
 {"side":{"Host":"#stream-1"},"HostRead":{"capacity":64}}
@@ -719,14 +702,14 @@ they presumably fell:
 {"side":{"Host":"#future-2"},"HostWritableDrop":null}
 {"side":{"Guest":"#task-1"},"Callback":null}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Wait"}
-{"side":{"Guest":"#task-1"},"with":["#stream-1"],"Callback":{"source":"@0:5","event":{"StreamWrite":{"count":33,"result":"Completed"}}}}
+{"side":{"Guest":"#task-1"},"effects":[{"Readable":"#stream-1"}],"Callback":{"source":"@0:5","event":{"StreamWrite":{"count":33,"result":"Completed"}}}}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Wait"}
 {"side":{"Host":"#stream-1"},"HostDone":{"count":0,"items":"[]","result":"Dropped"}}
 {"side":{"Host":"#stream-1"},"HostReadableDrop":null}
-{"side":{"Guest":"#task-1"},"with":["#future-1"],"Callback":{"source":"@0:7","event":{"FutureWrite":"Completed"}}}
+{"side":{"Guest":"#task-1"},"effects":[{"Readable":"#future-1"}],"Callback":{"source":"@0:7","event":{"FutureWrite":"Completed"}}}
 ```
 
-One row per chain, and a vertical edge at each `with` (`Code:` is a `CallbackCode`):
+One row per chain, and a vertical edge at each pair dependency (`Code:` is a `CallbackCode`):
 
 ```text
 guest      Write ─────── Write ─────── Code:Yield ─ Callback ─ Code:Wait ─ Callback ─ Code:Wait ───────────────────────── Callback
@@ -746,14 +729,14 @@ wait.
 ### Code
 
 The format is chosen for the code it leaves, not for the smallest change. `line` gets `side`
-and `with`, `event` gets the guest's copies and cancels, and the site table their rows. What goes:
+and `effects`, `event` gets the guest's copies and cancels, and the site table their rows. What goes:
 
 - **The cursor's rules for single events.** `Cursor` holds the lines, each with its
   predecessors, and never looks at an event. It answers three questions: is this line of the
   run the next one of its chain, and enabled (`check`); what is the guest's next line (`next`);
   which host line before it is not done yet (`pending`). `head`'s skip of `ExportRet`, `push`'s
   case for it, `ready`, the look-ahead after a poll and the `is_end` test of a `HostDrop` by
-  Γ's kind all go: each was one event's place in the order, which `side` and `with` now say.
+  Γ's kind all go: each was one event's place in the order, which `side` and `effects` now say.
   `next_of` a task becomes the next line of any host's chain.
 - **`step` and its five cases**, in `recorder.wit`, the cursor and the runtime. The runtime's
   `publish`, `step`, `host_end`, `host_event` and the start of `next_export` become one loop:
@@ -769,15 +752,15 @@ and `with`, `event` gets the guest's copies and cancels, and the site table thei
 
 What was weighed and left out, because it adds code or lines and removes none:
 
-- **A subtask in `with`, or the host's return as a line of its own** (`{"side":{"Host":"#subtask-4"},
+- **A subtask in `effects`, or the host's return as a line of its own** (`{"side":{"Host":"#subtask-4"},
   "Return":…}`, with `Ret` and the subtask's event carrying no value). It would make completing a call
   one more `pending` line, and drop the result a call keeps until the guest observes it. But a
   replay must still hold a result that arrives before its call parks, and every call would
   take three lines instead of two, in P2 traces too.
-- **Labels moved out of the events into `with`** (`subtask`, `source`). The runtime reads them
+- **Labels moved out of the events into `effects`** (`subtask`, `source`). The runtime reads them
   back by position, where a typed field says what it is.
-- **A `with` on the lines that hand a stream or future over**, hooks on the drop of an end, and
-  a way to find a handle's label (polling the relays' sets from the guest's hook).
+- **Polling the relays' sets to identify a handle.** A guest hook cannot
+  establish pair identity from readiness.
 
 ### Replay
 
@@ -1317,7 +1300,7 @@ A cancel of a stream copy that moved some items records and replays with nothing
 `tests/fixtures/p3-stream`'s `peek(3)` reads the host's stream with room for 64, which blocks,
 yields, and cancels: the host's 3 bytes and its drop reached the pending read first, so the
 cancel returns `{"Copied":{"count":3,"result":"Dropped"}}`. The cancel's line meets the stream in
-`with`, so a replay does the host's write and drop on the mock before the cancel, which then
+`effects`, so a replay does the host's write and drop on the mock before the cancel, which then
 returns the same. `make test-p3-stream` checks the line, and that a trace with another count
 fails. The fixture's host yields before it writes, so that the guest's read blocks without the
 proxies too, as it does behind the relay, which is a scheduling step later (see
@@ -1350,12 +1333,12 @@ linear cursor.
   the operation returned; the synchronous forms, which the runtime rejected, take the same
   path. Their `before` hook ends the turn and runs `publish`. `make test-p3-stream` records and
   replays with the new lines, and fails a trace whose guest write returns otherwise.
-- **b. `with`.** *Done.* Γ's `ends-in-guest` answers which live streams or futures of a kind
-  have the end of a direction in the guest, in label order. The runtime fills `with` on the
-  copies and cancels and on a stream or future event in a record; `line` gets `with`, left out
-  when empty. A replay takes `with` from the trace and doesn't check it. `make test-p3-stream`
-  checks the `with` of a write and a future's read, and replays a trace whose `with` differs. Γ's stale ends make it coarse (see
-  [Format](#format)). `ends-in-guest` and `with` are stopgaps until pair identities (see
+- **b. `effects`.** *Done.* Γ's `ends-in-guest` answers which live streams or futures of a kind
+  have the end of a direction in the guest, in label order. The runtime fills `effects` on the
+  copies and cancels and on a stream or future event in a record; `line` gets `effects`, left out
+  when empty. A replay takes `effects` from the trace and doesn't check it. `make test-p3-stream`
+  checks the effects of a write and a future's read, and replays a trace whose candidates differ. Γ's stale ends make it coarse (see
+  [Format](#format)). `ends-in-guest` and candidate entries are stopgaps until pair identities (see
   [Pair identity](#pair-identity)).
 - **c. `host`, and polls.** *Done.* `line` gets `host`: the end on `HostWrite`, `HostRead`,
   `HostDone`, `HostReadableDrop` and `HostWritableDrop`, the task on `ExportRet`, whose
@@ -1377,7 +1360,7 @@ linear cursor.
   `export-replay`) ends once the drop returns.
 - **d. The DAG cursor**, in `trace`. `Cursor::new` gives each line its chain (the guest's, or
   `host`'s) and its predecessors: the last earlier line of its chain and of each object in its
-  `with`, where an object's chain is its host lines and the lines that name it in `with`.
+  `effects`, where an object's chain is its host lines and the lines that name it in `effects`.
   `check` takes the first line left of the run line's chain, which must be enabled. `next` is
   the guest's first line left, `next_of` the first of a host chain, and `pending` the first
   host line left that `next` follows from. After the last guest line, `pending` selects the
@@ -1388,20 +1371,20 @@ linear cursor.
   below the first `Callback` it replays the same, and with a `Callback` above the `HostDone` it
   follows from it fails.
   *Done.* `step` stays, on the DAG: it gives the first `pending` line before it looks at
-  `next`, and a resource's `HostDrop` waits only for the `ExportRet`s before it. That alone
+  `next`, and a resource's `HostDrop` waits for its binding and borrows. That alone
   replays `/random`: the trailers' host lines wait for the `Callback` that follows from them,
   so one event is pending at each wait. `make test-http` passes, five runs of five.
 - **e. One loop for Rule 2.** `step`, `Step` and `next-step` go from `recorder.wit`, the
   recorder, `Cursor` and the runtime; `pending` takes their place. The runtime's `publish`
   does each `pending` line on its mock, then acts on `next`: an `Export` or a resource's
-  `HostDrop` to the exports proxy (the drop once no `ExportRet` before it is left), a `Ret` or a
+  `HostDrop` to the exports proxy (the drop once its dependencies are satisfied), a `Ret` or a
   subtask's event to its parked call, and the end once there is none, or the guest is idle and
   it is neither. `next_export` is `publish` with the driver waiting. `publish` runs in every
   `before` hook and at every turn end.
-  *Done.* The cursor's `ready` became edges: a resource's `HostDrop` follows the `ExportRet`s
-  before it, so `pending` gives such an `ExportRet` while the drop waits for it, and `publish`
+  *Done.* The cursor's `ready` became edges: a resource's `HostDrop` follows returns
+  that supply or borrow that resource, so `pending` gives such an `ExportRet` while the drop waits for it, and `publish`
   then waits for the exports proxy to report it. `next_export` always answers through its
-  channel. An `ExportRet` that hands the host a stream or future meets it in its `with`, so the
+  channel. An `ExportRet` that hands the host a stream or future meets it in its `effects` list, so the
   host's lines on it wait for the return as well: `make test-p3-stream`'s `produce` returns a
   stream that the guest writes after returning.
 - **f. HTTP.** `make test-http` records and replays `/random` and `/wait`, and joins

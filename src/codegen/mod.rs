@@ -330,11 +330,7 @@ impl State {
                 let relay = format_ident!("{}_for", end.name());
                 match sender {
                     Sender::Host => quote! { relay::#relay(end, label, Sender::Host) },
-                    Sender::Guest => quote! {
-                        let (end, label) = relay::#relay(end, label, Sender::Guest);
-                        abi_proxy::component::handed::<Io>(&label);
-                        (end, label)
-                    },
+                    Sender::Guest => quote! { relay::#relay(end, label, Sender::Guest) },
                 }
             }
             Conversion::GetMockEnd(end) => {

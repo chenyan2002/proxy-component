@@ -841,6 +841,7 @@ dependencies = [
 name = "gamma"
 version = "0.1.0"
 dependencies = [
+ "trace",
  "wit-bindgen 0.64.1",
 ]
 

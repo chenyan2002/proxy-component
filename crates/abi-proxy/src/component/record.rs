@@ -140,11 +140,10 @@ pub fn export_ret<H: Host>(task: &str, ret: Option<String>) {
     end_work::<H>();
 }
 
-/// The exports proxy hands the host the stream or future `label` in an export's
-/// result.
-pub fn handed<H: Host>(label: &str) {
+/// Save the occurrences in one offered item until its write completes.
+pub fn offer_item<H: Host>(end: &str) {
     with::<H, _>(|rt| {
-        rt.handed(label);
+        rt.offer_item(end);
         Ok(())
     })
 }

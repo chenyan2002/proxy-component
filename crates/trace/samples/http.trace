@@ -1,24 +1,24 @@
-{"side":{"Guest":"#task-1"},"Export":{"method":"wasi:http/handler@0.3.2.handle","args":["#request-1"]},"at":275208,"overhead":269750}
-{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-1","method":"wasi:http/types/request@0.3.2.get-method","args":["#borrow-request-1"]},"at":986292,"overhead":633876}
+{"side":{"Guest":"#task-1"},"effects":[{"Bind":"#request-1"}],"Export":{"method":"wasi:http/handler@0.3.2.handle","args":["#request-1"]},"at":275208,"overhead":269750}
+{"side":{"Guest":"#task-1"},"effects":[{"Borrow":"#request-1"}],"Call":{"subtask":"#subtask-1","method":"wasi:http/types/request@0.3.2.get-method","args":["#borrow-request-1"]},"at":986292,"overhead":633876}
 {"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-1","ret":"get"},"at":1906542,"overhead":39666}
-{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-2","method":"wasi:http/types/request@0.3.2.get-path-with-query","args":["#borrow-request-1"]},"at":1936458,"overhead":26958}
+{"side":{"Guest":"#task-1"},"effects":[{"Borrow":"#request-1"}],"Call":{"subtask":"#subtask-2","method":"wasi:http/types/request@0.3.2.get-path-with-query","args":["#borrow-request-1"]},"at":1936458,"overhead":26958}
 {"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-2","ret":"some(\"/\")"},"at":2160458,"overhead":25084}
 {"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-3","method":"wasi:http/types/fields@0.3.2.from-list","args":["[(\"content-type\", b\"text/plain\")]"]},"at":2216125,"overhead":34375}
-{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-3","ret":"ok(#fields-1)"},"at":2948083,"overhead":20500}
+{"side":{"Guest":"#task-1"},"effects":[{"Bind":"#fields-1"}],"Ret":{"subtask":"#subtask-3","ret":"ok(#fields-1)"},"at":2948083,"overhead":20500}
 {"side":{"Guest":"#task-1"},"Write":{"end":"@0:6","len":null,"result":"Blocked"},"at":3014042,"overhead":27001}
 {"side":{"Guest":"#task-1"},"set":"#set-1","WaitableSetNew":null,"at":3045250,"overhead":18208}
 {"side":{"Guest":"#task-1"},"set":"#set-1","WaitableJoin":"@0:6","at":3063583,"overhead":15249}
-{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-4","method":"wasi:http/types/response@0.3.2.new","args":["#fields-1","some(#stream-1)","#future-1"]},"at":3106375,"overhead":36792}
-{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-4","ret":"(#response-1, #future-2)"},"at":3648625,"overhead":20625}
-{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-5","method":"wasi:http/types/response@0.3.2.set-status-code","args":["#borrow-response-1","200"]},"at":3673458,"overhead":21958}
+{"side":{"Guest":"#task-1"},"effects":[{"Move":"#fields-1"},{"Readable":"#stream-1"},{"Readable":"#future-1"}],"Call":{"subtask":"#subtask-4","method":"wasi:http/types/response@0.3.2.new","args":["#fields-1","some(#stream-1)","#future-1"]},"at":3106375,"overhead":36792}
+{"side":{"Guest":"#task-1"},"effects":[{"Bind":"#response-1"},{"Writable":"#future-2"}],"Ret":{"subtask":"#subtask-4","ret":"(#response-1, #future-2)"},"at":3648625,"overhead":20625}
+{"side":{"Guest":"#task-1"},"effects":[{"Borrow":"#response-1"}],"Call":{"subtask":"#subtask-5","method":"wasi:http/types/response@0.3.2.set-status-code","args":["#borrow-response-1","200"]},"at":3673458,"overhead":21958}
 {"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-5","ret":"ok"},"at":3863625,"overhead":14209}
-{"side":{"Guest":"#task-1"},"with":["#future-2"],"GuestReadableDrop":"@0:3","at":3881708,"overhead":14458}
+{"side":{"Guest":"#task-1"},"effects":[{"Writable":"#future-2"}],"GuestReadableDrop":"@0:3","at":3881708,"overhead":14458}
 {"side":{"Guest":"#task-1"},"GuestDrop":"#request-1","at":3900917,"overhead":14668}
-{"side":{"Guest":"#task-1"},"with":["#stream-1"],"Write":{"end":"@0:4","len":88,"result":"Blocked"},"at":4150500,"overhead":13542}
+{"side":{"Guest":"#task-1"},"effects":[{"Readable":"#stream-1"}],"Write":{"end":"@0:4","len":88,"result":"Blocked"},"at":4150500,"overhead":13542}
 {"side":{"Guest":"#task-1"},"set":"#set-1","WaitableJoin":"@0:4","at":4173250,"overhead":14875}
 {"side":{"Guest":"#task-1"},"set":"#set-1","WaitableSetPoll":null,"at":4192500,"overhead":12041}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Yield","at":4204958,"overhead":11041}
-{"side":{"Host":"#task-1"},"ExportRet":{"ret":"ok(#response-1)"},"at":4262458,"overhead":44417}
+{"side":{"Host":"#task-1"},"effects":[{"Move":"#response-1"}],"ExportRet":{"ret":"ok(#response-1)"},"at":4262458,"overhead":44417}
 {"side":{"Host":"#stream-1"},"HostRead":{"capacity":64},"at":4970083,"overhead":13708}
 {"side":{"Host":"#stream-1"},"HostDone":{"count":64,"items":"b\"routes: GET /, POST /echo, GET /wait?ms=250, GET /random, GET /f\"","result":"Completed"},"at":4996500,"overhead":12333}
 {"side":{"Host":"#stream-1"},"HostRead":{"capacity":64},"at":5400375,"overhead":11875}
@@ -32,21 +32,21 @@
 {"side":{"Host":"#future-2"},"HostWritableDrop":null,"at":6070417,"overhead":13458}
 {"side":{"Guest":"#task-1"},"Callback":null,"at":6100333,"overhead":13666}
 {"side":{"Guest":"#task-1"},"set":"#set-1","CallbackCode":"Wait","at":6117167,"overhead":14876}
-{"side":{"Guest":"#task-1"},"with":["#stream-1"],"set":"#set-1","Callback":{"source":"@0:4","event":{"StreamWrite":{"count":88,"result":"Completed"}}},"at":6135417,"overhead":13583}
+{"side":{"Guest":"#task-1"},"effects":[{"Readable":"#stream-1"}],"set":"#set-1","Callback":{"source":"@0:4","event":{"StreamWrite":{"count":88,"result":"Completed"}}},"at":6135417,"overhead":13583}
 {"side":{"Guest":"#task-1"},"WaitableJoin":"@0:4","at":6162792,"overhead":25500}
-{"side":{"Guest":"#task-1"},"with":["#stream-1"],"GuestWritableDrop":"@0:4","at":6179500,"overhead":10624}
+{"side":{"Guest":"#task-1"},"effects":[{"Readable":"#stream-1"}],"GuestWritableDrop":"@0:4","at":6179500,"overhead":10624}
 {"side":{"Guest":"#task-1"},"set":"#set-1","CallbackCode":"Wait","at":6193958,"overhead":10292}
 {"side":{"Host":"#stream-1"},"HostDone":{"count":0,"items":"[]","result":"Dropped"},"at":6208417,"overhead":9792}
 {"side":{"Host":"#stream-1"},"HostReadableDrop":null,"at":6240333,"overhead":9124}
-{"side":{"Guest":"#task-1"},"with":["#future-1"],"set":"#set-1","Callback":{"source":"@0:6","event":{"FutureWrite":"Completed"}},"at":6261167,"overhead":11167}
+{"side":{"Guest":"#task-1"},"effects":[{"Readable":"#future-1"}],"set":"#set-1","Callback":{"source":"@0:6","event":{"FutureWrite":"Completed"}},"at":6261167,"overhead":11167}
 {"side":{"Guest":"#task-1"},"WaitableJoin":"@0:6","at":6275333,"overhead":12666}
-{"side":{"Guest":"#task-1"},"with":["#future-1"],"GuestWritableDrop":"@0:6","at":6287583,"overhead":9459}
+{"side":{"Guest":"#task-1"},"effects":[{"Readable":"#future-1"}],"GuestWritableDrop":"@0:6","at":6287583,"overhead":9459}
 {"side":{"Guest":"#task-1"},"set":"#set-1","WaitableSetDrop":null,"at":6301250,"overhead":9084}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Exit","at":6312000,"overhead":9375}
-{"side":{"Guest":"#task-2"},"Export":{"method":"wasi:http/handler@0.3.2.handle","args":["#request-2"]},"at":30485583,"overhead":60000}
-{"side":{"Guest":"#task-2"},"Call":{"subtask":"#subtask-6","method":"wasi:http/types/request@0.3.2.get-method","args":["#borrow-request-2"]},"at":30571125,"overhead":62126}
+{"side":{"Guest":"#task-2"},"effects":[{"Bind":"#request-2"}],"Export":{"method":"wasi:http/handler@0.3.2.handle","args":["#request-2"]},"at":30485583,"overhead":60000}
+{"side":{"Guest":"#task-2"},"effects":[{"Borrow":"#request-2"}],"Call":{"subtask":"#subtask-6","method":"wasi:http/types/request@0.3.2.get-method","args":["#borrow-request-2"]},"at":30571125,"overhead":62126}
 {"side":{"Guest":"#task-2"},"Ret":{"subtask":"#subtask-6","ret":"get"},"at":30601875,"overhead":24625}
-{"side":{"Guest":"#task-2"},"Call":{"subtask":"#subtask-7","method":"wasi:http/types/request@0.3.2.get-path-with-query","args":["#borrow-request-2"]},"at":30624625,"overhead":20583}
+{"side":{"Guest":"#task-2"},"effects":[{"Borrow":"#request-2"}],"Call":{"subtask":"#subtask-7","method":"wasi:http/types/request@0.3.2.get-path-with-query","args":["#borrow-request-2"]},"at":30624625,"overhead":20583}
 {"side":{"Guest":"#task-2"},"Ret":{"subtask":"#subtask-7","ret":"some(\"/wait?ms=10\")"},"at":30647042,"overhead":16583}
 {"side":{"Guest":"#task-2"},"Call":{"subtask":"#subtask-8","method":"wasi:clocks/monotonic-clock@0.3.2.now","args":[]},"at":30664875,"overhead":13291}
 {"side":{"Guest":"#task-2"},"Ret":{"subtask":"#subtask-8","ret":"32944459"},"at":30905375,"overhead":12625}
@@ -62,20 +62,20 @@
 {"side":{"Guest":"#task-2"},"Call":{"subtask":"#subtask-10","method":"wasi:clocks/monotonic-clock@0.3.2.now","args":[]},"at":43963167,"overhead":14209}
 {"side":{"Guest":"#task-2"},"Ret":{"subtask":"#subtask-10","ret":"46019000"},"at":43977375,"overhead":12292}
 {"side":{"Guest":"#task-2"},"Call":{"subtask":"#subtask-11","method":"wasi:http/types/fields@0.3.2.from-list","args":["[(\"content-type\", b\"text/plain\")]"]},"at":44031250,"overhead":26542}
-{"side":{"Guest":"#task-2"},"Ret":{"subtask":"#subtask-11","ret":"ok(#fields-2)"},"at":44062667,"overhead":18459}
-{"side":{"Guest":"#task-2"},"with":["#future-1"],"Write":{"end":"@0:2","len":null,"result":"Blocked"},"at":44092708,"overhead":19541}
+{"side":{"Guest":"#task-2"},"effects":[{"Bind":"#fields-2"}],"Ret":{"subtask":"#subtask-11","ret":"ok(#fields-2)"},"at":44062667,"overhead":18459}
+{"side":{"Guest":"#task-2"},"effects":[{"Readable":"#future-1"}],"Write":{"end":"@0:2","len":null,"result":"Blocked"},"at":44092708,"overhead":19541}
 {"side":{"Guest":"#task-2"},"set":"#set-2","WaitableJoin":"@0:2","at":44108042,"overhead":12792}
-{"side":{"Guest":"#task-2"},"Call":{"subtask":"#subtask-12","method":"wasi:http/types/response@0.3.2.new","args":["#fields-2","some(#stream-2)","#future-3"]},"at":44144708,"overhead":31749}
-{"side":{"Guest":"#task-2"},"Ret":{"subtask":"#subtask-12","ret":"(#response-2, #future-4)"},"at":44180250,"overhead":18167}
-{"side":{"Guest":"#task-2"},"Call":{"subtask":"#subtask-13","method":"wasi:http/types/response@0.3.2.set-status-code","args":["#borrow-response-2","200"]},"at":44219458,"overhead":36583}
+{"side":{"Guest":"#task-2"},"effects":[{"Move":"#fields-2"},{"Readable":"#stream-2"},{"Readable":"#future-3"}],"Call":{"subtask":"#subtask-12","method":"wasi:http/types/response@0.3.2.new","args":["#fields-2","some(#stream-2)","#future-3"]},"at":44144708,"overhead":31749}
+{"side":{"Guest":"#task-2"},"effects":[{"Bind":"#response-2"},{"Writable":"#future-4"}],"Ret":{"subtask":"#subtask-12","ret":"(#response-2, #future-4)"},"at":44180250,"overhead":18167}
+{"side":{"Guest":"#task-2"},"effects":[{"Borrow":"#response-2"}],"Call":{"subtask":"#subtask-13","method":"wasi:http/types/response@0.3.2.set-status-code","args":["#borrow-response-2","200"]},"at":44219458,"overhead":36583}
 {"side":{"Guest":"#task-2"},"Ret":{"subtask":"#subtask-13","ret":"ok"},"at":44235583,"overhead":11875}
-{"side":{"Guest":"#task-2"},"with":["#future-4"],"GuestReadableDrop":"@0:5","at":44249750,"overhead":11792}
+{"side":{"Guest":"#task-2"},"effects":[{"Writable":"#future-4"}],"GuestReadableDrop":"@0:5","at":44249750,"overhead":11792}
 {"side":{"Guest":"#task-2"},"GuestDrop":"#request-2","at":44266042,"overhead":12917}
-{"side":{"Guest":"#task-2"},"with":["#stream-2"],"Write":{"end":"@0:1","len":31,"result":"Blocked"},"at":44295083,"overhead":12832}
+{"side":{"Guest":"#task-2"},"effects":[{"Readable":"#stream-2"}],"Write":{"end":"@0:1","len":31,"result":"Blocked"},"at":44295083,"overhead":12832}
 {"side":{"Guest":"#task-2"},"set":"#set-2","WaitableJoin":"@0:1","at":44308000,"overhead":10626}
 {"side":{"Guest":"#task-2"},"set":"#set-2","WaitableSetPoll":null,"at":44321333,"overhead":9958}
 {"side":{"Guest":"#task-2"},"CallbackCode":"Yield","at":44331417,"overhead":8834}
-{"side":{"Host":"#task-2"},"ExportRet":{"ret":"ok(#response-2)"},"at":44371417,"overhead":28708}
+{"side":{"Host":"#task-2"},"effects":[{"Move":"#response-2"}],"ExportRet":{"ret":"ok(#response-2)"},"at":44371417,"overhead":28708}
 {"side":{"Host":"#stream-2"},"HostRead":{"capacity":64},"at":44463667,"overhead":12458}
 {"side":{"Host":"#stream-2"},"HostDone":{"count":31,"items":"b\"asked for 10ms, slept 13.075ms\\n\"","result":"Completed"},"at":44487375,"overhead":12833}
 {"side":{"Host":"#stream-2"},"HostRead":{"capacity":64},"at":44508000,"overhead":10833}
@@ -87,42 +87,42 @@
 {"side":{"Host":"#future-4"},"HostWritableDrop":null,"at":44674417,"overhead":9417}
 {"side":{"Guest":"#task-2"},"Callback":null,"at":44694750,"overhead":10375}
 {"side":{"Guest":"#task-2"},"set":"#set-2","CallbackCode":"Wait","at":44706958,"overhead":10792}
-{"side":{"Guest":"#task-2"},"with":["#future-1","#future-3"],"set":"#set-2","Callback":{"source":"@0:2","event":{"FutureWrite":"Completed"}},"at":44722417,"overhead":12084}
+{"side":{"Guest":"#task-2"},"effects":[{"Readable":"#future-1"},{"Readable":"#future-3"}],"set":"#set-2","Callback":{"source":"@0:2","event":{"FutureWrite":"Completed"}},"at":44722417,"overhead":12084}
 {"side":{"Guest":"#task-2"},"WaitableJoin":"@0:2","at":44736583,"overhead":12583}
-{"side":{"Guest":"#task-2"},"with":["#future-1","#future-3"],"GuestWritableDrop":"@0:2","at":44749292,"overhead":10542}
+{"side":{"Guest":"#task-2"},"effects":[{"Readable":"#future-1"},{"Readable":"#future-3"}],"GuestWritableDrop":"@0:2","at":44749292,"overhead":10542}
 {"side":{"Guest":"#task-2"},"set":"#set-2","CallbackCode":"Wait","at":44762292,"overhead":9875}
-{"side":{"Guest":"#task-2"},"with":["#stream-2"],"set":"#set-2","Callback":{"source":"@0:1","event":{"StreamWrite":{"count":31,"result":"Completed"}}},"at":44775125,"overhead":9958}
+{"side":{"Guest":"#task-2"},"effects":[{"Readable":"#stream-2"}],"set":"#set-2","Callback":{"source":"@0:1","event":{"StreamWrite":{"count":31,"result":"Completed"}}},"at":44775125,"overhead":9958}
 {"side":{"Guest":"#task-2"},"WaitableJoin":"@0:1","at":44787417,"overhead":10875}
-{"side":{"Guest":"#task-2"},"with":["#stream-2"],"GuestWritableDrop":"@0:1","at":44800500,"overhead":9624}
+{"side":{"Guest":"#task-2"},"effects":[{"Readable":"#stream-2"}],"GuestWritableDrop":"@0:1","at":44800500,"overhead":9624}
 {"side":{"Guest":"#task-2"},"set":"#set-2","WaitableSetDrop":null,"at":44814792,"overhead":9792}
 {"side":{"Guest":"#task-2"},"CallbackCode":"Exit","at":44824958,"overhead":8916}
 {"side":{"Host":"#stream-2"},"HostDone":{"count":0,"items":"[]","result":"Dropped"},"at":44838583,"overhead":8834}
 {"side":{"Host":"#stream-2"},"HostReadableDrop":null,"at":44851208,"overhead":8958}
-{"side":{"Guest":"#task-3"},"Export":{"method":"wasi:http/handler@0.3.2.handle","args":["#request-3"]},"at":67249708,"overhead":45292}
-{"side":{"Guest":"#task-3"},"Call":{"subtask":"#subtask-14","method":"wasi:http/types/request@0.3.2.get-method","args":["#borrow-request-3"]},"at":67317125,"overhead":50043}
+{"side":{"Guest":"#task-3"},"effects":[{"Bind":"#request-3"}],"Export":{"method":"wasi:http/handler@0.3.2.handle","args":["#request-3"]},"at":67249708,"overhead":45292}
+{"side":{"Guest":"#task-3"},"effects":[{"Borrow":"#request-3"}],"Call":{"subtask":"#subtask-14","method":"wasi:http/types/request@0.3.2.get-method","args":["#borrow-request-3"]},"at":67317125,"overhead":50043}
 {"side":{"Guest":"#task-3"},"Ret":{"subtask":"#subtask-14","ret":"get"},"at":67340333,"overhead":18874}
-{"side":{"Guest":"#task-3"},"Call":{"subtask":"#subtask-15","method":"wasi:http/types/request@0.3.2.get-path-with-query","args":["#borrow-request-3"]},"at":67358875,"overhead":16542}
+{"side":{"Guest":"#task-3"},"effects":[{"Borrow":"#request-3"}],"Call":{"subtask":"#subtask-15","method":"wasi:http/types/request@0.3.2.get-path-with-query","args":["#borrow-request-3"]},"at":67358875,"overhead":16542}
 {"side":{"Guest":"#task-3"},"Ret":{"subtask":"#subtask-15","ret":"some(\"/random\")"},"at":67375583,"overhead":12791}
 {"side":{"Guest":"#task-3"},"Call":{"subtask":"#subtask-16","method":"wasi:random/random@0.3.2.get-random-bytes","args":["16"]},"at":67391917,"overhead":12876}
 {"side":{"Guest":"#task-3"},"Ret":{"subtask":"#subtask-16","ret":"[127, 179, 36, 139, 190, 108, 101, 183, 183, 229, 199, 6, 15, 228, 137, 106]"},"at":67463083,"overhead":42749}
 {"side":{"Guest":"#task-3"},"Call":{"subtask":"#subtask-17","method":"wasi:clocks/system-clock@0.3.2.now","args":[]},"at":67481417,"overhead":11918}
 {"side":{"Guest":"#task-3"},"Ret":{"subtask":"#subtask-17","ret":"{seconds: 1798594705, nanoseconds: 313730000}"},"at":67535458,"overhead":16291}
 {"side":{"Guest":"#task-3"},"Call":{"subtask":"#subtask-18","method":"wasi:http/types/fields@0.3.2.from-list","args":["[(\"content-type\", b\"text/plain\")]"]},"at":67558333,"overhead":18292}
-{"side":{"Guest":"#task-3"},"Ret":{"subtask":"#subtask-18","ret":"ok(#fields-3)"},"at":67580875,"overhead":14542}
-{"side":{"Guest":"#task-3"},"with":["#future-1","#future-3"],"Write":{"end":"@0:5","len":null,"result":"Blocked"},"at":67604292,"overhead":14292}
+{"side":{"Guest":"#task-3"},"effects":[{"Bind":"#fields-3"}],"Ret":{"subtask":"#subtask-18","ret":"ok(#fields-3)"},"at":67580875,"overhead":14542}
+{"side":{"Guest":"#task-3"},"effects":[{"Readable":"#future-1"},{"Readable":"#future-3"}],"Write":{"end":"@0:5","len":null,"result":"Blocked"},"at":67604292,"overhead":14292}
 {"side":{"Guest":"#task-3"},"set":"#set-3","WaitableSetNew":null,"at":67619250,"overhead":11666}
 {"side":{"Guest":"#task-3"},"set":"#set-3","WaitableJoin":"@0:5","at":67631500,"overhead":10125}
-{"side":{"Guest":"#task-3"},"Call":{"subtask":"#subtask-19","method":"wasi:http/types/response@0.3.2.new","args":["#fields-3","some(#stream-3)","#future-5"]},"at":67661875,"overhead":26708}
-{"side":{"Guest":"#task-3"},"Ret":{"subtask":"#subtask-19","ret":"(#response-3, #future-6)"},"at":67689958,"overhead":16291}
-{"side":{"Guest":"#task-3"},"Call":{"subtask":"#subtask-20","method":"wasi:http/types/response@0.3.2.set-status-code","args":["#borrow-response-3","200"]},"at":67707417,"overhead":15417}
+{"side":{"Guest":"#task-3"},"effects":[{"Move":"#fields-3"},{"Readable":"#stream-3"},{"Readable":"#future-5"}],"Call":{"subtask":"#subtask-19","method":"wasi:http/types/response@0.3.2.new","args":["#fields-3","some(#stream-3)","#future-5"]},"at":67661875,"overhead":26708}
+{"side":{"Guest":"#task-3"},"effects":[{"Bind":"#response-3"},{"Writable":"#future-6"}],"Ret":{"subtask":"#subtask-19","ret":"(#response-3, #future-6)"},"at":67689958,"overhead":16291}
+{"side":{"Guest":"#task-3"},"effects":[{"Borrow":"#response-3"}],"Call":{"subtask":"#subtask-20","method":"wasi:http/types/response@0.3.2.set-status-code","args":["#borrow-response-3","200"]},"at":67707417,"overhead":15417}
 {"side":{"Guest":"#task-3"},"Ret":{"subtask":"#subtask-20","ret":"ok"},"at":67720500,"overhead":10125}
-{"side":{"Guest":"#task-3"},"with":["#future-6"],"GuestReadableDrop":"@0:2","at":67732167,"overhead":9626}
+{"side":{"Guest":"#task-3"},"effects":[{"Writable":"#future-6"}],"GuestReadableDrop":"@0:2","at":67732167,"overhead":9626}
 {"side":{"Guest":"#task-3"},"GuestDrop":"#request-3","at":67746792,"overhead":11124}
-{"side":{"Guest":"#task-3"},"with":["#stream-3"],"Write":{"end":"@0:3","len":73,"result":"Blocked"},"at":67769500,"overhead":9708}
+{"side":{"Guest":"#task-3"},"effects":[{"Readable":"#stream-3"}],"Write":{"end":"@0:3","len":73,"result":"Blocked"},"at":67769500,"overhead":9708}
 {"side":{"Guest":"#task-3"},"set":"#set-3","WaitableJoin":"@0:3","at":67781542,"overhead":9542}
 {"side":{"Guest":"#task-3"},"set":"#set-3","WaitableSetPoll":null,"at":67795333,"overhead":8917}
 {"side":{"Guest":"#task-3"},"CallbackCode":"Yield","at":67804667,"overhead":8168}
-{"side":{"Host":"#task-3"},"ExportRet":{"ret":"ok(#response-3)"},"at":67833250,"overhead":22625}
+{"side":{"Host":"#task-3"},"effects":[{"Move":"#response-3"}],"ExportRet":{"ret":"ok(#response-3)"},"at":67833250,"overhead":22625}
 {"side":{"Host":"#stream-3"},"HostRead":{"capacity":64},"at":67863542,"overhead":9792}
 {"side":{"Host":"#stream-3"},"HostDone":{"count":64,"items":"b\"random: 7fb3248bbe6c65b7b7e5c7060fe4896a\\nunix time: 1798594705.3\"","result":"Completed"},"at":67883167,"overhead":8209}
 {"side":{"Host":"#stream-3"},"HostRead":{"capacity":64},"at":67899000,"overhead":8499}
@@ -136,13 +136,13 @@
 {"side":{"Host":"#future-6"},"HostWritableDrop":null,"at":68092750,"overhead":7583}
 {"side":{"Guest":"#task-3"},"Callback":null,"at":68111417,"overhead":8126}
 {"side":{"Guest":"#task-3"},"set":"#set-3","CallbackCode":"Wait","at":68121833,"overhead":9082}
-{"side":{"Guest":"#task-3"},"with":["#future-1","#future-3","#future-5"],"set":"#set-3","Callback":{"source":"@0:5","event":{"FutureWrite":"Completed"}},"at":68135417,"overhead":10042}
+{"side":{"Guest":"#task-3"},"effects":[{"Readable":"#future-1"},{"Readable":"#future-3"},{"Readable":"#future-5"}],"set":"#set-3","Callback":{"source":"@0:5","event":{"FutureWrite":"Completed"}},"at":68135417,"overhead":10042}
 {"side":{"Guest":"#task-3"},"WaitableJoin":"@0:5","at":68147625,"overhead":10749}
-{"side":{"Guest":"#task-3"},"with":["#future-1","#future-3","#future-5"],"GuestWritableDrop":"@0:5","at":68167333,"overhead":17124}
+{"side":{"Guest":"#task-3"},"effects":[{"Readable":"#future-1"},{"Readable":"#future-3"},{"Readable":"#future-5"}],"GuestWritableDrop":"@0:5","at":68167333,"overhead":17124}
 {"side":{"Guest":"#task-3"},"set":"#set-3","CallbackCode":"Wait","at":68179542,"overhead":9334}
-{"side":{"Guest":"#task-3"},"with":["#stream-3"],"set":"#set-3","Callback":{"source":"@0:3","event":{"StreamWrite":{"count":73,"result":"Completed"}}},"at":68191667,"overhead":9375}
+{"side":{"Guest":"#task-3"},"effects":[{"Readable":"#stream-3"}],"set":"#set-3","Callback":{"source":"@0:3","event":{"StreamWrite":{"count":73,"result":"Completed"}}},"at":68191667,"overhead":9375}
 {"side":{"Guest":"#task-3"},"WaitableJoin":"@0:3","at":68203083,"overhead":10083}
-{"side":{"Guest":"#task-3"},"with":["#stream-3"],"GuestWritableDrop":"@0:3","at":68214333,"overhead":8208}
+{"side":{"Guest":"#task-3"},"effects":[{"Readable":"#stream-3"}],"GuestWritableDrop":"@0:3","at":68214333,"overhead":8208}
 {"side":{"Guest":"#task-3"},"set":"#set-3","WaitableSetDrop":null,"at":68227583,"overhead":8167}
 {"side":{"Guest":"#task-3"},"CallbackCode":"Exit","at":68236625,"overhead":7834}
 {"side":{"Host":"#stream-3"},"HostDone":{"count":0,"items":"[]","result":"Dropped"},"at":68248417,"overhead":7625}

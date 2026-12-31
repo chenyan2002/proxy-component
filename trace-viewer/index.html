@@ -187,8 +187,8 @@ svg text.in{font:11px var(--ui);pointer-events:none}
 <script type="text/plain" id="ex-wait">
 {"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-7","method":"wasi:http/types/response@0.3.2.new","args":["#fields-1","some(#stream-1)","#future-1"]}}
 {"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-7","ret":"(#response-1, #future-2)"}}
-{"side":{"Guest":"#task-1"},"with":["#stream-1"],"Write":{"end":"@0:5","len":33,"result":"Blocked"}}
-{"side":{"Guest":"#task-1"},"with":["#future-1"],"Write":{"end":"@0:7","len":null,"result":"Blocked"}}
+{"side":{"Guest":"#task-1"},"effects":[{"Readable":"#stream-1"}],"Write":{"end":"@0:5","len":33,"result":"Blocked"}}
+{"side":{"Guest":"#task-1"},"effects":[{"Readable":"#future-1"}],"Write":{"end":"@0:7","len":null,"result":"Blocked"}}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Yield"}
 {"side":{"Host":"#task-1"},"ExportRet":{"ret":"ok(#response-1)"}}
 {"side":{"Host":"#stream-1"},"HostRead":{"capacity":64}}
@@ -202,11 +202,11 @@ svg text.in{font:11px var(--ui);pointer-events:none}
 {"side":{"Host":"#future-2"},"HostWritableDrop":null}
 {"side":{"Guest":"#task-1"},"Callback":null}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Wait"}
-{"side":{"Guest":"#task-1"},"with":["#stream-1"],"Callback":{"source":"@0:5","event":{"StreamWrite":{"count":33,"result":"Completed"}}}}
+{"side":{"Guest":"#task-1"},"effects":[{"Readable":"#stream-1"}],"Callback":{"source":"@0:5","event":{"StreamWrite":{"count":33,"result":"Completed"}}}}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Wait"}
 {"side":{"Host":"#stream-1"},"HostDone":{"count":0,"items":"[]","result":"Dropped"}}
 {"side":{"Host":"#stream-1"},"HostReadableDrop":null}
-{"side":{"Guest":"#task-1"},"with":["#future-1"],"Callback":{"source":"@0:7","event":{"FutureWrite":"Completed"}}}
+{"side":{"Guest":"#task-1"},"effects":[{"Readable":"#future-1"}],"Callback":{"source":"@0:7","event":{"FutureWrite":"Completed"}}}
 </script>
 <script type="text/plain" id="ex-handler">
 {"side":{"Guest":"#task-1"},"Export":{"method":"wasi:http/handler.handle","args":["#request-1"]}}
@@ -249,7 +249,7 @@ svg text.in{font:11px var(--ui);pointer-events:none}
 {"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-8","method":"wasi:http/types/response@0.3.2.set-status-code","args":["#borrow-response-1","200"]},"at":255032750,"overhead":148751}
 {"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-8","ret":"ok"},"at":255162958,"overhead":95958}
 {"side":{"Guest":"#task-1"},"GuestDrop":"#request-1","at":255256416,"overhead":81375}
-{"side":{"Guest":"#task-1"},"with":["#stream-1"],"Write":{"end":"@0:5","len":33,"result":"Blocked"},"at":255407125,"overhead":80709}
+{"side":{"Guest":"#task-1"},"effects":[{"Readable":"#stream-1"}],"Write":{"end":"@0:5","len":33,"result":"Blocked"},"at":255407125,"overhead":80709}
 {"side":{"Guest":"#task-1"},"WaitableSetPoll":null,"at":255520916,"overhead":98625}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Yield","at":255574375,"overhead":50584}
 {"side":{"Host":"#task-1"},"ExportRet":{"ret":"ok(#response-1)"},"at":255722208,"overhead":113833}
@@ -264,11 +264,11 @@ svg text.in{font:11px var(--ui);pointer-events:none}
 {"side":{"Host":"#future-2"},"HostWritableDrop":null,"at":257085625,"overhead":47917}
 {"side":{"Guest":"#task-1"},"Callback":null,"at":257144791,"overhead":33541}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Wait","at":257185000,"overhead":36334}
-{"side":{"Guest":"#task-1"},"with":["#stream-1"],"Callback":{"source":"@0:5","event":{"StreamWrite":{"count":33,"result":"Completed"}}},"at":257225583,"overhead":33958}
+{"side":{"Guest":"#task-1"},"effects":[{"Readable":"#stream-1"}],"Callback":{"source":"@0:5","event":{"StreamWrite":{"count":33,"result":"Completed"}}},"at":257225583,"overhead":33958}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Wait","at":257278250,"overhead":35626}
 {"side":{"Host":"#stream-1"},"HostDone":{"count":0,"items":"[]","result":"Dropped"},"at":257316083,"overhead":28875}
 {"side":{"Host":"#stream-1"},"HostReadableDrop":null,"at":257374458,"overhead":30709}
-{"side":{"Guest":"#task-1"},"with":["#future-1"],"Callback":{"source":"@0:7","event":{"FutureWrite":"Completed"}},"at":257421208,"overhead":32916}
+{"side":{"Guest":"#task-1"},"effects":[{"Readable":"#future-1"}],"Callback":{"source":"@0:7","event":{"FutureWrite":"Completed"}},"at":257421208,"overhead":32916}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Exit","at":257464958,"overhead":32041}
 </script>
 <script type="text/plain" id="ex-lend">
@@ -313,13 +313,17 @@ const TraceModel = (() => {
       if (host === guest || !kind ||
           (kind === 'HostDrop' && (!guest || typeof o[kind] !== 'string')) ||
           (isEndDrop(kind) && (!host || o[kind] !== null))) { skipped++; return; }
-      lines.push({
+      const effects = o.effects ?? [];
+      if (!Array.isArray(effects) || effects.some(e => !e || typeof e !== 'object')) { skipped++; return; }
+      const line = {
         i: lines.length, src: n + 1,
         side: host ? 'host' : 'guest',
         who: host ? o.side.Host : o.side.Guest,
-        with: Array.isArray(o.with) ? o.with.filter(w => typeof w === 'string') : [],
+        effects,
         set: o.set, kind, data: o[kind], at: time(o.at), overhead: time(o.overhead), calledAt: time(o.called_at), returnedAt: time(o.returned_at), raw: s,
-      });
+      };
+      line.pairs = pairLabels(line);
+      lines.push(line);
     });
     return { lines, skipped };
   }
@@ -333,6 +337,21 @@ const TraceModel = (() => {
   function eventKind(r) {
     const e = r && r.event;
     return e == null ? null : typeof e === 'string' ? e : Object.keys(e)[0];
+  }
+  // Same projection as Line::pairs. A raw handle is local to the guest.
+  function pairLabels(l) {
+    const delivery = ready(l);
+    const op = eventKind(delivery) ?? l.kind;
+    const read = ['Read', 'CancelRead', 'GuestReadableDrop', 'StreamRead', 'FutureRead'].includes(op);
+    const write = ['Write', 'CancelWrite', 'GuestWritableDrop', 'StreamWrite', 'FutureWrite'].includes(op);
+    const label = name => typeof name === 'string' && name.startsWith('#');
+    if (read || write) {
+      const end = delivery?.source ?? l.data?.end ?? l.data;
+      if (label(end)) return [end];
+      if (typeof end !== 'string' || !end.startsWith('@')) return [];
+      return l.effects.map(e => read ? e.Writable : e.Readable).filter(label);
+    }
+    return l.effects.map(e => e.Readable ?? (l.kind === 'Export' ? e.Writable : null)).filter(label);
   }
   // Each event as the replay prints it, and so the events there are: `Display` of `Event`, in
   // crates/trace/src/display.rs. crates/trace/samples has what that prints, for check.js.
@@ -404,25 +423,25 @@ const TraceModel = (() => {
 
   // The guest's copies, each from its Read or Write to the line that gave the guest its outcome,
   // paired by handle. `ends` is the labels the copy can be on: the last line's, since the first
-  // one's `with` lacks an end that has not crossed yet. `meets` is each line's `with`, narrowed to
-  // place it in lanes; the order keeps all of `with`, as the trace crate's cursor does. A copy that blocked and then copied something, or found the
+  // one's candidates can omit an end that has yet to cross. `meets` narrows the pairs to
+  // place it in lanes. Ordering retains all candidate pairs, as the cursor does. A copy that blocked and then copied something, or found the
   // other end dropped, did so by what the host did to that end in between, so it is on no end
   // the host did nothing of the kind to. If that leaves none, all stay.
   // TODO(pair-id): once a guest's line names its one end, `meets`, `acts` and `blocked`
   // go. The pairing of a copy with its outcome stays.
   function guestCopies(lines) {
     const copies = [], open = new Map(), copyAt = new Array(lines.length).fill(null);
-    const meets = lines.map(l => l.with), acts = new Map();
+    const meets = lines.map(l => l.pairs), acts = new Map();
     const add = (l, end, op, future) => {
-      const c = { side: 'guest', op, end, future, start: null, cancel: null, seen: null, result: null, count: null, ends: l.with, blocked: [] };
+      const c = { side: 'guest', op, end, future, start: null, cancel: null, seen: null, result: null, count: null, ends: l.pairs, blocked: [] };
       copies.push(c);
       return c;
     };
     const see = (c, l, o) => {
       Object.assign(c, { seen: l.i, result: o.result, count: o.count });
       open.delete(c.end);
-      if (!l.with.length) return;
-      c.ends = l.with;
+      if (!l.pairs.length) return;
+      c.ends = l.pairs;
       const dropped = o.result === 'Dropped';
       // A future's one value counts, though its count is 0 or none.
       const one = o.count == null || (c.future && c.start === l.i);
@@ -432,7 +451,7 @@ const TraceModel = (() => {
       const peer = c.op === 'Read'
         ? (dropped ? 'HostWritableDrop' : 'HostWrite')
         : (dropped ? 'HostReadableDrop' : 'HostRead');
-      const met = l.with.filter(w => (acts.get(w) || []).some(i => i >= start && lines[i].kind === peer));
+      const met = l.pairs.filter(w => (acts.get(w) || []).some(i => i >= start && lines[i].kind === peer));
       if (!met.length) return;
       c.ends = meets[l.i] = met;
       for (const i of c.blocked) meets[i] = meets[i].filter(w => met.includes(w));
@@ -503,10 +522,10 @@ const TraceModel = (() => {
       if (h.result === 'Cancelled') continue;
       if (h.result === 'Dropped') {
         const kind = h.op === 'HostWrite' ? 'GuestReadableDrop' : 'GuestWritableDrop';
-        const drops = o.chain.filter(i => i < h.seen && lines[i].kind === kind && lines[i].with.includes(o.label));
+        const drops = o.chain.filter(i => i < h.seen && lines[i].kind === kind && lines[i].pairs.includes(o.label));
         if (drops.length === 1) {
           h.done = Math.max(h.start, drops[0]);
-          h.amb = lines[drops[0]].with.length > 1;
+          h.amb = lines[drops[0]].pairs.length > 1;
         }
         continue;
       }
@@ -577,18 +596,35 @@ const TraceModel = (() => {
     for (const l of lines) l.meets = meets[l.i]; // TODO(pair-id): the end the line names
 
     // 1. Predecessors, as trace::Cursor computes them.
-    const preds = [], last = new Map(), returns = [];
+    const preds = [], last = new Map(), uses = new Map(), scopes = new Map();
     for (const l of lines) {
-      const p = [];
-      const chains = new Set([l.side === 'guest' ? 'G' : 'O:' + l.who, ...l.with.map(w => 'O:' + w)]);
-      for (const c of chains) {
-        const j = last.get(c);
-        last.set(c, l.i);
-        if (j !== undefined && !p.includes(j)) p.push(j);
+      const p = new Set();
+      function access(name, write = true) {
+        if (last.has(name)) p.add(last.get(name));
+        if (write) {
+          for (const i of uses.get(name) || []) p.add(i);
+          uses.delete(name);
+          last.set(name, l.i);
+        } else {
+          if (!uses.has(name)) uses.set(name, []);
+          uses.get(name).push(l.i);
+        }
       }
-      if (l.kind === 'ExportRet') returns.push(l.i);
-      else if (isGuestHostDrop(l) && typeof l.data === 'string') for (const r of returns) if (!p.includes(r)) p.push(r);
-      preds.push(p);
+      access(l.side === 'guest' ? 'G' : 'O:' + l.who);
+      for (const pair of l.pairs) access('O:' + pair);
+      let effects = l.effects;
+      if (l.kind === 'Export') scopes.set(l.who, effects.filter(e => e.Lend || e.Borrow));
+      if (l.kind === 'ExportRet') {
+        effects = effects.concat(scopes.get(l.who) || []);
+        scopes.delete(l.who);
+      }
+      if (l.kind === 'HostDrop' || l.kind === 'GuestDrop') access('R:' + l.data);
+      for (const e of effects) {
+        const label = e.Bind ?? e.Lend ?? e.Move ?? e.Borrow;
+        if (label) access('R:' + label, !e.Borrow);
+      }
+      p.delete(l.i);
+      preds.push([...p]);
     }
 
     // 2. Threads (guest lanes) and objects (stream and future lanes).
@@ -855,7 +891,7 @@ const TraceModel = (() => {
       findings: {
         unfinished, races, idleTurns: turns.filter(t => t.idle), slow: worth(slow, 0), late: worth(late, 50e3),
         ambiguous: lines.filter(l => l.meets.length > 1).map(l => l.i),
-        narrowed: lines.filter(l => l.meets.length < l.with.length).map(l => l.i),
+        narrowed: lines.filter(l => l.meets.length < l.pairs.length).map(l => l.i),
       },
     };
   }

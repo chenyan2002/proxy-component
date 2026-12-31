@@ -10,6 +10,9 @@ fn gamma_err(e: gamma::Error) -> Error {
 }
 
 impl Context for LocalGamma {
+    fn take_effects(&mut self) -> Vec<trace::Effect> {
+        self.0.take_effects()
+    }
     fn open(
         &mut self,
         kind: Kind,
