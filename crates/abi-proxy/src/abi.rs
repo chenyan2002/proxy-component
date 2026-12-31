@@ -32,6 +32,7 @@ pub enum Op {
     SubtaskCancel,
     /// `{stream,future}.{read,write}`, async or not: the guest's own copy on its end.
     Copy {
+        sync: bool,
         write: bool,
         stream: bool,
     },
@@ -90,8 +91,11 @@ impl Op {
             "waitable-set.poll" => Op::Poll,
             "thread.yield" | "thread.yield-then-resume" | "thread.yield-then-promote" => Op::Yield,
             "subtask.cancel" => Op::SubtaskCancel,
-            "stream.read" | "stream.write" | "future.read" | "future.write" => Op::Copy {
-                write: name.ends_with("write"),
+            "stream.read" | "stream.write" | "future.read" | "future.write"
+            | "stream.read-sync" | "stream.write-sync" | "future.read-sync"
+            | "future.write-sync" => Op::Copy {
+                sync: name.ends_with("-sync"),
+                write: name.contains(".write"),
                 stream: name.starts_with("stream"),
             },
             "stream.cancel-read"

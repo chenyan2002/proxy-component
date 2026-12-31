@@ -1,6 +1,8 @@
-//! Causal order of observations in a recording.
+//! Causal order and conservative stability constraints for host moves.
+mod stability;
 use crate::{Effect, Event, Line, Side};
 use std::collections::HashMap;
+use std::hash::Hash;
 
 #[derive(PartialEq, Eq, Hash)]
 enum Location<'a> {
@@ -39,13 +41,59 @@ impl History {
 /// Direct causal predecessors of each line, indexed from zero, as used by
 /// [`crate::Cursor`]. Only the original order and portable trace fields matter.
 pub fn predecessors(lines: &[Line]) -> Vec<Vec<usize>> {
-    let mut history = HashMap::<_, History>::new();
     let mut scopes = HashMap::new();
+    conflicts(lines, |_, line, access| causal(line, &mut scopes, access))
+}
+
+/// Incoming edges for one observation. Each predecessor is a zero-based
+/// index in the original recording. An edge occurs in at most one list.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Dependencies {
+    /// Replay requires this order.
+    pub causal: Vec<usize>,
+    /// Additional order needed to preserve observations conservatively.
+    pub stability: Vec<usize>,
+}
+
+impl Dependencies {
+    /// All direct predecessors required for a stable schedule.
+    pub fn stable(&self) -> impl Iterator<Item = usize> + '_ {
+        self.causal.iter().chain(&self.stability).copied()
+    }
+}
+
+/// Analyze the original recording once. Keep guest lines and export
+/// collections pinned. Reuse these edges across edits, including after
+/// a move that violates a stability edge. Replay only needs [`predecessors`].
+pub fn analyze(lines: &[Line]) -> Vec<Dependencies> {
+    let causal = predecessors(lines);
+    let extra = stability::constraints(lines);
+    let mut seen = vec![usize::MAX; lines.len()];
+    causal
+        .into_iter()
+        .zip(extra)
+        .enumerate()
+        .map(|(i, (causal, mut stability))| {
+            for &j in &causal {
+                seen[j] = i;
+            }
+            stability.retain(|&j| seen[j] != i);
+            Dependencies { causal, stability }
+        })
+        .collect()
+}
+
+/// Both kinds of location use the same read/write conflict rule.
+fn conflicts<'a, K: Eq + Hash>(
+    lines: &'a [Line],
+    mut describe: impl FnMut(usize, &'a Line, &mut dyn FnMut(K, Access)),
+) -> Vec<Vec<usize>> {
+    let mut history = HashMap::<K, History>::new();
     let mut graph = Vec::with_capacity(lines.len());
     let mut seen = vec![usize::MAX; lines.len()];
     for (i, line) in lines.iter().enumerate() {
         let mut preds = Vec::new();
-        causal(line, &mut scopes, |location, mode| {
+        describe(i, line, &mut |location, mode| {
             history
                 .entry(location)
                 .or_default()

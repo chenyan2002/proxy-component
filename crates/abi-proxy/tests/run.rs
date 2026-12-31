@@ -192,11 +192,13 @@ fn instrumented(wat: &str) -> Result<(Vec<u8>, Vec<Site>)> {
     Ok((out.component, sites))
 }
 
+type TestSetup<M> = (Store<Host<M>>, Linker<Host<M>>, Component);
+
 fn store<M: HostMode>(
     wat: &str,
     link: impl Fn(&mut Linker<Host<M>>) -> Result<()>,
     rt: impl FnOnce(Vec<Site>) -> Runtime<LocalGamma, M>,
-) -> Result<(Store<Host<M>>, Linker<Host<M>>, Component)> {
+) -> Result<TestSetup<M>> {
     let (component, sites) = instrumented(wat)?;
     let engine = engine();
     let component = Component::new(&engine, &component)?;
@@ -543,6 +545,77 @@ mod runtime {
         lines.iter().map(trace::json).collect()
     }
 
+    #[test]
+    fn only_the_first_publication_at_copy_entry_can_defer_completion() {
+        struct PendingWriter;
+        impl abi_proxy::MockEnd for PendingWriter {
+            fn readable(&self) -> bool {
+                false
+            }
+            fn write(&mut self, items: &str) {
+                assert_eq!(items, "[1]");
+            }
+            fn read(&mut self, _: u32) {
+                unreachable!()
+            }
+            fn done(&mut self, cancel: bool) -> Option<(u32, Option<String>, u32)> {
+                assert!(!cancel);
+                None
+            }
+            fn drop_end(self: Box<Self>) {
+                unreachable!()
+            }
+        }
+
+        let lines = trace::parse(
+            r##"{"side":{"Guest":"#task-1"},"effects":[{"Writable":"#s"}],"Export":{"method":"run","args":["#s"]}}
+{"side":{"Guest":"#task-1"},"effects":[{"Writable":"#s"}],"ReadStart":{"end":"@0:1","len":1}}
+{"side":{"Host":"#s"},"HostWrite":{"items":"[1]"}}
+{"side":{"Host":"#s"},"HostDone":{"count":1,"items":null,"result":"Completed"}}
+{"side":{"Guest":"#task-1"},"effects":[{"Writable":"#s"}],"Read":{"end":"@0:1","len":1,"result":{"Copied":{"count":1,"result":"Completed"}}}}"##,
+        );
+        let mut r = replay_runtime(
+            vec![site("lift", &["run"]), site("stream.read-sync", &[])],
+            lines,
+        );
+        r.next_export().unwrap();
+        r.mock("#s".into(), Box::new(PendingWriter)).unwrap();
+        r.before(LIFT, 1, 0, 0, 0).unwrap();
+        r.before(1, 1, 1, 0, 1).unwrap();
+        // Publish again before the read returns, with no intervening guest line.
+        let err = Replaying::publish_due(&mut r).unwrap_err();
+        assert!(err.to_string().contains("the guest hasn't done its part"));
+    }
+
+    #[test]
+    fn only_synchronous_copies_record_entry() {
+        let mut r = record_runtime(vec![
+            site("lift", &["run"]),
+            site("stream.read-sync", &[]),
+            site("future.write-sync", &[]),
+            site("future.read", &[]),
+            site("stream.write", &[]),
+        ]);
+        let task = r.open_export().unwrap();
+        r.export(&task, "run".into(), vec![]).unwrap();
+        r.before(0, 1, 0, 0, 0).unwrap();
+        for (site, result) in [(1, 3 << 4), (2, 0), (3, 0), (4, 0xffff_ffff)] {
+            r.before(site, 1, site, 100, 5).unwrap();
+            r.after(site, 1, site, 100, 5, result).unwrap();
+        }
+        assert_eq!(
+            json(take_lines(&mut r))[1..],
+            [
+                r##"{"side":{"Guest":"#task-1"},"ReadStart":{"end":"@0:1","len":5}}"##,
+                r##"{"side":{"Guest":"#task-1"},"Read":{"end":"@0:1","len":5,"result":{"Copied":{"count":3,"result":"Completed"}}}}"##,
+                r##"{"side":{"Guest":"#task-1"},"WriteStart":{"end":"@0:2","len":null}}"##,
+                r##"{"side":{"Guest":"#task-1"},"Write":{"end":"@0:2","len":null,"result":{"Copied":{"count":0,"result":"Completed"}}}}"##,
+                r##"{"side":{"Guest":"#task-1"},"Read":{"end":"@0:3","len":null,"result":{"Copied":{"count":0,"result":"Completed"}}}}"##,
+                r##"{"side":{"Guest":"#task-1"},"Write":{"end":"@0:4","len":5,"result":"Blocked"}}"##,
+            ]
+        );
+    }
+
     /// A stream or future event names the guest's end by its handle, with the count copied and
     /// how the copy ended; a future's carries no count.
     #[test]
@@ -717,6 +790,44 @@ mod runtime {
         assert!(lines[0].effects.is_empty() && lines[2].effects.is_empty());
         assert_eq!(lines[1].effects, [Effect::Bind("#counter-1".into())]);
         assert_eq!(lines[3].effects, [Effect::Bind("#counter-2".into())]);
+    }
+
+    #[test]
+    fn blocked_cancel_keeps_the_subtask_until_delivery() {
+        let mut r = record_runtime(vec![
+            site("lift", &["run"]),
+            site("lower", &["get"]),
+            site("subtask.cancel", &[]),
+            site("thread.yield", &[]),
+            site("waitable-set.poll", &[]),
+            site("waitable-set.new", &[]),
+            site("waitable.join", &[]),
+        ]);
+        let task = r.open_export().unwrap();
+        r.export(&task, "run".into(), vec![]).unwrap();
+        r.before(LIFT, 1, 0, 0, 0).unwrap();
+        r.call("get".into(), vec![]).unwrap();
+        r.after(LOWER, 1, 0, 0, 0, started(7)).unwrap();
+        r.before(2, 1, 7, 0, 0).unwrap();
+        r.after(2, 1, 7, 0, 0, 0xffff_ffff).unwrap();
+        r.after(5, 1, 0, 0, 0, 9).unwrap();
+        r.after(6, 1, 7, 9, 0, 0).unwrap();
+        r.before(3, 1, 0, 0, 0).unwrap();
+        r.after(3, 1, 0, 0, 0, 0).unwrap();
+        r.before(4, 1, 9, 0, 0).unwrap();
+        r.event(4, 1, 9, EVENT_SUBTASK, (7, 4)).unwrap();
+        assert_eq!(
+            json(take_lines(&mut r))[2..],
+            [
+                r##"{"side":{"Guest":"#task-1"},"SubtaskCancelStart":"#subtask-1"}"##,
+                r##"{"side":{"Guest":"#task-1"},"SubtaskCancel":{"subtask":"#subtask-1","result":"Blocked"}}"##,
+                r##"{"side":{"Guest":"#task-1"},"set":"#set-1","WaitableSetNew":null}"##,
+                r##"{"side":{"Guest":"#task-1"},"set":"#set-1","WaitableJoin":"#subtask-1"}"##,
+                r##"{"side":{"Guest":"#task-1"},"ThreadYieldStart":null}"##,
+                r##"{"side":{"Guest":"#task-1"},"ThreadYield":null}"##,
+                r##"{"side":{"Guest":"#task-1"},"set":"#set-1","WaitableSetPoll":{"source":"#subtask-1","event":"SubtaskCancelled"}}"##,
+            ]
+        );
     }
 
     #[test]

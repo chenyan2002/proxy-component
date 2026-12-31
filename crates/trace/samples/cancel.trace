@@ -1,0 +1,16 @@
+{"side":{"Guest":"#task-12"},"Export":{"method":"test:p3/api.abort","args":["11"]}}
+{"side":{"Guest":"#task-12"},"Call":{"subtask":"#subtask-15","method":"test:p3/host.get","args":["111"]}}
+{"side":{"Guest":"#task-12"},"SubtaskCancelStart":"#subtask-15"}
+{"side":{"Guest":"#task-12"},"SubtaskCancel":{"subtask":"#subtask-15","result":"CancelledBeforeReturned"}}
+{"side":{"Guest":"#task-12"},"TaskReturn":null}
+{"side":{"Guest":"#task-12"},"CallbackCode":"Exit"}
+{"side":{"Host":"#task-12"},"ExportRet":{"ret":"4"}}
+{"side":{"Guest":"#task-13"},"Export":{"method":"test:p3/api.late","args":["13"]}}
+{"side":{"Guest":"#task-13"},"Call":{"subtask":"#subtask-16","method":"test:p3/host.get","args":["113"]}}
+{"side":{"Guest":"#task-13"},"ThreadYieldStart":null}
+{"side":{"Guest":"#task-13"},"ThreadYield":null}
+{"side":{"Guest":"#task-13"},"SubtaskCancelStart":"#subtask-16"}
+{"side":{"Guest":"#task-13"},"SubtaskCancel":{"subtask":"#subtask-16","result":{"Returned":{"ret":"1130"}}}}
+{"side":{"Guest":"#task-13"},"TaskReturn":null}
+{"side":{"Guest":"#task-13"},"CallbackCode":"Exit"}
+{"side":{"Host":"#task-13"},"ExportRet":{"ret":"1130"}}

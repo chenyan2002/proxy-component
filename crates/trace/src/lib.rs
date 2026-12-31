@@ -19,7 +19,7 @@ mod cursor;
 mod display;
 mod semantics;
 #[cfg(feature = "logic")]
-pub use analysis::predecessors;
+pub use analysis::{Dependencies, analyze, predecessors};
 #[cfg(feature = "logic")]
 pub use cursor::Cursor;
 pub use semantics::End;
@@ -79,8 +79,8 @@ pub mod types {
 }
 pub use types::{
     Call, CallbackCode, CancelReturn, CopyResult, CopyReturn, Effect, Event, ExportCall, ExportRet,
-    GuestCancel, GuestCopy, HostDone, HostRead, HostWrite, Ready, Ret, Returned, Side, StreamCopy,
-    SubtaskCancel, WaitableEvent,
+    GuestCancel, GuestCopy, GuestCopyStart, HostDone, HostRead, HostWrite, Ready, Ret, Returned,
+    Side, StreamCopy, SubtaskCancel, WaitableEvent,
 };
 
 impl Event {

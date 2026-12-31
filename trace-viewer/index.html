@@ -299,6 +299,7 @@ svg text.in{font:11px var(--ui);pointer-events:none}
 // turns, subtask spans, timing windows and findings, and display() prints a line.
 const TraceModel = (() => {
   'use strict';
+  const endsTurn = l => ['CallbackCode', 'ReadStart', 'WriteStart', 'ThreadYieldStart', 'SubtaskCancelStart'].includes(l.kind);
   const TURN_START = new Set(['Export', 'Callback', 'WaitableSetWaitRet', 'ThreadYield']);
 
   const time = t => typeof t === 'number' ? t : null;
@@ -347,8 +348,8 @@ const TraceModel = (() => {
   function pairLabels(l) {
     const delivery = ready(l);
     const op = eventKind(delivery) ?? l.kind;
-    const read = ['Read', 'CancelRead', 'GuestReadableDrop', 'StreamRead', 'FutureRead'].includes(op);
-    const write = ['Write', 'CancelWrite', 'GuestWritableDrop', 'StreamWrite', 'FutureWrite'].includes(op);
+    const read = ['ReadStart', 'Read', 'CancelRead', 'GuestReadableDrop', 'StreamRead', 'FutureRead'].includes(op);
+    const write = ['WriteStart', 'Write', 'CancelWrite', 'GuestWritableDrop', 'StreamWrite', 'FutureWrite'].includes(op);
     const label = name => typeof name === 'string' && name.startsWith('#');
     if (read || write) {
       const end = delivery?.source ?? l.data?.end ?? l.data;
@@ -363,7 +364,7 @@ const TraceModel = (() => {
   const ret = v => v == null ? '()' : v, call = (m, a) => `${m}(${a.join(', ')})`;
   const ended = r => r === 'Dropped' ? ', dropped' : r === 'Cancelled' ? ', cancelled' : '';
   const returned = r => r === 'Blocked' ? ' -> blocked' : ` -> ${r.Copied.count}${ended(r.Copied.result)}`;
-  const copy = (op, d) => `${d.len == null ? 'future' : 'stream'}.${op} ${d.end}${d.len == null ? '' : ' ' + d.len}${returned(d.result)}`;
+  const copy = (op, d) => `${d.len == null ? 'future' : 'stream'}.${op} ${d.end}${d.len == null ? '' : ' ' + d.len}${d.result === undefined ? ' start' : returned(d.result)}`;
   const delivered = e => {
     const k = eventKind(e), v = e.event[k];
     if (k === 'Subtask') return `${e.source} -> ${ret(v.ret)}`;
@@ -389,11 +390,15 @@ const TraceModel = (() => {
     WaitableSetWaitStart: () => 'waitable-set.wait',
     WaitableSetWaitRet: d => `waitable-set.wait -> ${delivered(d)}`,
     WaitableSetPoll: d => `waitable-set.poll -> ${d == null ? 'none' : delivered(d)}`,
+    ThreadYieldStart: () => 'thread.yield start',
     ThreadYield: () => 'thread.yield',
+    ReadStart: d => copy('read', d),
     Read: d => copy('read', d),
+    WriteStart: d => copy('write', d),
     Write: d => copy('write', d),
     CancelRead: d => `cancel-read ${d.end}${returned(d.result)}`,
     CancelWrite: d => `cancel-write ${d.end}${returned(d.result)}`,
+    SubtaskCancelStart: d => `subtask.cancel ${d} start`,
     SubtaskCancel: d => `subtask.cancel ${d.subtask} -> ` + (typeof d.result === 'object' ? ret(d.result.Returned.ret)
       : { Blocked: 'blocked', CancelledBeforeStarted: 'cancelled before started', CancelledBeforeReturned: 'cancelled before returned' }[d.result]),
     CallbackCode: d => `-> CallbackCode::${d}`,
@@ -414,7 +419,7 @@ const TraceModel = (() => {
   const pinned = l => l.side === 'guest' || l.kind === 'ExportRet';
   const isWaitPoint = l => l.side === 'guest' &&
     (l.kind === 'WaitableSetWaitRet' || l.kind === 'WaitableSetPoll' || (l.kind === 'Callback' && ready(l)));
-  const isControl = l => l.kind === 'TaskReturn' || l.kind === 'CallbackCode' || l.kind === 'ThreadYield' ||
+  const isControl = l => l.kind === 'TaskReturn' || l.kind === 'CallbackCode' || l.kind === 'ThreadYieldStart' || l.kind === 'ThreadYield' ||
     ((l.kind === 'Callback' || l.kind === 'WaitableSetPoll') && !ready(l));
   const isEndDrop = kind => kind === 'HostReadableDrop' || kind === 'HostWritableDrop';
   const isAction = l => l.kind === 'HostRead' || l.kind === 'HostWrite' || isEndDrop(l.kind);
@@ -427,8 +432,8 @@ const TraceModel = (() => {
     return typeof c === 'string' ? { result: c, count: null } : { result: c ? c.result : null, count: c ? c.count : null };
   }
 
-  // The guest's copies, each from its Read or Write to the line that gave the guest its outcome,
-  // paired by handle. `ends` is the labels the copy can be on: the last line's, since the first
+  // The guest's copies, each from entry or the async result to the line that gave the guest its outcome,
+  // paired by direction and handle. `ends` is the labels the copy can be on: the last line's, since the first
   // one's candidates can omit an end that has yet to cross. `meets` narrows the pairs to
   // place it in lanes. Ordering retains all candidate pairs, as the cursor does. A copy that blocked and then copied something, or found the
   // other end dropped, did so by what the host did to that end in between, so it is on no end
@@ -438,6 +443,7 @@ const TraceModel = (() => {
   function guestCopies(lines) {
     const copies = [], open = new Map(), copyAt = new Array(lines.length).fill(null);
     const meets = lines.map(l => l.pairs), acts = new Map();
+    const key = (op, end) => op + end;
     const add = (l, end, op, future) => {
       const c = { side: 'guest', op, end, future, start: null, cancel: null, seen: null, result: null, count: null, ends: l.pairs, blocked: [] };
       copies.push(c);
@@ -445,12 +451,12 @@ const TraceModel = (() => {
     };
     const see = (c, l, o) => {
       Object.assign(c, { seen: l.i, result: o.result, count: o.count });
-      open.delete(c.end);
+      open.delete(key(c.op, c.end));
       if (!l.pairs.length) return;
       c.ends = l.pairs;
       const dropped = o.result === 'Dropped';
       // A future's one value counts, though its count is 0 or none.
-      const one = o.count == null || (c.future && c.start === l.i);
+      const one = o.count == null || (c.future && !c.blocked.length);
       if (!dropped && !(o.count > 0) && !(one && o.result === 'Completed')) return;
       // One that did not block may have met what the host did at any time before.
       const start = c.blocked.length ? c.blocked[0] : 0;
@@ -470,21 +476,26 @@ const TraceModel = (() => {
       if (l.side !== 'guest' || !l.data) continue;
       const r = ready(l), k = eventKind(r) || '';
       let c;
-      if (l.kind === 'Read' || l.kind === 'Write') {
-        c = add(l, l.data.end, l.kind, l.data.len == null);
+      if (l.kind === 'ReadStart' || l.kind === 'WriteStart') {
+        c = add(l, l.data.end, l.kind.slice(0, -5), l.data.len == null);
         c.start = l.i;
-        open.set(c.end, c);
+        open.set(key(c.op, c.end), c);
+        copyAt[l.i] = c;
+        continue;
+      } else if (l.kind === 'Read' || l.kind === 'Write') {
+        c = open.get(key(l.kind, l.data.end)) || add(l, l.data.end, l.kind, l.data.len == null);
+        c.start ??= l.i;
       } else if (l.kind === 'CancelRead' || l.kind === 'CancelWrite') {
-        c = open.get(l.data.end) || add(l, l.data.end, l.kind.slice(6), false);
+        c = open.get(key(l.kind.slice(6), l.data.end)) || add(l, l.data.end, l.kind.slice(6), false);
         c.cancel = l.i;
       } else if (/^(Stream|Future)/.test(k)) {
         // Without a start, the trace begins after the copy did.
-        c = open.get(r.source) || add(l, r.source, k.slice(6), k.startsWith('Future'));
+        c = open.get(key(k.slice(6), r.source)) || add(l, r.source, k.slice(6), k.startsWith('Future'));
       } else continue;
       copyAt[l.i] = c;
       const o = outcome(l);
       if (!o.blocked) see(c, l, o);
-      else { open.set(c.end, c); c.blocked.push(l.i); }
+      else { open.set(key(c.op, c.end), c); c.blocked.push(l.i); }
     }
     return { copies, copyAt, meets };
   }
@@ -559,8 +570,7 @@ const TraceModel = (() => {
   // Where the time went, if every line has its time. A gap is the time from the line before to
   // `line`, `ns` in all, `overhead` of it the recorder's own work. What the guest did in it, `by`:
   // `idle` if the host runs or nothing does, `host` if the guest is in a call from start to end,
-  // else `run`. No line says when the guest stopped running, so what it computed before a
-  // wait counts as idle too.
+  // else `run`. A copy, wait, yield or cancellation can mark its entry explicitly.
   // `own` is the gap without the recorder's work, which is all the time view shows. In an idle gap
   // that can be a little short: a timer or the network goes on while the recorder works.
   // `clock` is each line's time by those, from the first line's.
@@ -576,7 +586,7 @@ const TraceModel = (() => {
       const l = lines[i], prev = lines[i - 1], g = next[i], ns = l.at - prev.at, overhead = l.overhead || 0;
       if (prev.side === 'guest') after = prev;
       const by = l.kind === 'Ret' && prev.kind === 'Call' && l.data.subtask === prev.data.subtask ? 'host'
-        : !after || after.kind === 'CallbackCode' || (!!g && (TURN_START.has(g.kind) || g.kind === 'Ret' || isGuestHostDrop(g))) ? 'idle' : 'run';
+        : !after || endsTurn(after) || (!!g && (TURN_START.has(g.kind) || g.kind === 'Ret' || isGuestHostDrop(g))) ? 'idle' : 'run';
       const own = ns - overhead;
       sum[by] += own;
       gaps.push({ line: i, ns, overhead, by, own });
@@ -736,7 +746,7 @@ const TraceModel = (() => {
     let prev = null;
     for (const l of lines) {
       if (l.side !== 'guest') continue;
-      const start = !prev || prev.who !== l.who || TURN_START.has(l.kind) || isGuestHostDrop(l) || prev.kind === 'CallbackCode';
+      const start = !prev || prev.who !== l.who || TURN_START.has(l.kind) || isGuestHostDrop(l) || endsTurn(prev);
       if (start) turns.push({ t: turns.length, who: l.who, lines: [], idle: true });
       const turn = turns[turns.length - 1];
       turn.lines.push(l.i);
@@ -917,7 +927,7 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
     Export: 'Export', Call: 'Call', Ret: 'Ret', GuestDrop: 'Drop',
     GuestReadableDrop: 'DropR', GuestWritableDrop: 'DropW',
     WaitableSetNew: 'New set', WaitableJoin: 'Join', WaitableSetDrop: 'Drop set', WaitableSetWaitStart: 'Wait', WaitableSetWaitRet: 'Delivery', WaitableSetPoll: 'Poll',
-    TaskReturn: 'Return', ThreadYield: 'Yield', Read: 'Read', Write: 'Write', CancelRead: 'CxlRd', CancelWrite: 'CxlWr', SubtaskCancel: 'CxlSub',
+    TaskReturn: 'Return', ThreadYieldStart: 'Yield', ThreadYield: 'Resume', ReadStart: 'RStart', WriteStart: 'WStart', Read: 'Read', Write: 'Write', CancelRead: 'CxlRd', CancelWrite: 'CxlWr', SubtaskCancelStart: 'CxlSub', SubtaskCancel: 'CxlRet',
     Callback: 'Cb', HostWrite: 'HWrite', HostRead: 'HRead', HostDone: 'HDone', HostDrop: 'HDrop', HostReadableDrop: 'DropR', HostWritableDrop: 'DropW', ExportRet: 'ExpRet',
   };
   const short = l => l.kind === 'CallbackCode' ? '→' + l.data : (SHORT[l.kind] || l.kind.slice(0, 6));
@@ -954,9 +964,11 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
       if (l.kind === 'Export' || l.kind === 'HostDrop') return `<rect x="${x - 3.5}" y="${y - 9}" width="7" height="18" rx="2" class="g-fill"/>`;
       if (l.kind === 'Call') return ci('g-out');
       if (l.kind === 'Ret') return ci('g-fill');
+      if (l.kind === 'ReadStart' || l.kind === 'WriteStart') return sq('g-out');
       if (l.kind === 'Read' || l.kind === 'Write' || l.kind === 'CancelRead' || l.kind === 'CancelWrite')
         return sq(l.data && l.data.result === 'Blocked' ? 'g-out' : 'g-fill');
-      if (l.kind === 'SubtaskCancel') return ci('g-out', 4);
+      if (l.kind === 'SubtaskCancelStart') return ci('g-out', 4);
+      if (l.kind === 'SubtaskCancel') return ci('g-fill', 4);
       if (TraceModel.ready(l)) return di('g-fill');
       if (l.kind === 'GuestDrop') return ci('g-ctl', 2.5);
       return `<rect x="${x - 1.5}" y="${y - 6}" width="3" height="12" rx="1" class="g-ctl"/>`;
@@ -983,8 +995,8 @@ if (typeof module !== 'undefined') module.exports = TraceModel;
     const sel = state.sel, run = sel == null ? null : model.runOf[sel];
     $('legend').innerHTML = row('Guest', [
       [sample(g('Export')), 'export starts', has('guest', 'Export')], [sample(g('Call')), 'call', has('guest', 'Call')], [sample(g('Ret')), 'result', has('guest', 'Ret')],
-      [sample(g('Write', { result: 'Blocked' })), 'read or write, blocked', copies.some(stuck)], [sample(g('Write', { result: {} })), 'read or write, done at once', copies.some(l => !stuck(l))],
-      [sample(g('Callback', { source: '' })), 'event arrives', lines.some(TraceModel.ready)], [sample(g('CallbackCode')), 'return, yield, wait, resume or exit', has('guest', 'TaskReturn', 'CallbackCode', 'ThreadYield')],
+      [sample(g('Write', { result: 'Blocked' })), 'read or write, started or blocked', has('guest', 'ReadStart', 'WriteStart') || copies.some(stuck)], [sample(g('Write', { result: {} })), 'read or write, completed', copies.some(l => !stuck(l))],
+      [sample(g('Callback', { source: '' })), 'event arrives', lines.some(TraceModel.ready)], [sample(g('CallbackCode')), 'return, yield, wait, resume or exit', has('guest', 'TaskReturn', 'CallbackCode', 'ThreadYieldStart', 'ThreadYield')],
       [bar('span'), 'call open', subtasks.length], [bar('span late'), 'result ready, guest not there yet', state.layout === 'time' && subtasks.some(s => s.late)],
     ]) + row('Host', [
       [sample(h('HostRead')), 'read or write', has('host', 'HostRead', 'HostWrite')], [sample(h('HostDone')), 'read or write done', has('host', 'HostDone')],

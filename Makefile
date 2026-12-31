@@ -1,4 +1,4 @@
-.PHONY: all build-components build-cli test test-cargo test-viewer test-http test-fixture test-p3 test-p3-stream test-fuzz test-dialog run-fuzz run-dialog
+.PHONY: all build-components build-cli test test-cargo test-viewer test-http test-fixture test-p3 test-p3-stream test-p3-stream-sync test-fuzz test-dialog run-fuzz run-dialog
 
 # `start` of replay, fuzz and dialog is async (`proxy:recorder/start`), P3 guests may lift stackful
 # exports, and hooked ones read thread.index. `make test ONE_BYTE_PAGE=1` tests with 1-byte-page
@@ -37,7 +37,7 @@ build-components:
 	cp target/fastly/wasm32-wasip2/release/recorder.wasm assets/recorder.fastly.one_byte_page.wasm
 
 # test-fuzz and test-dialog are not in the list until fuzz and dialog run on the runtime.
-test: test-cargo test-viewer test-fixture test-p3 test-p3-stream test-http
+test: test-cargo test-viewer test-fixture test-p3 test-p3-stream test-p3-stream-sync test-http
 
 # Snapshot tests of the generated sources, then the tests of the crates
 test-cargo:
@@ -143,6 +143,27 @@ test-fixture:
 # of the host's end of each does the trace's lines.
 P3S = tests/fixtures/p3-stream
 P3S_OUT = target/p3-stream
+# The same guest with synchronous guest copies. The host and driver stay async.
+test-p3-stream-sync: WASMTIME_FLAGS += -W component-model-more-async-builtins=y
+test-p3-stream-sync:
+	mkdir -p $(P3S_OUT)
+	for f in host driver; do wasm-tools parse $(P3S)/$$f.wat -o $(P3S_OUT)/$$f.wasm || exit 1; done
+	sed -E '/canon (stream|future)\.(read|write) /s/ async / /' $(P3S)/guest.wat > $(P3S_OUT)/sync.wat
+	wasm-tools parse $(P3S_OUT)/sync.wat -o $(P3S_OUT)/sync.wasm
+	$(INSTRUMENT) -m record $(P3S_OUT)/sync.wasm
+	wac compose $(P3S)/compose.wac -d test:host=$(P3S_OUT)/host.wasm -d test:main=composed.wasm -d test:driver=$(P3S_OUT)/driver.wasm -o $(P3S_OUT)/record-sync.wasm
+	timeout 60 $(WASMTIME) --invoke 'run()' $(P3S_OUT)/record-sync.wasm > $(P3S_OUT)/record-sync.out
+	grep -qx '(12, 10, 70, 15, 21, 48)' $(P3S_OUT)/record-sync.out
+	grep '^{' $(P3S_OUT)/record-sync.out > $(P3S_OUT)/sync.out
+	grep -q '"ReadStart":{"end":"@0:[0-9]*","len":64}' $(P3S_OUT)/sync.out
+	grep -q '"ReadStart":{"end":"@0:[0-9]*","len":null}' $(P3S_OUT)/sync.out
+	grep -q '"WriteStart":{"end":"@0:[0-9]*","len":4}' $(P3S_OUT)/sync.out
+	$(INSTRUMENT) -m replay $(P3S_OUT)/sync.wasm
+	timeout 60 $(REPLAY) < $(P3S_OUT)/sync.out
+	# Completion inside the copy is still checked against the transfer.
+	sed -e 's/{"side":{"Host":"#stream-1"},"HostDone":{"count":3,/{"side":{"Host":"#stream-1"},"HostDone":{"count":2,/' $(P3S_OUT)/sync.out > $(P3S_OUT)/sync-count.out
+	$(REPLAY_FAILS) $(P3S_OUT)/sync-count -q 'the run has {"side":{"Host":"#stream-1"},"HostDone":{"count":3,'
+
 test-p3-stream:
 	mkdir -p $(P3S_OUT)
 	for f in guest host driver; do wasm-tools parse $(P3S)/$$f.wat -o $(P3S_OUT)/$$f.wasm || exit 1; done
@@ -154,6 +175,7 @@ test-p3-stream:
 	$(WASMTIME) --invoke 'run()' $(P3S_OUT)/record.wasm > $(P3S_OUT)/record.out
 	tail -1 $(P3S_OUT)/record.out | grep -qx '(12, 10, 70, 15, 21, 49)'
 	grep '^{' $(P3S_OUT)/record.out > $(P3S_OUT)/trace.out
+	! grep -Eq '"(Read|Write)Start"' $(P3S_OUT)/trace.out
 	# A stream the host makes: its relay's writes to the guest, which reads them, and its drop
 	grep -q '"Ret":{"subtask":"#subtask-1","ret":"#stream-1"' $(P3S_OUT)/trace.out
 	grep -q '{"side":{"Host":"#stream-1"},"HostWrite":{"items":"\[1, 2, 3\]"}' $(P3S_OUT)/trace.out
@@ -253,7 +275,12 @@ test-p3:
 	grep -q '"GuestDrop":"#counter-1"' $(P3_OUT)/trace.out
 	# A counter the guest makes
 	grep -q '"Ret":{"subtask":"#subtask-[0-9]*","ret":"#counter-4"' $(P3_OUT)/trace.out
+	# Yield entry and resumption are distinct, including consecutive yields.
+	grep -q '"ThreadYieldStart":null' $(P3_OUT)/trace.out
+	test "$$(grep -c '"ThreadYieldStart":null' $(P3_OUT)/trace.out)" = "$$(grep -c '"ThreadYield":null' $(P3_OUT)/trace.out)"
 	# A cancel that ends a pending call, and one that comes after the call returned
+	grep -q '"SubtaskCancelStart":"#subtask-15"' $(P3_OUT)/trace.out
+	grep -q '"SubtaskCancelStart":"#subtask-16"' $(P3_OUT)/trace.out
 	grep -q '"SubtaskCancel":{"subtask":"#subtask-15","result":"CancelledBeforeReturned"}' $(P3_OUT)/trace.out
 	grep -q '"SubtaskCancel":{"subtask":"#subtask-16","result":{"Returned":{"ret":"1130"}}},"at":[0-9]*,"overhead":[0-9]*,"called_at":[0-9]*,"returned_at":[0-9]*}' $(P3_OUT)/trace.out
 	$(INSTRUMENT) -m replay $(P3_OUT)/guest.wasm
@@ -268,6 +295,9 @@ test-p3:
 	# first, so the guest's cancel returns RETURNED, and abort returns 2
 	sed -e 's/"subtask":"#subtask-15","result":"CancelledBeforeReturned"/"subtask":"#subtask-15","result":{"Returned":{"ret":"1110"}}/' $(P3_OUT)/trace.out > $(P3_OUT)/late.out
 	$(REPLAY_FAILS) $(P3_OUT)/late -qx 'expected 4, the guest sent 2'
+	# Reject a different cancellation target before the cancel runs.
+	sed 's/"SubtaskCancelStart":"#subtask-15"/"SubtaskCancelStart":"#subtask-16"/' $(P3_OUT)/trace.out > $(P3_OUT)/wrong-target.out
+	$(REPLAY_FAILS) $(P3_OUT)/wrong-target -q 'the run has .*"SubtaskCancelStart":"#subtask-15"'
 	# A trace with a line the run never reaches fails
 	cp $(P3_OUT)/trace.out $(P3_OUT)/longer.out
 	echo '{"side":{"Guest":"#task-1"},"ThreadYield":null}' >> $(P3_OUT)/longer.out

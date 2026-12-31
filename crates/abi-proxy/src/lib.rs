@@ -137,8 +137,10 @@ pub trait Mode<C: Context>: Sized {
     fn running(entering: &VecDeque<(Task, String)>) -> Option<&Task>;
     /// The call `subtask` of the guest ended without a result.
     fn cancelled(&mut self, subtask: &Subtask);
-    /// Publish prerequisites at a turn boundary or immediately before a poll or end drop.
-    fn publish_due(rt: &mut Runtime<C, Self>) -> Result<(), Error>;
+    /// Publish any prerequisites of the next guest observation.
+    fn publish_due(_rt: &mut Runtime<C, Self>) -> Result<(), Error> {
+        Ok(())
+    }
 }
 
 /// Where a line runs: its task and thread labels, without `#`.

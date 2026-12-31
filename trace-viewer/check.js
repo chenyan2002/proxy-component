@@ -66,7 +66,7 @@ for (const id of ['ex-wait', 'ex-handler', 'ex-lend']) {
 // The pair states, against ones derived by hand. A lane that is not listed must have none.
 const g = (kind, data, ...pairs) => {
   const op = Object.keys(data?.event ?? {})[0] ?? kind;
-  const end = /Write$|WritableDrop$/.test(op) ? 'Readable' : 'Writable';
+  const end = /Write(Start)?$|WritableDrop$/.test(op) ? 'Readable' : 'Writable';
   return { side: { Guest: '#task-1' }, effects: pairs.map(label => ({ [end]: label })), [kind]: data };
 };
 const h = (obj, kind, data = null) => ({ side: { Host: obj }, [kind]: data });
@@ -128,6 +128,14 @@ states('both ends held by host', text([
   h('#stream-1', 'HostDone', done(1)),
   h('#stream-1', 'HostDone', readDone(1)),
 ]), { '#stream-1': 'host:flight 1-4 host:flight 2-3' });
+const sync = states('synchronous read', text([
+  g('ReadStart', { end: '@0:1', len: 1 }, '#p'),
+  h('#p', 'HostWrite', { items: '[1]' }),
+  h('#p', 'HostDone', done(1)),
+  g('Read', copy('@0:1', 1, copied(1)), '#p'),
+].map((line, at) => ({ ...line, at }))), { '#p': 'guest:flight 1-2 guest:done 2-4 host:done 2-3' });
+check(sync.turns.length === 2 && sync.timing.idle === 3, 'a synchronous copy spans two turns');
+check(sync.copyAt[0] === sync.copyAt[3] && !sync.copyAt[0].blocked.length, 'one synchronous copy');
 states('host first', text([
   h('#stream-1', 'HostRead', { capacity: 8 }),
   g('Write', copy('@0:1', 0, copied(0)), '#stream-1'), // copies nothing, so completes nothing
@@ -223,6 +231,17 @@ states('starts after the copy did', text([
 
 // Times: a result at the call site, one a wait gave the guest late, and one a cancel did.
 const T = (at, l, called_at, returned_at) => ({ ...l, at, ...(returned_at == null ? {} : { called_at, returned_at }) });
+const paused = M.build(M.parse(text([
+  T(0, g('Call', { subtask: '#s', method: 'm.f', args: [] })),
+  T(2, g('SubtaskCancelStart', '#s')),
+  T(4, h('#stream-1', 'HostReadableDrop')),
+  T(7, g('SubtaskCancel', { subtask: '#s', result: 'Blocked' })),
+  T(8, g('ThreadYieldStart', null)),
+  T(13, g('ThreadYield', null)),
+  T(14, g('WaitableSetPoll', { source: '#s', event: 'SubtaskCancelled' })),
+])).lines);
+check(paused.turns.length === 3 && paused.timing.idle === 10, 'only the yield and cancellation intervals are idle');
+check(paused.subtasks[0].end === 6 && paused.subtasks[0].how === 'Cancelled', 'blocked cancellation ends at delivery');
 const timedLines = [
   T(100, g('Export', { method: 'm.run', args: [] })),
   T(110, g('Call', { subtask: '#subtask-1', method: 'm.f', args: [] })), { ...T(150, g('Ret', { subtask: '#subtask-1', ret: '1' })), overhead: 15 },

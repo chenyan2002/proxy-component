@@ -5,8 +5,8 @@ use crate::label::{self, Subtask};
 use crate::{Context, Error, Mode, Runtime, State, fail};
 use gamma::{Location, Slot};
 use trace::{
-    CallbackCode, CancelReturn, Event, GuestCancel, GuestCopy, Ready, Returned, SubtaskCancel,
-    WaitableEvent,
+    CallbackCode, CancelReturn, Event, GuestCancel, GuestCopy, GuestCopyStart, Ready, Returned,
+    SubtaskCancel, WaitableEvent,
 };
 
 impl<C: Context, M: Mode<C>> Runtime<C, M> {
@@ -84,18 +84,46 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
                 self.current = Some(slot);
                 self.sync_caller = Some(slot);
             }
-            // These can end a turn. A wait also records entry before other tasks can run. An
-            // async copy or cancel doesn't block, and Rule 2 then has nothing to do. A
-            // synchronous `subtask.cancel` blocks until the callee has ended: the trace's result
-            // tells Rule 2 whether the call returned before the cancel.
+            // Record entry before publishing what can happen during the operation.
+            // Even async subtask.cancel can run the callee before it returns.
             op @ (Op::Wait
             | Op::Yield
             | Op::Copy { .. }
             | Op::Cancel { .. }
             | Op::SubtaskCancel) => {
-                if matches!(op, Op::Wait) {
-                    let set = self.set_name(Slot::new(slot.instance, a))?;
-                    self.push_in_set(&self.at(slot)?, Event::WaitableSetWaitStart, Some(set))?;
+                match op {
+                    Op::Yield => self.push(&self.at(slot)?, Event::ThreadYieldStart)?,
+                    Op::SubtaskCancel => {
+                        let subtask = self.source(slot, EVENT_SUBTASK, a)?;
+                        self.push(
+                            &self.at(slot)?,
+                            Event::SubtaskCancelStart(subtask.to_string()),
+                        )?;
+                    }
+                    Op::Wait => {
+                        let set = self.set_name(Slot::new(slot.instance, a))?;
+                        self.push_in_set(&self.at(slot)?, Event::WaitableSetWaitStart, Some(set))?;
+                    }
+                    Op::Copy {
+                        sync: true,
+                        write,
+                        stream,
+                    } => {
+                        // An earlier action on this pair must run before the start.
+                        M::publish_due(self)?;
+                        let start = GuestCopyStart {
+                            end: end_name(slot, a),
+                            len: stream.then_some(c),
+                        };
+                        let event = if write {
+                            Event::WriteStart(start)
+                        } else {
+                            Event::ReadStart(start)
+                        };
+                        self.delivery.effects = self.mode.candidates(&self.ctx, stream, write);
+                        self.push(&self.at(slot)?, event)?;
+                    }
+                    _ => {}
                 }
                 self.expect(slot, &op)?;
                 self.end_turn()?;
@@ -214,7 +242,14 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
                 let at = self.at(slot)?;
                 self.push(&at, Event::ThreadYield)?;
             }
-            Op::Copy { write, stream } => {
+            Op::Copy {
+                write,
+                stream,
+                sync,
+            } => {
+                if sync {
+                    M::publish_due(self)?;
+                }
                 let copy = GuestCopy {
                     end: end_name(slot, a),
                     len: stream.then_some(c),

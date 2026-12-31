@@ -58,13 +58,15 @@ impl Event {
     }
 
     /// The end on a guest operation, possibly still a raw handle.
-    fn guest_end(&self) -> Option<(&str, End)> {
+    pub(crate) fn guest_end(&self) -> Option<(&str, End)> {
         use End::*;
         Some(match self {
-            Event::Read(GuestCopy { end, .. })
+            Event::ReadStart(GuestCopyStart { end, .. })
+            | Event::Read(GuestCopy { end, .. })
             | Event::CancelRead(GuestCancel { end, .. })
             | Event::GuestReadableDrop(end) => (end, Readable),
-            Event::Write(GuestCopy { end, .. })
+            Event::WriteStart(GuestCopyStart { end, .. })
+            | Event::Write(GuestCopy { end, .. })
             | Event::CancelWrite(GuestCancel { end, .. })
             | Event::GuestWritableDrop(end) => (end, Writable),
             event => {

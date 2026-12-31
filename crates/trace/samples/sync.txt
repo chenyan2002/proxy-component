@@ -1,0 +1,43 @@
+1 [] #task-2: test:p3s/api.make(4)
+2 [1] #task-2: #subtask-3 = test:p3s/host.sum(#stream-3)
+3 [2] #task-2: stream.write @0:2 4 start
+4 [3] host #stream-3: read 64
+5 [4] host #stream-3: done [1, 2, 3, 4]
+6 [5] host #stream-3: read 64
+7 [3 6] #task-2: stream.write @0:2 4 -> 4
+8 [7] #task-2: drop writer @0:2
+9 [8] #task-2: waitable-set.new [#set-1]
+10 [9] #task-2: waitable.join #subtask-3 [#set-1]
+11 [10] #task-2: waitable-set.wait [#set-1]
+12 [8] host #stream-3: done [], dropped
+13 [12] host #stream-3: drop reader
+14 [11] #task-2: waitable-set.wait -> #subtask-3 -> 10 [#set-1]
+15 [14] #task-2: waitable.join #subtask-3 [detach]
+16 [15] #task-2: waitable-set.drop [#set-1]
+17 [1 16] #task-2: task.return
+18 [17] #task-2: -> CallbackCode::Exit
+19 [17] host #task-2: 10
+20 [18] #task-3: test:p3s/api.resolve(7)
+21 [20] #task-3: #subtask-4 = test:p3s/host.later(7)
+22 [21] #task-3: #subtask-4 -> #future-1
+23 [22] #task-3: future.read @0:1 start
+24 [23] host #future-1: write [70]
+25 [24] host #future-1: done 1
+26 [25] host #future-1: drop writer
+27 [23 26] #task-3: future.read @0:1 -> 0
+28 [27] #task-3: drop reader @0:1
+29 [20 28] #task-3: task.return
+30 [29] #task-3: -> CallbackCode::Exit
+31 [29] host #task-3: 70
+32 [30] #task-5: test:p3s/api.produce(6)
+33 [32] #task-5: task.return
+34 [33] #task-5: stream.write @0:2 6 start
+35 [33] host #task-5: #stream-5
+36 [35] host #stream-5: read 64
+37 [36] host #stream-5: done [1, 2, 3, 4, 5, 6]
+38 [37] host #stream-5: read 64
+39 [34 38] #task-5: stream.write @0:2 6 -> 6
+40 [39] #task-5: drop writer @0:2
+41 [40] #task-5: -> CallbackCode::Exit
+42 [40] host #stream-5: done [], dropped
+43 [42] host #stream-5: drop reader

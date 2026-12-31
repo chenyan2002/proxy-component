@@ -109,8 +109,8 @@ items are not captured from guest memory either, as the relay sees them (see
 | `thread.new-indirect` | trampoline | Sees a thread's first and last instruction, even if it calls nothing. |
 | `canon lower`, async | after | Binds the subtask slot. |
 | `canon lower`, sync, of an `async` function | before, after | The call can suspend the caller: a turn boundary. |
-| `{stream,future}.{read,write}` and `cancel-*` | before, after | What the guest's own copy returned depends on what the host's end had done by then. A sync one also blocks the caller: a turn boundary. |
-| `subtask.cancel` | before, after | Its result is nondeterministic. |
+| `{stream,future}.{read,write}` and `cancel-*` | before, after | Synchronous `read-sync` and `write-sync` sites mark entry. The after hook records the result for every copy and cancellation. |
+| `subtask.cancel` | before, after | The callee can run during the request. Entry names the target and return gives the observed result. |
 
 The rewriter skips `{stream,future}.new`, `forward`, `thread.resume-later`,
 `thread.index`, `backpressure.*`, `context.*`, `resource.*`, `error-context.*`,
@@ -279,6 +279,10 @@ candidate entries. Value transfers still use `effects`.
 `FutureVtable<T>` raw intrinsics plus `Relate`. What it shares with a record's relays is in
 [`assets/copy.rs`](../assets/copy.rs). It must not use wit-bindgen's `async` read and write, which need a task to await in. A `HostWrite` or `HostRead` line starts
 an operation. If it blocks, its `HostDone` line polls a private waitable set (spike S5).
+A relay may record `HostDone` between synchronous copy entry and return. On entry,
+replay starts the host operation. If its completion is still unavailable, replay
+leaves that line pending so the guest can run the copy. The after hook checks
+the completion before accepting the guest result.
 For a recorded `Cancelled` result, the mock cancels a still-blocked read or write synchronously.
 It leaves the set for the cancel and rejoins for the next operation. Replay checks the actual
 result, count and items even if the copy completed before cancellation.
@@ -362,8 +366,9 @@ The imports proxy owns the peer of every end, a `MockEnd` in place of the record
 and answers every call. One rule places results, Rule 2 (the hook design's Rule 1, arming the
 peer for an operation that completes at once, is now a case of it):
 
-**Rule 2: publish at the end of a turn.** In the `before` hook of a wait, poll, yield, suspend, or in
-the `after` hook of an entry or callback return, look at the next lines of the trace:
+**Rule 2 publishes at the end of a turn.** After checking any entry marker, the
+`before` hook of a wait, poll, yield, copy or cancellation looks at the next lines
+of the trace. The `after` hook of a lift or callback does the same.
 - A call's delivery: complete exactly that call now.
 - A relay's operation (a write of the recorded items, a read of the recorded capacity, a
   completion, a drop): do it on the end's `MockEnd` now, as the record's relay did at this
@@ -410,12 +415,11 @@ its `Relate`.
 
 **Checks.** Every hook compares the guest's actual operation and outcome with the cursor
 before the guest continues. A mismatch reports the turn, thread, operation, expected and
-actual values. A built-in that may block has its line written when it returns, so its
-`before` hook also checks that the thread's next line (`next-of` its side) is that built-in's:
-a wait, a yield, a copy or cancel, and the callback after a `CallbackCode` of `Wait` or
-`Yield`. Otherwise a trace that has the thread do something else never lets the built-in
-return, and the replay hangs instead of failing. Other threads' lines may come first, as
-they run while this one blocks.
+actual values. After any entry marker, the `before` hook of a potentially blocking
+built-in checks the thread's next line (`next-of` its side). A wait, yield, copy or
+cancel must have a matching result. A `CallbackCode` of `Wait` or `Yield` must have a
+matching callback. This catches a mismatch before the guest can block indefinitely.
+Other threads can run before this one resumes.
 
 **Fuzz and dialog** use the same rule with chosen values instead of a trace. It becomes a
 choice among the guest's pending operations, which gives schedule exploration.
@@ -484,7 +488,7 @@ Two kinds of label name Component Model objects:
 | Label | Component Model object | Bound at | Consumed at |
 | --- | --- | --- | --- |
 | `task` field, `#task-N` | The guest's **task**, created by `canon lift` for one export call | `Export` | Its exit, or cancellation. An async task may run on after `ExportRet`. |
-| `subtask` field, `#subtask-N` | The **subtask** of one import call, the caller's side of it | `Call` | `Ret`, or the `WaitableSetWaitRet`, `WaitableSetPoll` or `Callback` of its event |
+| `subtask` field, `#subtask-N` | The **subtask** of one import call, the caller's side of it | `Call` | `Ret`, a non-blocked `SubtaskCancel`, or delivery by wait, poll or callback |
 | `#stream-N`, `#future-N` | A **stream** or **future** the guest shares with the outside: the guest's ends and the relay's | The line where an end first crosses | The drop of its last end |
 
 A `Call` line's `task` is the subtask's supertask, the relation the spec fixes when an import
@@ -530,9 +534,11 @@ no proxy, so its `Ret` or its event has none.
   - `TaskReturn` marks the guest calling `task.return` on its task. The
     `before` hook passes no result values. Only `ExportRet` carries an
     export's result and the effects of its handoff to the host.
-  - `ThreadYield`: `thread.yield`, or another built-in that yields and comes back, returned.
-  - `Read`, `Write`, `CancelRead` and `CancelWrite`: a stream's or a future's, which the
-    copy's `len` tells apart (see below).
+  - `ThreadYieldStart` marks the guest entering a yield. `ThreadYield` marks its
+    resumption. Both have a null payload. The trace records no scheduler decision.
+  - `SubtaskCancelStart` names the subtask that the guest is about to cancel.
+    `SubtaskCancel` gives the result. Even an async request can run the callee
+    before returning. Entry alone neither delivers a result nor retires the label.
 
   So are the two halves of `canon lift`'s callback protocol, by the spec's names:
   - `CallbackCode`: an async lift's core function, or its callback, returned this callback
@@ -543,9 +549,14 @@ no proxy, so its `Ret` or its event has none.
   A stackful wait ends a turn at entry and begins a new one on delivery.
   A callback-lifted task records `CallbackCode` of `Wait` and later `Callback`.
   In both cases the elapsed interval includes scheduling and delivery time.
-- **The guest's own copy is a line**: `Read` or `Write` of its end, `@instance:handle`, with a
-  stream's length and what it returned, as the built-in does: `"Blocked"` for BLOCKED, whose outcome a later `WaitableSetWaitRet`,
-  `WaitableSetPoll` or `Callback` gives, and else `Copied` with the count and how it ended. `CancelRead` and `CancelWrite` are its cancels.
+- **Guest copies.** A synchronous copy records `ReadStart` or `WriteStart` before
+  entry and `Read` or `Write` on return. Both name the guest end and the requested
+  stream length (`null` for a future). Entry alone says nothing about whether the
+  guest blocked or how many items moved. Other tasks and the relay may run
+  between these lines. Each line records the candidates known at that point.
+  An async copy records only `Read` or `Write`. The result is `Copied` with a count
+  and disposition, or `Blocked` for an async copy awaiting delivery or cancellation.
+  `CancelRead` and `CancelWrite` record cancellation results.
   A replay checks them, as it checks every guest line.
 
 ```jsonl
@@ -567,8 +578,10 @@ no proxy, so its `Ret` or its event has none.
 {"side":{"Host":"#task-1"},"effects":[{"Move":"#response-1"}],"ExportRet":{"ret":"ok(#response-1)"}}
 ```
 
-A turn is a maximal run of lines with the same task and thread. `Export`, `Callback`, a
-`WaitableSetWaitRet` or a `ThreadYield` (each written when the guest runs again) and a thread's `Start` begin one. The host's lines on streams fall between turns.
+A turn runs on one guest thread until a possible switch. Waits, synchronous
+copies, yields and subtask cancellations mark both boundaries. The entry marker
+ends a turn. The result begins the next turn on that thread, even if no other
+thread ran in between. A callback yield already uses `CallbackCode` and `Callback`.
 
 The task of a hook comes from the current thread index, bound to the task's label at entry.
 Every hooked definition reads it through `thread.index`, which belongs to the threads feature.
@@ -621,7 +634,8 @@ Guest operations that meet the host's end use `effects` as follows.
 
 | Line | Hook | What the guest saw |
 | --- | --- | --- |
-| `Read`, `Write` (new) | `after` of `{stream,future}.{read,write}`, async or sync | BLOCKED (`"result":"Blocked"`, and a `WaitableSetWaitRet`, `WaitableSetPoll` or `Callback` delivers it later), or the count and how the copy ended |
+| `ReadStart`, `WriteStart` | `before` a synchronous stream or future copy | Guest end and requested length |
+| `Read`, `Write` | `after` of `{stream,future}.{read,write}`, async or sync | BLOCKED (`"result":"Blocked"`, and a `WaitableSetWaitRet`, `WaitableSetPoll` or `Callback` delivers it later), or the count and how the copy ended |
 | `GuestReadableDrop`, `GuestWritableDrop` | `before` the canonical drop | The boundary at which a peer copy can change outcome |
 | `CancelRead`, `CancelWrite` (new) | `after` of `cancel-read` and `cancel-write` | Whether the copy had completed |
 | `WaitableSetWaitRet`, `WaitableSetPoll` or `Callback` of a stream or future event | as today | The count and how the copy ended |
@@ -741,6 +755,49 @@ The host's three lines on `#future-1` follow the guest's `Write` to it and prece
 before the first `CallbackCode` of `Wait`, so both events were pending there. The same file with them
 moved below the `Callback` of `#stream-1` is the same trace, and has one event pending at each
 wait.
+
+### Stability of host moves
+
+`trace::analyze(&lines)` returns one `Dependencies` per original line.
+`causal` contains exactly the edges used by the replay cursor.
+`stability` contains additional edges. `stable()` iterates over both.
+Keep guest lines and `ExportRet` pinned. A proposed order is green when
+it respects all edges, amber when it respects only the causal edges,
+and blocked otherwise. Check the entire order against the original graph
+after every edit. A driver can impose further restrictions.
+
+The same read/write rule applies to both kinds of edge. By default each
+event writes shared progress, since forwarding and queued work can
+connect different pairs. This preserves order around polls, deliveries,
+callbacks, cancellation and task resolution. The analysis relaxes that
+order in the following cases.
+
+- **Peer closed.** An exact guest drop with no outstanding copy on that
+  end lets the host close locally. A copy started after the drop can also
+  run locally if the matching collection reports zero items and `Dropped`.
+  Both lines must be free of handles. A possible WAVE label anywhere in
+  the payload disqualifies the copy, even in an unaccepted suffix.
+- **Initial reads.** The driver starts consecutive reads inside an import.
+  A positive-capacity read on a fresh reader handed over by this call
+  parks if the next operation on the pair is a synchronous `WriteStart`
+  or the caller's async `Write`. Unresolved earlier end operations prevent
+  that inference.
+  These reads share read access to progress. A poll miss on a set known
+  empty can also share it. Any join makes the set potentially nonempty
+  for the rest of its lifetime.
+- **Final closes.** At the end of a trace with no outstanding calls, tasks,
+  waits or copies, drops of distinct ends with matching handle-free
+  `Completed` or `Dropped` copies can share read access to progress.
+  They stay after guest work. An unproven drop still writes progress.
+
+Even a local action must respect pair order, typed handoffs and driver
+boundaries. It stays on its side of each invocation, import call and
+return, and both boundaries of a stackful wait, synchronous copy, yield
+or subtask cancellation.
+An unresolved handle never proves closure, regardless of the candidate
+list. The result is a
+sufficient test for a valid recording. It cannot force independent
+runtime choices to repeat.
 
 ### Code
 
@@ -1244,10 +1301,10 @@ an `end-pair`: whether each end (`end-kind`, readable or writable) is in the gue
 it, and none once dropped. A relay `open`s one where an end crosses, with both ends out, and
 `attach-end` puts in the guest the end the guest has; `drop-end` drops either end, and the last
 drop consumes the label. The rules are in
-[replay-labels.md](replay-labels.md#streams-and-futures). The rewriter hooks the stream and
-future reads, writes and cancels, async or not, and nothing else of streams and futures; the
-runtime writes each as a line. The runtime writes a stream or future event in the line of the built-in that delivered it, naming the guest's
-handle. The imports proxy relays the ends that cross either proxy, with the relays of
+[replay-labels.md](replay-labels.md#streams-and-futures). The rewriter hooks stream and
+future reads, writes, cancels and drops. Synchronous reads and writes have separate entry
+and result lines. For an async copy that returned `Blocked`, the runtime records delivery
+on the line of the built-in or callback that received the event, naming the guest handle. The imports proxy relays the ends that cross either proxy, with the relays of
 [`assets/relay.rs`](../assets/relay.rs), for any payload, with its vtable's lift and lower. A
 replay's imports proxy holds a `MockEnd` of [`assets/mock.rs`](../assets/mock.rs) for every
 end that crosses either proxy, which Rule 2 drives by the host's lines.
@@ -1257,7 +1314,10 @@ The fixture is [`tests/fixtures/p3-stream`](../tests/fixtures/p3-stream): a host
 writes to `sum`; a `future<u32>`; and an export that reads a stream its caller made, which the
 exports proxy hands to the imports proxy's relay. `make test-p3-stream`, in `make test`, records it and checks the driver's
 results and the relays' lines, then replays it with no host, and checks that edited items or
-counts fail. `tests/wasi_http_p3.wasm` records too, but for `/echo`, a loopback (see
+counts fail. `make test-p3-stream-sync` runs the same guest with synchronous stream
+and future copies. It checks the entry markers and verifies that replay detects a
+wrong count even when the relay completes before the guest returns.
+`tests/wasi_http_p3.wasm` records too, but for `/echo`, a loopback (see
 [Limits](#limits)), and replays all three of its requests: `/random`, which has two events
 pending at one wait, since the DAG replay (step 6), and `make test-http` is in `make test`.
 
@@ -1270,18 +1330,20 @@ records and replays `tests/wasi_http_p3.wasm` and joins `make test`.
 the mock end's; `subtask.cancel`; strict Γ checks on slot reuse.
 *Done when* the blocked-cancel and resource-race fixtures pass.
 
-*Started.* `subtask.cancel` records and replays. Its line is the guest's, named after the
-built-in, with what it returned:
+The guest records the target on entry and the outcome on return. A late
+cancellation delivers the call's result and any handoff on the return line.
 
 ```jsonl
+{"side":{"Guest":"#task-12"},"SubtaskCancelStart":"#subtask-15"}
 {"side":{"Guest":"#task-12"},"SubtaskCancel":{"subtask":"#subtask-15","result":"CancelledBeforeReturned"}}
+{"side":{"Guest":"#task-13"},"SubtaskCancelStart":"#subtask-16"}
 {"side":{"Guest":"#task-13"},"SubtaskCancel":{"subtask":"#subtask-16","result":{"Returned":{"ret":"1130"}}},"at":1480542,"overhead":5125,"called_at":1336500,"returned_at":1367208}
 ```
 
 - **The result** is `Blocked`, `CancelledBeforeStarted`, `CancelledBeforeReturned`, or
   `Returned` with the call's result, when the cancel came after the host had returned. A cancel
   that returned `Blocked` ends with a SUBTASK event, `Subtask` or the new `SubtaskCancelled`.
-  Each of these retires the subtask's label, as a delivery does.
+  The label stays live until the final result or delivery.
 - **Replay** needs nothing new from the proxies. The callee of the guest's cancel is the imports
   proxy's task, which wit-bindgen ends when it is cancelled: it drops the forwarding code, which
   in a record cancels the host's call, and calls `task.cancel`. A replay's parked call is
@@ -1356,8 +1418,8 @@ linear cursor.
 - **c. `host`, and polls.** *Done.* `line` gets `host`: the end on `HostWrite`, `HostRead`,
   `HostDone`, `HostReadableDrop` and `HostWritableDrop`, the task on `ExportRet`, whose
   `task` goes. The two end drops have no payload. Only `HostDrop` takes a resource handle.
-  Each built-in the guest calls is one line named after it, written when it
-  returns, with what it returned: `WaitableSetWaitRet`, `WaitableSetPoll`, `ThreadYield`,
+  A built-in can also have a separate entry marker. The result events
+  `WaitableSetWaitRet`, `WaitableSetPoll`, `ThreadYield`,
   `CallbackCode` (a lift's or callback's code, `Exit` included) and `Callback` replace `Wait`,
   `Poll`, `Yield`, `Resume` and `Ready`. The copies and cancels stay `Read`, `Write`,
   `CancelRead` and `CancelWrite` for streams and futures alike: a copy's `len` tells them
