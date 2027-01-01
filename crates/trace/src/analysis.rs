@@ -1,4 +1,27 @@
 //! Causal order and conservative stability constraints for host moves.
+//!
+//! ```text
+//! analyze(lines):
+//!     actions = classify(lines)
+//!     C = conflicts(causal_accesses(lines))
+//!     G = C ∪ conflicts(stability_accesses(lines, actions))
+//!     return {causal: C, stability: G − C}
+//!
+//! conflicts(accesses):
+//!     edges = ∅
+//!     for each location x: writer[x] = ∅, readers[x] = ∅
+//!     for each event i in recorded order:
+//!         for (x, mode) in accesses[i]:
+//!             preds = writer[x]
+//!             if mode == Read:
+//!                 readers[x] = readers[x] ∪ {i}
+//!             else:
+//!                 preds = preds ∪ readers[x]
+//!                 writer[x] = {i}
+//!                 readers[x] = ∅
+//!             edges = edges ∪ {j → i for j in preds if j ≠ i}
+//!     return edges
+//! ```
 mod stability;
 use crate::{Effect, Event, Line, Side};
 use std::collections::HashMap;

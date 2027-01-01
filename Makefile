@@ -206,6 +206,8 @@ test-p3-stream:
 	grep -q '"CancelRead":{"end":"@0:2","result":{"Copied":{"count":3,"result":"Dropped"}}}' $(P3S_OUT)/trace.out
 	$(INSTRUMENT) -m replay $(P3S_OUT)/guest.wasm
 	$(REPLAY) < $(P3S_OUT)/trace.out
+	# The checked-in sample must also replay against the current guest hooks.
+	$(REPLAY) < crates/trace/samples/streams.trace
 	# A blocked write can complete before peek drops its reader or include the drop.
 	# In the second call, count must read both chunks before the host takes the result.
 	$(REPLAY) < $(P3S)/host-write.trace

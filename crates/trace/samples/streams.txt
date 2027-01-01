@@ -126,16 +126,21 @@
 126 [125] #task-6: #subtask-5 = test:p3s/host.open(3)
 127 [126] #task-6: #subtask-5 -> #stream-6
 128 [104 127] #task-6: stream.read @0:2 64 -> blocked
-129 [128] host #stream-6: write [1, 2, 3]
-130 [129] host #stream-6: done 3
-131 [130] host #stream-6: drop writer
-132 [128] #task-6: thread.yield
-133 [132] #task-6: thread.yield
-134 [133] #task-6: thread.yield
+129 [128] #task-6: thread.yield start
+130 [128] host #stream-6: write [1, 2, 3]
+131 [130] host #stream-6: done 3
+132 [131] host #stream-6: drop writer
+133 [129] #task-6: thread.yield
+134 [133] #task-6: thread.yield start
 135 [134] #task-6: thread.yield
-136 [135] #task-6: thread.yield
-137 [128 131 136] #task-6: cancel-read @0:2 -> 3, dropped
-138 [137] #task-6: drop reader @0:2
-139 [125 138] #task-6: task.return
-140 [139] #task-6: -> CallbackCode::Exit
-141 [139] host #task-6: 49
+136 [135] #task-6: thread.yield start
+137 [136] #task-6: thread.yield
+138 [137] #task-6: thread.yield start
+139 [138] #task-6: thread.yield
+140 [139] #task-6: thread.yield start
+141 [140] #task-6: thread.yield
+142 [128 132 141] #task-6: cancel-read @0:2 -> 3, dropped
+143 [142] #task-6: drop reader @0:2
+144 [125 143] #task-6: task.return
+145 [144] #task-6: -> CallbackCode::Exit
+146 [144] host #task-6: 49
