@@ -55,6 +55,25 @@ fn the_samples_read_and_order_as_written() {
     }
 }
 
+#[test]
+fn stability_preserves_causal_edges_without_duplicates() {
+    for (path, text) in samples() {
+        let lines = parse(&text);
+        let graph = analyze(&lines);
+        assert_eq!(graph.len(), lines.len(), "{}", path.display());
+        for (i, (row, expected)) in graph.iter().zip(predecessors(&lines)).enumerate() {
+            assert_eq!(row.causal, expected, "{} line {}", path.display(), i + 1);
+            let mut seen = BTreeSet::new();
+            assert!(
+                row.stable().all(|j| j < i && seen.insert(j)),
+                "{} line {}",
+                path.display(),
+                i + 1
+            );
+        }
+    }
+}
+
 /// A function that names the pattern a value matches, and the list of the names. The match is
 /// exhaustive, so a new variant needs an arm here, and the arm a sample.
 macro_rules! shapes {
