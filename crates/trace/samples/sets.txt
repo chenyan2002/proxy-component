@@ -1,0 +1,7 @@
+1 [] #task-1: waitable-set.new [#set-1]
+2 [1] #task-1: waitable.join @0:5 [#set-1]
+3 [2] #task-1: waitable-set.poll -> none [#set-1]
+4 [3] #task-1: waitable.join @0:5 [detach]
+5 [4] #task-1: waitable-set.drop [#set-1]
+6 [5] #task-1: drop reader @0:5
+7 [6] #task-1: drop writer @0:6

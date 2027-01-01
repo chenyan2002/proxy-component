@@ -90,7 +90,10 @@ pub fn interface_modules(resolve: &Resolve, world: WorldId) -> BTreeMap<Vec<Stri
 
 /// The interfaces the main component imports: those the generated `imports` world exports, in
 /// the package of `world`.
-pub fn host_interfaces(resolve: &Resolve, world: WorldId) -> std::collections::BTreeSet<InterfaceId> {
+pub fn host_interfaces(
+    resolve: &Resolve,
+    world: WorldId,
+) -> std::collections::BTreeSet<InterfaceId> {
     let Some(pkg) = resolve.worlds[world].package else {
         return Default::default();
     };
@@ -282,7 +285,10 @@ impl State {
                 .iter()
                 .map(|param| self.type_name(&param.ty))
                 .collect(),
-            params_borrow: params.iter().map(|param| self.is_borrow(&param.ty)).collect(),
+            params_borrow: params
+                .iter()
+                .map(|param| self.is_borrow(&param.ty))
+                .collect(),
             result: wit_func.result.as_ref().map(|ty| self.type_name(ty)),
             result_owns: wit_func.result.is_some_and(|ty| self.owns_resource(&ty)),
         })

@@ -4,3 +4,10 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+trace = { path = "../trace", default-features = false, optional = true }
+wit-bindgen.workspace = true
+
+[features]
+default = ["logic"]
+# The logic, not only the types (see src/lib.rs).
+logic = ["dep:trace"]

@@ -1,5 +1,6 @@
 //! Snapshot tests of the sources generated from the WIT of a main component in
-//! `tests/fixtures/proxy`, which compare them with `tests/snapshots/<mode>`.
+//! `tests/fixtures/proxy`, which compare them with `tests/snapshots/<mode>`, and from the P3
+//! guest `tests/fixtures/p3/guest.wat`, compared with `tests/snapshots/p3/<mode>`.
 //! `BLESS=1 cargo test` rewrites the snapshots. `make test` builds and runs generated sources.
 use crate::Mode;
 use crate::instrument::{InstrumentArgs, generate_sources};
@@ -7,6 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const FIXTURE: &str = "tests/fixtures/proxy";
+const P3_GUEST: &str = "tests/fixtures/p3/guest.wat";
 const SNAPSHOTS: &str = "tests/snapshots";
 /// The generated files to compare, relative to the generation directory.
 const OUTPUTS: &[&str] = &[
@@ -56,10 +58,23 @@ fn check(path: &Path, actual: &str) -> Result<(), String> {
     ))
 }
 
-/// Generates the sources for `mode` into a new directory.
-fn generate(mode: &Mode) -> tempfile::TempDir {
+/// Generates the sources for `mode` into a new directory, of the P3 guest if `p3`.
+fn generate(mode: &Mode, p3: bool) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    copy_dir(Path::new(FIXTURE), &dir.path().join("wit"));
+    let wit = dir.path().join("wit");
+    // The P3 guest goes through the rewriter, as the CLI's guests do. The fixture's WIT is a
+    // guest the rewriter finds nothing to hook in.
+    let mut sites = Vec::new();
+    if p3 {
+        let guest = wat::parse_file(P3_GUEST).unwrap();
+        let hooked = abi_instrument::instrument(&guest).unwrap();
+        let path = dir.path().join("guest.wasm");
+        fs::write(&path, &hooked.component).unwrap();
+        crate::wit_util::extract_wit(&path, &wit).unwrap();
+        sites = hooked.sites;
+    } else {
+        copy_dir(Path::new(FIXTURE), &wit);
+    }
     let args = InstrumentArgs {
         wasm_file: PathBuf::new(),
         mode: mode.clone(),
@@ -67,17 +82,21 @@ fn generate(mode: &Mode) -> tempfile::TempDir {
         one_byte_page_size: false,
         fastly: false,
     };
-    generate_sources(&args, dir.path()).unwrap();
+    generate_sources(&args, dir.path(), &sites).unwrap();
     dir
 }
 
 fn snapshot(mode: Mode) {
-    let dir = generate(&mode);
+    check_all(&mode, false, Path::new(SNAPSHOTS).join(mode.to_str()));
+}
+
+fn check_all(mode: &Mode, p3: bool, snapshots: PathBuf) {
+    let dir = generate(mode, p3);
     let errors: Vec<_> = OUTPUTS
         .iter()
         .filter_map(|output| {
             let actual = fs::read_to_string(dir.path().join(output)).unwrap();
-            let snapshot = Path::new(SNAPSHOTS).join(mode.to_str()).join(output);
+            let snapshot = snapshots.join(output);
             check(&snapshot, &actual).err()
         })
         .collect();
@@ -103,4 +122,12 @@ fn fuzz() {
 #[test]
 fn dialog() {
     snapshot(Mode::Dialog);
+}
+#[test]
+fn p3_record() {
+    check_all(&Mode::Record, true, Path::new(SNAPSHOTS).join("p3/record"));
+}
+#[test]
+fn p3_replay() {
+    check_all(&Mode::Replay, true, Path::new(SNAPSHOTS).join("p3/replay"));
 }

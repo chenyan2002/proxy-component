@@ -18,7 +18,9 @@ jobs:
           - memory: one-byte
             one_byte_page: 1
     env:
+      WASMTIME_VERSION: 51.0.1
       WAC_VERSION: 0.12.0
+      WASM_TOOLS_VERSION: 1.262.0
       VICEROY_VERSION: 0.21.1
     steps:
       - uses: actions/checkout@v5
@@ -28,6 +30,9 @@ jobs:
           components: rustfmt, clippy
           toolchain: 1.99.0
       - uses: bytecodealliance/actions/wasmtime/setup@v1
+        with:
+          version: ${{ env.WASMTIME_VERSION }}
+      - uses: bytecodealliance/actions/wasm-tools/setup@v1
       - uses: actions/cache@v5
         with:
           path: |

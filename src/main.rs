@@ -57,6 +57,14 @@ impl Mode {
             Mode::Record => false,
         }
     }
+    /// Whether the imports component holds the runtime (see docs/p3-thin-abi.md), which records
+    /// or replays the trace.
+    pub fn has_runtime(&self) -> bool {
+        match self {
+            Mode::Record | Mode::Replay => true,
+            Mode::Fuzz | Mode::Dialog => false,
+        }
+    }
     /// The snapshot directory of the mode's generated sources.
     #[cfg(test)]
     fn to_str(&self) -> &str {

@@ -59,7 +59,7 @@ impl Trait for ProxyTrait<'_> {
             parse_quote! {
                 impl ToProxy for #own {
                     type Output = #output;
-                    fn to_proxy(self) -> Self::Output {
+                    fn to_proxy(self, _s: Sender) -> Self::Output {
                         #convert
                     }
                 }
@@ -67,7 +67,7 @@ impl Trait for ProxyTrait<'_> {
             parse_quote! {
                 impl<'a> ToProxy for #borrow {
                     type Output = #output_borrow;
-                    fn to_proxy(self) -> Self::Output {
+                    fn to_proxy(self, _s: Sender) -> Self::Output {
                         #convert_borrow
                     }
                 }
@@ -79,7 +79,7 @@ impl Trait for ProxyTrait<'_> {
         let convert = if field_names.is_empty() {
             quote! { Self::Output }
         } else {
-            quote! { Self::Output { #(#field_names: self.#field_names.to_proxy()),* } }
+            quote! { Self::Output { #(#field_names: self.#field_names.to_proxy(s)),* } }
         };
         vec![self.to_proxy(module_path, &item.ident, &item.generics, convert)]
     }
@@ -88,7 +88,7 @@ impl Trait for ProxyTrait<'_> {
             let tag = &case.ident;
             match payload(case) {
                 None => quote! { Self::#tag => Self::Output::#tag },
-                Some(_) => quote! { Self::#tag(e) => Self::Output::#tag(e.to_proxy()) },
+                Some(_) => quote! { Self::#tag(e) => Self::Output::#tag(e.to_proxy(s)) },
             }
         });
         let convert = quote! { match self { #(#arms),* } };
@@ -103,7 +103,8 @@ impl Trait for ProxyTrait<'_> {
         let defs: File = parse_quote! {
         trait ToProxy: Sized {
           type Output;
-          fn to_proxy(self) -> Self::Output;
+          // The other side's `self`, which `s` sends.
+          fn to_proxy(self, s: Sender) -> Self::Output;
           // True iff `Output == Self`, for this type and all types nested in it.
           const IS_ID: bool = false;
           // Converts `Self` to `Output` inside any type constructor `F` (e.g. `Vec<Option<_>>`)
@@ -171,17 +172,17 @@ impl Trait for ProxyTrait<'_> {
         }
         impl crate::ToProxy for String {
             type Output = String;
-            fn to_proxy(self) -> Self::Output {
+            fn to_proxy(self, _s: Sender) -> Self::Output {
                 self
             }
             #identity_cast
         }
         impl<T: crate::ToProxy> crate::ToProxy for Vec::<T> {
             type Output = Vec::<T::Output>;
-            fn to_proxy(self) -> Self::Output {
+            fn to_proxy(self, s: Sender) -> Self::Output {
                 match T::cast::<InVec<Id>>(self) {
                     Ok(v) => v,
-                    Err(v) => v.into_iter().map(|x| x.to_proxy()).collect(),
+                    Err(v) => v.into_iter().map(|x| x.to_proxy(s)).collect(),
                 }
             }
             const IS_ID: bool = T::IS_ID;
@@ -192,10 +193,10 @@ impl Trait for ProxyTrait<'_> {
         impl<T, E> ToProxy for Result<T, E>
         where T: ToProxy, E: ToProxy {
             type Output = Result<T::Output, E::Output>;
-            fn to_proxy(self) -> Self::Output {
+            fn to_proxy(self, s: Sender) -> Self::Output {
                 match self {
-                    Ok(ok) => Ok(ok.to_proxy()),
-                    Err(err) => Err(err.to_proxy()),
+                    Ok(ok) => Ok(ok.to_proxy(s)),
+                    Err(err) => Err(err.to_proxy(s)),
                 }
             }
             const IS_ID: bool = T::IS_ID && E::IS_ID;
@@ -212,8 +213,8 @@ impl Trait for ProxyTrait<'_> {
         impl<Inner> ToProxy for Option<Inner>
         where Inner: ToProxy {
             type Output = Option<Inner::Output>;
-            fn to_proxy(self) -> Self::Output {
-                self.map(|x| x.to_proxy())
+            fn to_proxy(self, s: Sender) -> Self::Output {
+                self.map(|x| x.to_proxy(s))
             }
             const IS_ID: bool = Inner::IS_ID;
             fn cast<F: TypeCtor>(x: F::Apply<Self>) -> Result<F::Apply<Self::Output>, F::Apply<Self>> {
@@ -225,7 +226,7 @@ impl Trait for ProxyTrait<'_> {
                 $(
                     impl ToProxy for $t {
                         type Output = $t;
-                        fn to_proxy(self) -> Self::Output {
+                        fn to_proxy(self, _s: Sender) -> Self::Output {
                             self
                         }
                         #identity_cast
@@ -297,8 +298,8 @@ fn tuple_trait(n: usize) -> Vec<Item> {
     res.push(parse_quote! {
         impl<#(#tys: ToProxy),*> ToProxy for (#(#tys,)*) {
             type Output = (#(#tys::Output,)*);
-            fn to_proxy(self) -> Self::Output {
-                (#(self.#idx.to_proxy(),)*)
+            fn to_proxy(self, s: Sender) -> Self::Output {
+                (#(self.#idx.to_proxy(s),)*)
             }
             const IS_ID: bool = #(#tys::IS_ID)&&*;
             fn cast<F: TypeCtor>(x: F::Apply<Self>) -> Result<F::Apply<Self::Output>, F::Apply<Self>> {
@@ -336,7 +337,8 @@ impl ProxyTrait<'_> {
         parse_quote! {
             impl #impl_generics ToProxy for #ty #ty_generics #where_clause {
                 type Output = #output #ty_generics;
-                fn to_proxy(self) -> Self::Output {
+                #[allow(unused_variables)]
+                fn to_proxy(self, s: Sender) -> Self::Output {
                     #convert
                 }
                 #cast

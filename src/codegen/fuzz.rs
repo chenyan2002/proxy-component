@@ -1,6 +1,8 @@
 //! Fuzz and dialog play the host with values they choose: in trace form first, then elaborated
-//! with `ToRust`, as replay does (see `docs/replay-labels.md`). Both write their session through
-//! `proxy:recorder/record`, so that it is a trace replay can check.
+//! with `Relate::elab`, as replay does (see `docs/replay-labels.md`).
+//!
+//! Out of date: the generated code writes its session as a trace by functions that
+//! `proxy:recorder/record` no longer has, so it doesn't build until both modes run on the runtime.
 use super::util::{extract_arg_info, get_return_type};
 use super::{ExportFunc, State};
 use crate::traits::resource;
@@ -32,7 +34,7 @@ impl State {
             let mut __params: Vec<String> = Vec::new();
             #synth_self
             #(
-                __params.push(wasm_wave::to_string(&Relate::synth(&#arg_names, Sender::Guest)).unwrap());
+                __params.push(wasm_wave::to_string(&Relate::synth(&#arg_names, Sender::Guest, None)).unwrap());
             )*
         }
     }
@@ -62,7 +64,7 @@ impl State {
                 } else {
                     (
                         gen_ret(&ret_ty, display_name),
-                        quote! { __w.to_rust() },
+                        quote! { <#ret_ty as Relate>::elab(&__w, None) },
                     )
                 };
                 quote! {
@@ -127,7 +129,7 @@ impl State {
             };
             quote! {
                 let res = #func(#(#call_params),*);
-                let __ret = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest)).unwrap();
+                let __ret = wasm_wave::to_string(&Relate::synth(&res, Sender::Guest, None)).unwrap();
                 proxy::recorder::record::record_ret(Some(#display_name), Some(&__ret), true, None);
                 #keep
             }
@@ -142,7 +144,7 @@ impl State {
             let __args: Vec<String> = __w.iter().map(|w| wasm_wave::to_string(w).unwrap()).collect();
             proxy::recorder::record::record_args(Some(#display_name), &__args, true);
             #(
-                let #arg_names: #arg_tys = __w[#idx].to_rust();
+                let #arg_names = <#arg_tys as Relate>::elab(&__w[#idx], None);
             )*
             #ret
         }

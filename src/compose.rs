@@ -113,16 +113,19 @@ impl Components<'_> {
     /// What provides one of the tool's interfaces to any component. `None` for other interfaces,
     /// and for those of the generated imports component.
     fn tool_provider(&self, name: &str) -> Option<Provider> {
-        // `proxy-component run`, which also records a dialog's session.
-        let host_recorder = self.args.use_host_recorder || matches!(self.args.mode, Mode::Dialog);
+        let dialog = matches!(self.args.mode, Mode::Dialog);
         let component = match name {
-            DEBUG => DEBUG_COMPONENT,
+            // `proxy-component run` is the host of both.
+            DEBUG if self.args.use_host_recorder => return Some(Provider::Host),
             DIALOG => return Some(Provider::Host),
-            // A host recorder implements only the trace's interfaces, not Γ.
-            GAMMA if host_recorder => GAMMA_COMPONENT,
+            DEBUG => DEBUG_COMPONENT,
+            TRACE_TYPES | GAMMA_TYPES => return Some(Provider::Host),
+            // The recorder keeps Γ. A dialog has none: `proxy-component run` records it.
+            GAMMA if dialog => GAMMA_COMPONENT,
             GAMMA => RECORDER_COMPONENT,
             _ if !name.starts_with("proxy:recorder/") => return None,
-            _ if host_recorder => return Some(Provider::Host),
+            EXPORT_RECORD | EXPORT_REPLAY => return None,
+            _ if dialog => return Some(Provider::Host),
             _ => RECORDER_COMPONENT,
         };
         Some(Provider::Instance(component, name.to_string()))
@@ -133,7 +136,7 @@ impl Components<'_> {
         if let Some(provider) = self.tool_provider(name) {
             return provider;
         }
-        let export = if self.args.mode.mocks_host() {
+        let export = if name == HOOKS || self.args.mode.mocks_host() {
             name.to_string()
         } else {
             wrapped_name(name)

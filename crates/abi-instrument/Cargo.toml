@@ -1,0 +1,25 @@
+[package]
+name = "abi-instrument"
+version = "0.1.0"
+edition = "2024"
+description = "Interpose on the Canonical ABI of compiled WebAssembly components"
+
+[dependencies]
+anyhow = "1"
+wasm-encoder.workspace = true
+wasmparser.workspace = true
+# Encode the type of proxy:abi/hooks from wit/hooks.wit.
+wit-component = { workspace = true, features = ["dummy-module"] }
+wit-parser.workspace = true
+
+[dev-dependencies]
+wat.workspace = true
+wasmtime = { workspace = true, features = ["component-model-async", "cranelift", "std"] }
+futures = "0.3"
+# Hosts tests/wasi_http_p3.wasm.
+wasmtime-wasi.workspace = true
+wasmtime-wasi-http = { workspace = true, features = ["p3", "component-model-async"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+http = "1"
+http-body-util = "0.1"
+bytes = "1"

@@ -2,8 +2,10 @@
 use crate::codegen::Proxy;
 use crate::compose::Components;
 use crate::{Mode, codegen, project, proxy_wit};
+use abi_instrument::HookSite;
 use anyhow::{Context, Result};
 use clap::Parser;
+use std::fs;
 use std::path::{Path, PathBuf};
 use wit_parser::{Resolve, WorldId};
 
@@ -14,7 +16,8 @@ pub struct InstrumentArgs {
     /// Instrumentation mode
     #[arg(short, long)]
     pub mode: Mode,
-    /// Whether to use the host recorder implementation or link the recorder component
+    /// Leave `proxy:util/debug`, which a record or replay does its I/O through, for the host
+    /// (`proxy-component run`) to provide, instead of linking the debug component
     #[arg(long)]
     pub use_host_recorder: bool,
     /// Use 1-byte wasm pages for the generated and bundled components
@@ -27,7 +30,7 @@ pub struct InstrumentArgs {
 }
 
 pub fn run(mut args: InstrumentArgs) -> Result<()> {
-    if args.use_host_recorder && !matches!(args.mode, Mode::Record | Mode::Replay) {
+    if args.use_host_recorder && !args.mode.has_runtime() {
         anyhow::bail!("--use-host-recorder only works in record or replay mode");
     }
     if args.fastly {
@@ -36,26 +39,36 @@ pub fn run(mut args: InstrumentArgs) -> Result<()> {
         }
         args.one_byte_page_size = true;
     }
-    let dir = project::init()?;
+    // 1. Every guest goes through the rewriter, which hooks a P3 guest's canonical sites (see
+    // docs/p3-thin-abi.md) and gives back a guest with none, e.g. any P2 guest, as it is.
+    let guest = fs::read(&args.wasm_file)
+        .with_context(|| format!("failed to read {}", args.wasm_file.display()))?;
+    let hooked = abi_instrument::instrument(&guest)?;
+    if !hooked.sites.is_empty() && !args.mode.has_runtime() {
+        anyhow::bail!("a guest with async sites can only be recorded or replayed yet");
+    }
+    let dir = project::init(args.mode.has_runtime())?;
 
-    // 1. Extract the WIT of the main component.
-    crate::wit_util::extract_wit(&args.wasm_file, &dir.join("wit"))?;
+    // 2. Extract the WIT of the rewritten guest, which imports `proxy:abi/hooks` if it is hooked.
+    let guest_path = dir.join("guest.wasm");
+    fs::write(&guest_path, &hooked.component)?;
+    crate::wit_util::extract_wit(&guest_path, &dir.join("wit"))?;
 
-    // 2. Generate the WIT and Rust sources of the proxy components, and build them.
-    let (resolve, world) = generate_sources(&args, &dir)?;
+    // 3. Generate the WIT and Rust sources of the proxy components, and build them.
+    let (resolve, world) = generate_sources(&args, &dir, &hooked.sites)?;
     project::build(&dir, args.one_byte_page_size)?;
     let component = |proxy: Proxy| {
         let (resolve, world) = parse_wit(&dir, Some(proxy.world()))?;
         project::component(&dir, proxy, &resolve, world)
     };
 
-    // 3. Compose them with the main component.
+    // 4. Compose them with the guest.
     let output = Path::new("composed.wasm");
     Components {
         args: &args,
         resolve: &resolve,
         world,
-        main: &args.wasm_file,
+        main: &guest_path,
         imports: &component(Proxy::Imports)?,
         exports: &component(Proxy::Exports)?,
     }
@@ -65,9 +78,13 @@ pub fn run(mut args: InstrumentArgs) -> Result<()> {
 }
 
 /// Generates the WIT of the proxy components into `dir/wit`, over the main component's own
-/// world, and their Rust sources into the directories of their crates. Returns the main
-/// component's WIT.
-pub fn generate_sources(args: &InstrumentArgs, dir: &Path) -> Result<(Resolve, WorldId)> {
+/// world, and their Rust sources into the directories of their crates. `sites` are the
+/// rewritten guest's hook sites. Returns the main component's WIT.
+pub fn generate_sources(
+    args: &InstrumentArgs,
+    dir: &Path,
+    sites: &[HookSite],
+) -> Result<(Resolve, WorldId)> {
     let (resolve, world) = parse_wit(dir, None)?;
     let mut files = proxy_wit::generate(&args.mode, &resolve, world)?;
     let write_files = |files: &wit_bindgen_core::Files| {
@@ -92,6 +109,7 @@ pub fn generate_sources(args: &InstrumentArgs, dir: &Path) -> Result<(Resolve, W
             world,
             &bindings,
             args.one_byte_page_size,
+            sites,
         )?;
         let crate_dir = dir.join(proxy.crate_name());
         project::write(&crate_dir.join("bindings.rs"), bindings)?;

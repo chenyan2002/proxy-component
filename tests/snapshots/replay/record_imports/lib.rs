@@ -2,6 +2,47 @@ mod bindings;
 use bindings::*;
 struct Stub;
 bindings::export!(Stub with_types_in bindings);
+/// A Γ result, or the trap of its error.
+#[allow(dead_code)]
+fn __expect<T>(result: Result<T, String>) -> T {
+    result
+        .unwrap_or_else(|e| {
+            __gamma::fail(&e);
+            unreachable!()
+        })
+}
+use proxy::util::gamma as __gamma;
+/// The runtime's host.
+struct Io;
+impl abi_proxy::component::Host for Io {
+    const REPLAY: bool = true;
+    const SITES: &'static [(&'static str, u32, &'static [&'static str])] = &[];
+    fn fail(message: &str) -> ! {
+        proxy::util::debug::eprint(message);
+        std::process::abort()
+    }
+    fn yield_now() {
+        wit_bindgen::yield_blocking();
+    }
+    fn now() -> u64 {
+        proxy::util::debug::now()
+    }
+    fn exit(code: i32) -> ! {
+        proxy::util::debug::exit(code);
+        std::process::abort()
+    }
+}
+impl exports::proxy::abi::hooks::Guest for Stub {
+    fn before(site: u32, thread: u32, a: u32, b: u32, c: u32) {
+        abi_proxy::component::before::<Io>(site, thread, a, b, c)
+    }
+    fn after(site: u32, thread: u32, a: u32, b: u32, c: u32, result: u64) {
+        abi_proxy::component::after::<Io>(site, thread, a, b, c, result)
+    }
+    fn event(site: u32, thread: u32, set: u32, code: u32, payload: Vec<(u32, u32)>) {
+        abi_proxy::component::event::<Io>(site, thread, set, code, &payload)
+    }
+}
 impl exports::proxy::conversion::conversion::Guest for Stub {
     fn get_mock_test_host_types_counter() -> exports::proxy::conversion::conversion::TestHostTypesCounter {
         exports::proxy::conversion::conversion::TestHostTypesCounter::new(
@@ -14,12 +55,42 @@ impl exports::proxy::conversion::conversion::Guest for Stub {
         x.get::<MockedResource>().id
     }
 }
+impl exports::proxy::recorder::export_replay::Guest for Stub {
+    async fn next_export() -> Option<
+        exports::proxy::recorder::export_replay::ExportEvent,
+    > {
+        use exports::proxy::recorder::export_replay::{ExportCall, ExportEvent};
+        Some(
+            match abi_proxy::component::next_export::<Io>().await? {
+                abi_proxy::ExportEvent::Call(export) => {
+                    ExportEvent::Call(ExportCall {
+                        task: export.task,
+                        method: export.method,
+                        args: export.args,
+                        expected_ret: export.expected_ret,
+                    })
+                }
+                abi_proxy::ExportEvent::Drop(handle) => ExportEvent::Drop(handle),
+            },
+        )
+    }
+    fn export_ret(task: String) {
+        abi_proxy::component::replay_export_ret::<Io>(&task)
+    }
+    fn host_dropped() {
+        abi_proxy::component::host_dropped::<Io>()
+    }
+    fn finish() {
+        abi_proxy::component::finish::<Io>()
+    }
+}
 impl exports::test::host::types::Guest for Stub {
     type Counter = MockedResource;
     fn make_point(x: i32, y: i32) -> exports::test::host::types::Point {
-        let __args = proxy::recorder::replay::import_args(
-            "test:host/types@0.1.0.make-point",
-        );
+        let __call = abi_proxy::component::replay_call::<
+            Io,
+        >("test:host/types@0.1.0.make-point");
+        let __args = &__call.args;
         if __args.len() != 2usize {
             __fail(
                 format!(
@@ -30,7 +101,8 @@ impl exports::test::host::types::Guest for Stub {
         }
         Relate::check(&x, &__parse(&<i32 as ValueTyped>::value_type(), &__args[0usize]));
         Relate::check(&y, &__parse(&<i32 as ValueTyped>::value_type(), &__args[1usize]));
-        let __wave = proxy::recorder::replay::import_ret()
+        let __ret = __call.ret_sync();
+        let __wave = __ret
             .unwrap_or_else(|| {
                 __fail(
                     format!(
@@ -43,13 +115,16 @@ impl exports::test::host::types::Guest for Stub {
             &<exports::test::host::types::Point as ValueTyped>::value_type(),
             &__wave,
         );
-        __val.to_rust()
+        <exports::test::host::types::Point as Relate>::elab(&__val, None)
     }
     fn check(
         p: exports::test::host::types::Perms,
         c: exports::test::host::types::Color,
     ) -> ::core::result::Result<exports::test::host::types::Shape, String> {
-        let __args = proxy::recorder::replay::import_args("test:host/types@0.1.0.check");
+        let __call = abi_proxy::component::replay_call::<
+            Io,
+        >("test:host/types@0.1.0.check");
+        let __args = &__call.args;
         if __args.len() != 2usize {
             __fail(
                 format!(
@@ -72,7 +147,8 @@ impl exports::test::host::types::Guest for Stub {
                 &__args[1usize],
             ),
         );
-        let __wave = proxy::recorder::replay::import_ret()
+        let __ret = __call.ret_sync();
+        let __wave = __ret
             .unwrap_or_else(|| {
                 __fail(
                     format!(
@@ -88,12 +164,18 @@ impl exports::test::host::types::Guest for Stub {
             > as ValueTyped>::value_type(),
             &__wave,
         );
-        __val.to_rust()
+        <::core::result::Result<
+            exports::test::host::types::Shape,
+            String,
+        > as Relate>::elab(&__val, None)
     }
     fn open(
         name: String,
     ) -> ::core::result::Result<exports::test::host::types::Counter, String> {
-        let __args = proxy::recorder::replay::import_args("test:host/types@0.1.0.open");
+        let __call = abi_proxy::component::replay_call::<
+            Io,
+        >("test:host/types@0.1.0.open");
+        let __args = &__call.args;
         if __args.len() != 1usize {
             __fail(
                 format!(
@@ -106,7 +188,8 @@ impl exports::test::host::types::Guest for Stub {
             &name,
             &__parse(&<String as ValueTyped>::value_type(), &__args[0usize]),
         );
-        let __wave = proxy::recorder::replay::import_ret()
+        let __ret = __call.ret_sync();
+        let __wave = __ret
             .unwrap_or_else(|| {
                 __fail(
                     format!(
@@ -122,14 +205,18 @@ impl exports::test::host::types::Guest for Stub {
             > as ValueTyped>::value_type(),
             &__wave,
         );
-        __val.to_rust()
+        <::core::result::Result<
+            exports::test::host::types::Counter,
+            String,
+        > as Relate>::elab(&__val, None)
     }
 }
 impl exports::test::host::types::GuestCounter for MockedResource {
     fn new(start: u32) -> Self {
-        let __args = proxy::recorder::replay::import_args(
-            "new test:host/types/counter@0.1.0",
-        );
+        let __call = abi_proxy::component::replay_call::<
+            Io,
+        >("new test:host/types/counter@0.1.0");
+        let __args = &__call.args;
         if __args.len() != 1usize {
             __fail(
                 format!(
@@ -142,7 +229,8 @@ impl exports::test::host::types::GuestCounter for MockedResource {
             &start,
             &__parse(&<u32 as ValueTyped>::value_type(), &__args[0usize]),
         );
-        let __wave = proxy::recorder::replay::import_ret()
+        let __ret = __call.ret_sync();
+        let __wave = __ret
             .unwrap_or_else(|| {
                 __fail(
                     format!(
@@ -153,25 +241,30 @@ impl exports::test::host::types::GuestCounter for MockedResource {
             });
         let __val = __parse(&<Self as ValueTyped>::value_type(), &__wave);
         {
-            let proxy::util::gamma::Elaborated::New(__p) = proxy::util::gamma::elab(
+            let __gamma::Elaborated::New(__p) = __gamma::elab(
                 &__val.unwrap_handle(),
-                &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+                &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
                 false,
+                None,
             ) else { unreachable!() };
             let __m = MockedResource::new();
-            proxy::util::gamma::bind(
-                &__p.label,
-                &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
-                __m.id,
-                __p.scoped,
+            __expect(
+                __gamma::attach(
+                    &__p,
+                    &__gamma::Kind::Resource(
+                        __ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+                    ),
+                    __gamma::Location::ProxyHandle(__m.id),
+                ),
             );
             __m
         }
     }
     fn get(&self) -> u32 {
-        let __args = proxy::recorder::replay::import_args(
-            "test:host/types/counter@0.1.0.get",
-        );
+        let __call = abi_proxy::component::replay_call::<
+            Io,
+        >("test:host/types/counter@0.1.0.get");
+        let __args = &__call.args;
         if __args.len() != 1usize {
             __fail(
                 format!(
@@ -181,14 +274,16 @@ impl exports::test::host::types::GuestCounter for MockedResource {
             );
         }
         let __e = __parse(&Type::handle("counter"), &__args[0]);
-        proxy::util::gamma::relate(
-            &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+        __gamma::relate(
+            &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             self.id,
             true,
             Sender::Guest,
             Some(&__e.unwrap_handle()),
+            None,
         );
-        let __wave = proxy::recorder::replay::import_ret()
+        let __ret = __call.ret_sync();
+        let __wave = __ret
             .unwrap_or_else(|| {
                 __fail(
                     format!(
@@ -198,12 +293,13 @@ impl exports::test::host::types::GuestCounter for MockedResource {
                 )
             });
         let __val = __parse(&<u32 as ValueTyped>::value_type(), &__wave);
-        __val.to_rust()
+        <u32 as Relate>::elab(&__val, None)
     }
     fn add(&self, n: u32) -> () {
-        let __args = proxy::recorder::replay::import_args(
-            "test:host/types/counter@0.1.0.add",
-        );
+        let __call = abi_proxy::component::replay_call::<
+            Io,
+        >("test:host/types/counter@0.1.0.add");
+        let __args = &__call.args;
         if __args.len() != 2usize {
             __fail(
                 format!(
@@ -213,15 +309,17 @@ impl exports::test::host::types::GuestCounter for MockedResource {
             );
         }
         let __e = __parse(&Type::handle("counter"), &__args[0]);
-        proxy::util::gamma::relate(
-            &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+        __gamma::relate(
+            &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             self.id,
             true,
             Sender::Guest,
             Some(&__e.unwrap_handle()),
+            None,
         );
         Relate::check(&n, &__parse(&<u32 as ValueTyped>::value_type(), &__args[1usize]));
-        if let Some(wave) = proxy::recorder::replay::import_ret() {
+        let __ret = __call.ret_sync();
+        if let Some(wave) = __ret {
             __fail(
                 format!(
                     "{} returns nothing, the trace has {wave}",
@@ -234,9 +332,10 @@ impl exports::test::host::types::GuestCounter for MockedResource {
         a: exports::test::host::types::CounterBorrow<'_>,
         b: exports::test::host::types::Counter,
     ) -> exports::test::host::types::Counter {
-        let __args = proxy::recorder::replay::import_args(
-            "test:host/types/counter@0.1.0.merge",
-        );
+        let __call = abi_proxy::component::replay_call::<
+            Io,
+        >("test:host/types/counter@0.1.0.merge");
+        let __args = &__call.args;
         if __args.len() != 2usize {
             __fail(
                 format!(
@@ -261,7 +360,8 @@ impl exports::test::host::types::GuestCounter for MockedResource {
                 &__args[1usize],
             ),
         );
-        let __wave = proxy::recorder::replay::import_ret()
+        let __ret = __call.ret_sync();
+        let __wave = __ret
             .unwrap_or_else(|| {
                 __fail(
                     format!(
@@ -274,32 +374,29 @@ impl exports::test::host::types::GuestCounter for MockedResource {
             &<exports::test::host::types::Counter as ValueTyped>::value_type(),
             &__wave,
         );
-        __val.to_rust()
+        <exports::test::host::types::Counter as Relate>::elab(&__val, None)
     }
     unsafe fn resource_from_raw_(handle: *mut Option<Self>) -> Option<Self> {
         if let Some(res) = *unsafe { Box::from_raw(handle) } {
-            if proxy::util::gamma::label_of(
-                    &__ty(
-                        proxy::util::gamma::Owner::Host,
-                        "test:host/types@0.1.0.counter",
+            if __gamma::label_of(
+                    &__gamma::Kind::Resource(
+                        __ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
                     ),
-                    res.id,
+                    __gamma::Location::ProxyHandle(res.id),
                 )
                 .is_some()
             {
                 let __e = __parse(
                     &Type::handle("counter"),
-                    &proxy::recorder::replay::import_drop(),
+                    &abi_proxy::component::replay_guest_drop::<Io>(),
                 );
-                proxy::util::gamma::relate(
-                    &__ty(
-                        proxy::util::gamma::Owner::Host,
-                        "test:host/types@0.1.0.counter",
-                    ),
+                __gamma::relate(
+                    &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
                     res.id,
                     false,
                     Sender::Guest,
                     Some(&__e.unwrap_handle()),
+                    None,
                 );
             }
         }
@@ -308,7 +405,10 @@ impl exports::test::host::types::GuestCounter for MockedResource {
 }
 impl exports::test::log0_1_0::sink::Guest for Stub {
     fn write(msg: String) -> () {
-        let __args = proxy::recorder::replay::import_args("test:log/sink@0.1.0.write");
+        let __call = abi_proxy::component::replay_call::<
+            Io,
+        >("test:log/sink@0.1.0.write");
+        let __args = &__call.args;
         if __args.len() != 1usize {
             __fail(
                 format!(
@@ -321,7 +421,8 @@ impl exports::test::log0_1_0::sink::Guest for Stub {
             &msg,
             &__parse(&<String as ValueTyped>::value_type(), &__args[0usize]),
         );
-        if let Some(wave) = proxy::recorder::replay::import_ret() {
+        let __ret = __call.ret_sync();
+        if let Some(wave) = __ret {
             __fail(
                 format!(
                     "{} returns nothing, the trace has {wave}",
@@ -333,7 +434,10 @@ impl exports::test::log0_1_0::sink::Guest for Stub {
 }
 impl exports::test::log0_2_0::sink::Guest for Stub {
     fn write(msg: String) -> bool {
-        let __args = proxy::recorder::replay::import_args("test:log/sink@0.2.0.write");
+        let __call = abi_proxy::component::replay_call::<
+            Io,
+        >("test:log/sink@0.2.0.write");
+        let __args = &__call.args;
         if __args.len() != 1usize {
             __fail(
                 format!(
@@ -346,7 +450,8 @@ impl exports::test::log0_2_0::sink::Guest for Stub {
             &msg,
             &__parse(&<String as ValueTyped>::value_type(), &__args[0usize]),
         );
-        let __wave = proxy::recorder::replay::import_ret()
+        let __ret = __call.ret_sync();
+        let __wave = __ret
             .unwrap_or_else(|| {
                 __fail(
                     format!(
@@ -356,7 +461,7 @@ impl exports::test::log0_2_0::sink::Guest for Stub {
                 )
             });
         let __val = __parse(&<bool as ValueTyped>::value_type(), &__wave);
-        __val.to_rust()
+        <bool as Relate>::elab(&__val, None)
     }
 }
 impl ValueTyped for exports::test::host::types::Point {
@@ -378,16 +483,6 @@ impl ToValue for exports::test::host::types::Point {
             .to_value())
         ];
         Value::make_record(&ty, fields).unwrap()
-    }
-}
-impl ToRust<exports::test::host::types::Point> for Value {
-    fn to_rust(&self) -> exports::test::host::types::Point {
-        let fields: std::collections::BTreeMap<_, _> = self.unwrap_record().collect();
-        exports::test::host::types::Point {
-            x: fields["x"].to_rust(),
-            y: fields["y"].to_rust(),
-            label: fields["label"].to_rust(),
-        }
     }
 }
 impl ValueTyped for exports::test::host::types::Shape {
@@ -416,25 +511,6 @@ impl ToValue for exports::test::host::types::Shape {
             .unwrap()
     }
 }
-impl ToRust<exports::test::host::types::Shape> for Value {
-    fn to_rust(&self) -> exports::test::host::types::Shape {
-        match self.unwrap_variant() {
-            (ref case, Some(val)) if case == "circle" => {
-                exports::test::host::types::Shape::Circle(val.to_rust())
-            }
-            (ref case, Some(val)) if case == "rect" => {
-                exports::test::host::types::Shape::Rect(val.to_rust())
-            }
-            (ref case, Some(val)) if case == "HTTP-error" => {
-                exports::test::host::types::Shape::HttpError(val.to_rust())
-            }
-            (ref case, None) if case == "empty" => {
-                exports::test::host::types::Shape::Empty
-            }
-            _ => unreachable!(),
-        }
-    }
-}
 impl ValueTyped for exports::test::host::types::Color {
     #[allow(unused_imports)]
     fn value_type() -> Type {
@@ -451,20 +527,6 @@ impl ToValue for exports::test::host::types::Color {
             Self::DnsBlue => Value::make_variant(&ty, "DNS-blue", None),
         }
             .unwrap()
-    }
-}
-impl ToRust<exports::test::host::types::Color> for Value {
-    fn to_rust(&self) -> exports::test::host::types::Color {
-        match self.unwrap_variant() {
-            (ref case, None) if case == "red" => exports::test::host::types::Color::Red,
-            (ref case, None) if case == "green" => {
-                exports::test::host::types::Color::Green
-            }
-            (ref case, None) if case == "DNS-blue" => {
-                exports::test::host::types::Color::DnsBlue
-            }
-            _ => unreachable!(),
-        }
     }
 }
 impl ValueTyped for exports::test::host::types::Perms {
@@ -488,22 +550,6 @@ impl ToValue for exports::test::host::types::Perms {
         Value::make_flags(&ty, flags).unwrap()
     }
 }
-impl ToRust<exports::test::host::types::Perms> for Value {
-    fn to_rust(&self) -> exports::test::host::types::Perms {
-        let flags: Vec<_> = self.unwrap_flags().map(|f| f.into_owned()).collect();
-        let mut res = exports::test::host::types::Perms::empty();
-        if flags.iter().any(|flag| flag == "read") {
-            res |= exports::test::host::types::Perms::READ;
-        }
-        if flags.iter().any(|flag| flag == "write") {
-            res |= exports::test::host::types::Perms::WRITE;
-        }
-        if flags.iter().any(|flag| flag == "exec") {
-            res |= exports::test::host::types::Perms::EXEC;
-        }
-        res
-    }
-}
 impl ValueTyped for exports::test::host::types::Counter {
     fn value_type() -> Type {
         Type::handle("counter")
@@ -524,39 +570,14 @@ impl<'a> ToValue for exports::test::host::types::CounterBorrow<'a> {
         unreachable!("a resource's trace form comes from Γ's rules")
     }
 }
-impl ToRust<exports::test::host::types::Counter> for Value {
-    fn to_rust(&self) -> exports::test::host::types::Counter {
-        {
-            let proxy::util::gamma::Elaborated::New(__p) = proxy::util::gamma::elab(
-                &self.unwrap_handle(),
-                &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
-                false,
-            ) else { unreachable!() };
-            let __m = MockedResource::new();
-            proxy::util::gamma::bind(
-                &__p.label,
-                &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
-                __m.id,
-                __p.scoped,
-            );
-            exports::test::host::types::Counter::new(__m)
-        }
-    }
-}
-impl<'a> ToRust<exports::test::host::types::CounterBorrow<'a>> for Value {
-    #[allow(unreachable_code, unused_variables)]
-    fn to_rust(&self) -> exports::test::host::types::CounterBorrow<'a> {
-        unreachable!()
-    }
-}
 #[allow(unused_imports)]
-use wasm_wave::{
-    wasm::WasmValue, value::{Value, Type, convert::{ToRust, ToValue, ValueTyped}},
-};
+use wasm_wave::{wasm::WasmValue, value::{Value, Type, convert::{ToValue, ValueTyped}}};
 use std::cell::RefCell;
+/// The resources the host side lends in the arguments Elab makes, each with
+/// the task whose arguments it is in, until the call returned.
 #[allow(dead_code)]
 struct ScopedAlloc {
-    ptrs: Vec<(*mut u8, fn(*mut u8))>,
+    ptrs: Vec<(Option<String>, *mut u8, fn(*mut u8))>,
 }
 thread_local! {
     static SCOPED_ALLOC : RefCell < ScopedAlloc > = RefCell::new(ScopedAlloc::new());
@@ -566,16 +587,26 @@ impl ScopedAlloc {
     fn new() -> Self {
         Self { ptrs: Vec::new() }
     }
-    fn alloc<T>(&mut self, value: T) -> &'static T {
+    fn alloc<T>(&mut self, task: Option<&str>, value: T) -> &'static T {
         let ptr = Box::into_raw(Box::new(value));
         fn drop_ptr<T>(ptr: *mut u8) {
             drop(unsafe { Box::from_raw(ptr as *mut T) });
         }
-        self.ptrs.push((ptr as *mut u8, drop_ptr::<T>));
+        self.ptrs.push((task.map(str::to_string), ptr as *mut u8, drop_ptr::<T>));
         unsafe { &*ptr }
     }
     fn clear(&mut self) {
-        for (ptr, drop_fn) in self.ptrs.drain(..) {
+        for (_, ptr, drop_fn) in self.ptrs.drain(..) {
+            drop_fn(ptr);
+        }
+    }
+    /// Drops what was stored for `task`.
+    fn clear_scope(&mut self, task: &str) {
+        let (ended, live): (Vec<_>, Vec<_>) = std::mem::take(&mut self.ptrs)
+            .into_iter()
+            .partition(|(scope, ..)| scope.as_deref() == Some(task));
+        self.ptrs = live;
+        for (_, ptr, drop_fn) in ended {
             drop_fn(ptr);
         }
     }
@@ -613,9 +644,20 @@ impl ValueTyped for MockedResource {
     }
 }
 impl Relate for exports::test::host::types::Point {
+    #[allow(unused_variables)]
+    fn elab(e: &Value, task: Option<&str>) -> Self {
+        let fields: std::collections::BTreeMap<_, _> = e.unwrap_record().collect();
+        Self {
+            x: <i32 as Relate>::elab(&fields["x"], task),
+            y: <i32 as Relate>::elab(&fields["y"], task),
+            label: <::core::option::Option<
+                String,
+            > as Relate>::elab(&fields["label"], task),
+        }
+    }
     const HAS: bool = false || <i32 as Relate>::HAS || <i32 as Relate>::HAS
         || <::core::option::Option<String> as Relate>::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -627,18 +669,34 @@ impl Relate for exports::test::host::types::Point {
             });
         let ty = Self::value_type();
         let fields = vec![
-            ("x", self.x.relate(s, __field(& fields, "x"))), ("y", self.y.relate(s,
-            __field(& fields, "y"))), ("label", self.label.relate(s, __field(& fields,
-            "label")))
+            ("x", self.x.relate(s, task, __field(& fields, "x"))), ("y", self.y.relate(s,
+            task, __field(& fields, "y"))), ("label", self.label.relate(s, task,
+            __field(& fields, "label")))
         ];
         Value::make_record(&ty, fields).unwrap()
     }
 }
 impl Relate for exports::test::host::types::Shape {
+    #[allow(unused_variables)]
+    fn elab(e: &Value, task: Option<&str>) -> Self {
+        match e.unwrap_variant() {
+            (c, Some(p)) if c == "circle" => {
+                Self::Circle(<u32 as Relate>::elab(&p, task))
+            }
+            (c, Some(p)) if c == "rect" => {
+                Self::Rect(<exports::test::host::types::Point as Relate>::elab(&p, task))
+            }
+            (c, Some(p)) if c == "HTTP-error" => {
+                Self::HttpError(<String as Relate>::elab(&p, task))
+            }
+            (c, None) if c == "empty" => Self::Empty,
+            (c, _) => __fail(format!("the trace has case {c}, which the type has not")),
+        }
+    }
     const HAS: bool = false || <u32 as Relate>::HAS
         || <exports::test::host::types::Point as Relate>::HAS || <String as Relate>::HAS;
     #[allow(unused_variables)]
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -651,15 +709,15 @@ impl Relate for exports::test::host::types::Shape {
         match self {
             Self::Circle(x) => {
                 let p = __case(&ev, "circle", true);
-                Value::make_variant(&ty, "circle", Some(x.relate(s, p)))
+                Value::make_variant(&ty, "circle", Some(x.relate(s, task, p)))
             }
             Self::Rect(x) => {
                 let p = __case(&ev, "rect", true);
-                Value::make_variant(&ty, "rect", Some(x.relate(s, p)))
+                Value::make_variant(&ty, "rect", Some(x.relate(s, task, p)))
             }
             Self::HttpError(x) => {
                 let p = __case(&ev, "HTTP-error", true);
-                Value::make_variant(&ty, "HTTP-error", Some(x.relate(s, p)))
+                Value::make_variant(&ty, "HTTP-error", Some(x.relate(s, task, p)))
             }
             Self::Empty => {
                 __case(&ev, "empty", false);
@@ -670,9 +728,18 @@ impl Relate for exports::test::host::types::Shape {
     }
 }
 impl Relate for exports::test::host::types::Color {
+    #[allow(unused_variables)]
+    fn elab(e: &Value, task: Option<&str>) -> Self {
+        match e.unwrap_variant() {
+            (c, None) if c == "red" => Self::Red,
+            (c, None) if c == "green" => Self::Green,
+            (c, None) if c == "DNS-blue" => Self::DnsBlue,
+            (c, _) => __fail(format!("the trace has case {c}, which the type has not")),
+        }
+    }
     const HAS: bool = false;
     #[allow(unused_variables)]
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -699,42 +766,83 @@ impl Relate for exports::test::host::types::Color {
             .unwrap()
     }
 }
-impl Relate for exports::test::host::types::Perms {}
+impl Relate for exports::test::host::types::Perms {
+    #[allow(unused_variables)]
+    fn elab(e: &Value, task: Option<&str>) -> Self {
+        let flags: Vec<_> = e.unwrap_flags().map(|f| f.into_owned()).collect();
+        let mut res = exports::test::host::types::Perms::empty();
+        if flags.iter().any(|flag| flag == "read") {
+            res |= exports::test::host::types::Perms::READ;
+        }
+        if flags.iter().any(|flag| flag == "write") {
+            res |= exports::test::host::types::Perms::WRITE;
+        }
+        if flags.iter().any(|flag| flag == "exec") {
+            res |= exports::test::host::types::Perms::EXEC;
+        }
+        res
+    }
+}
 impl Relate for exports::test::host::types::Counter {
     const HAS: bool = true;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-        let handle = proxy::util::gamma::relate(
-            &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
+        let handle = __gamma::relate(
+            &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             self.get::<MockedResource>().id,
             false,
             s,
             e.map(|e| e.unwrap_handle()).as_deref(),
+            task,
         );
         Value::make_handle(handle.into())
+    }
+    #[allow(unreachable_code, unused_variables)]
+    fn elab(e: &Value, task: Option<&str>) -> Self {
+        {
+            let __gamma::Elaborated::New(__p) = __gamma::elab(
+                &e.unwrap_handle(),
+                &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+                false,
+                task,
+            ) else { unreachable!() };
+            let __m = MockedResource::new();
+            __expect(
+                __gamma::attach(
+                    &__p,
+                    &__gamma::Kind::Resource(
+                        __ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+                    ),
+                    __gamma::Location::ProxyHandle(__m.id),
+                ),
+            );
+            exports::test::host::types::Counter::new(__m)
+        }
     }
 }
 impl<'a> Relate for exports::test::host::types::CounterBorrow<'a> {
     const HAS: bool = true;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
-        let handle = proxy::util::gamma::relate(
-            &__ty(proxy::util::gamma::Owner::Host, "test:host/types@0.1.0.counter"),
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
+        let handle = __gamma::relate(
+            &__ty(__gamma::Owner::Host, "test:host/types@0.1.0.counter"),
             self.get::<MockedResource>().id,
             true,
             s,
             e.map(|e| e.unwrap_handle()).as_deref(),
+            task,
         );
         Value::make_handle(handle.into())
+    }
+    #[allow(unreachable_code, unused_variables)]
+    fn elab(e: &Value, task: Option<&str>) -> Self {
+        unreachable!()
     }
 }
 /// The side that sends a value.
 #[allow(unused_imports)]
-use proxy::util::gamma::Sender;
+use __gamma::Sender;
 #[allow(dead_code)]
-fn __ty(
-    owner: proxy::util::gamma::Owner,
-    name: &str,
-) -> proxy::util::gamma::ResourceType {
-    proxy::util::gamma::ResourceType {
+fn __ty(owner: __gamma::Owner, name: &str) -> __gamma::ResourceType {
+    __gamma::ResourceType {
         owner,
         name: name.to_string(),
     }
@@ -743,7 +851,7 @@ fn __ty(
 /// components' own panics have no message.
 #[allow(dead_code)]
 fn __fail(message: String) -> ! {
-    proxy::util::gamma::fail(&message);
+    __gamma::fail(&message);
     unreachable!()
 }
 #[allow(dead_code)]
@@ -816,30 +924,52 @@ trait Relate: ToValue {
     /// Whether a value of the type can contain a resource. Without one, the value is a
     /// leaf.
     const HAS: bool = false;
-    fn relate(&self, _s: Sender, e: Option<&Value>) -> Value {
+    /// `task` is the scope of the host's lends in the value: the task whose export
+    /// call it is an argument of, and `None` for any other value.
+    fn relate(&self, _s: Sender, _task: Option<&str>, e: Option<&Value>) -> Value {
         __leaf(self.to_value(), e)
     }
     /// Check: the guest sent `self`, and the trace has `expected`.
     #[allow(dead_code)]
     fn check(&self, expected: &Value) {
-        self.relate(Sender::Guest, Some(expected));
+        self.relate(Sender::Guest, None, Some(expected));
     }
-    /// Synth: `s` sent `self`; returns its trace form.
+    /// Synth: `s` sent `self`, in the scope `task`; returns its trace form.
     #[allow(dead_code)]
-    fn synth(&self, s: Sender) -> Value {
-        self.relate(s, None)
+    fn synth(&self, s: Sender, task: Option<&str>) -> Value {
+        self.relate(s, task, None)
+    }
+    /// Elab: the host sends the trace's value `e`, in the scope `task`; makes it.
+    #[allow(dead_code, unused_variables)]
+    fn elab(e: &Value, task: Option<&str>) -> Self
+    where
+        Self: Sized,
+    {
+        __fail(
+            format!(
+                "{} is never made from the trace here", std::any::type_name:: < Self > ()
+            ),
+        )
     }
 }
 macro_rules! impl_relate_leaf {
-    ($($t:ty),*) => {
-        $(impl Relate for $t {})*
+    ($($t:ty : $unwrap:ident),*) => {
+        $(impl Relate for $t { fn elab(e : & Value, _task : Option < & str >) -> Self { e
+        . $unwrap ().into() } })*
     };
 }
-impl_relate_leaf!(bool, u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, char, String);
+impl_relate_leaf!(
+    bool : unwrap_bool, u8 : unwrap_u8, u16 : unwrap_u16, u32 : unwrap_u32, u64 :
+    unwrap_u64, i8 : unwrap_s8, i16 : unwrap_s16, i32 : unwrap_s32, i64 : unwrap_s64, f32
+    : unwrap_f32, f64 : unwrap_f64, char : unwrap_char, String : unwrap_string
+);
 impl<'a> Relate for &'a str {}
 impl<T: Relate + ValueTyped> Relate for Vec<T> {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
+        e.unwrap_list().map(|v| T::elab(&v, task)).collect()
+    }
     const HAS: bool = T::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -851,21 +981,24 @@ impl<T: Relate + ValueTyped> Relate for Vec<T> {
         let vals: Vec<Value> = self
             .iter()
             .enumerate()
-            .map(|(i, x)| x.relate(s, __item(&items, i)))
+            .map(|(i, x)| x.relate(s, task, __item(&items, i)))
             .collect();
         Value::make_list(&Self::value_type(), vals).unwrap()
     }
 }
 impl<T: Relate + ValueTyped> Relate for Option<T> {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
+        e.unwrap_option().map(|v| T::elab(&v, task))
+    }
     const HAS: bool = T::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
         let inner = e.map(|e| e.unwrap_option().map(|v| v.into_owned()));
         let val = match (self, &inner) {
-            (Some(x), None) => Some(x.relate(s, None)),
-            (Some(x), Some(Some(v))) => Some(x.relate(s, Some(v))),
+            (Some(x), None) => Some(x.relate(s, task, None)),
+            (Some(x), Some(Some(v))) => Some(x.relate(s, task, Some(v))),
             (None, None | Some(None)) => None,
             (Some(_), Some(None)) => {
                 __fail("expected none, the guest sent some".to_string())
@@ -887,22 +1020,40 @@ fn __result(e: Option<&Value>, ok: bool) -> Option<Value> {
         (Err(_), true) => __fail("expected err, the guest sent ok".to_string()),
     }
 }
+/// The payload of the trace's result `e`, of a case that has one.
+#[allow(dead_code)]
+fn __payload(v: Option<std::borrow::Cow<'_, Value>>) -> Value {
+    v.unwrap_or_else(|| __fail("the trace's result has no payload".to_string()))
+        .into_owned()
+}
 impl<T: Relate + ValueTyped, U: Relate + ValueTyped> Relate for Result<T, U> {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
+        match e.unwrap_result() {
+            Ok(v) => Ok(T::elab(&__payload(v), task)),
+            Err(v) => Err(U::elab(&__payload(v), task)),
+        }
+    }
     const HAS: bool = T::HAS || U::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
         let val = match self {
-            Ok(x) => Ok(Some(x.relate(s, __result(e, true).as_ref()))),
-            Err(x) => Err(Some(x.relate(s, __result(e, false).as_ref()))),
+            Ok(x) => Ok(Some(x.relate(s, task, __result(e, true).as_ref()))),
+            Err(x) => Err(Some(x.relate(s, task, __result(e, false).as_ref()))),
         };
         Value::make_result(&Self::value_type(), val).unwrap()
     }
 }
 impl<U: Relate + ValueTyped> Relate for Result<(), U> {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
+        match e.unwrap_result() {
+            Ok(_) => Ok(()),
+            Err(v) => Err(U::elab(&__payload(v), task)),
+        }
+    }
     const HAS: bool = U::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -911,19 +1062,25 @@ impl<U: Relate + ValueTyped> Relate for Result<(), U> {
                 __result(e, true);
                 Ok(None)
             }
-            Err(x) => Err(Some(x.relate(s, __result(e, false).as_ref()))),
+            Err(x) => Err(Some(x.relate(s, task, __result(e, false).as_ref()))),
         };
         Value::make_result(&Self::value_type(), val).unwrap()
     }
 }
 impl<T: Relate + ValueTyped> Relate for Result<T, ()> {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
+        match e.unwrap_result() {
+            Ok(v) => Ok(T::elab(&__payload(v), task)),
+            Err(_) => Err(()),
+        }
+    }
     const HAS: bool = T::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
         let val = match self {
-            Ok(x) => Ok(Some(x.relate(s, __result(e, true).as_ref()))),
+            Ok(x) => Ok(Some(x.relate(s, task, __result(e, true).as_ref()))),
             Err(()) => {
                 __result(e, false);
                 Err(None)
@@ -932,10 +1089,21 @@ impl<T: Relate + ValueTyped> Relate for Result<T, ()> {
         Value::make_result(&Self::value_type(), val).unwrap()
     }
 }
-impl Relate for Result<(), ()> {}
+impl Relate for Result<(), ()> {
+    fn elab(e: &Value, _task: Option<&str>) -> Self {
+        e.unwrap_result().map(drop).map_err(drop)
+    }
+}
 impl<T0: Relate + ValueTyped> Relate for (T0,) {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
+        let items: Vec<_> = e.unwrap_tuple().collect();
+        if items.len() != 1usize {
+            __fail(format!("expected {} items, the trace has {}", 1usize, items.len()));
+        }
+        (T0::elab(&items[0usize], task),)
+    }
     const HAS: bool = false || T0::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -944,13 +1112,20 @@ impl<T0: Relate + ValueTyped> Relate for (T0,) {
             1usize,
             |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
         );
-        let vals = vec![self.0.relate(s, __item(& items, 0usize))];
+        let vals = vec![self.0.relate(s, task, __item(& items, 0usize))];
         Value::make_tuple(&Self::value_type(), vals).unwrap()
     }
 }
 impl<T0: Relate + ValueTyped, T1: Relate + ValueTyped> Relate for (T0, T1) {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
+        let items: Vec<_> = e.unwrap_tuple().collect();
+        if items.len() != 2usize {
+            __fail(format!("expected {} items, the trace has {}", 2usize, items.len()));
+        }
+        (T0::elab(&items[0usize], task), T1::elab(&items[1usize], task))
+    }
     const HAS: bool = false || T0::HAS || T1::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -960,16 +1135,27 @@ impl<T0: Relate + ValueTyped, T1: Relate + ValueTyped> Relate for (T0, T1) {
             |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
         );
         let vals = vec![
-            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
-            1usize))
+            self.0.relate(s, task, __item(& items, 0usize)), self.1.relate(s, task,
+            __item(& items, 1usize))
         ];
         Value::make_tuple(&Self::value_type(), vals).unwrap()
     }
 }
 impl<T0: Relate + ValueTyped, T1: Relate + ValueTyped, T2: Relate + ValueTyped> Relate
 for (T0, T1, T2) {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
+        let items: Vec<_> = e.unwrap_tuple().collect();
+        if items.len() != 3usize {
+            __fail(format!("expected {} items, the trace has {}", 3usize, items.len()));
+        }
+        (
+            T0::elab(&items[0usize], task),
+            T1::elab(&items[1usize], task),
+            T2::elab(&items[2usize], task),
+        )
+    }
     const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -979,8 +1165,8 @@ for (T0, T1, T2) {
             |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
         );
         let vals = vec![
-            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
-            1usize)), self.2.relate(s, __item(& items, 2usize))
+            self.0.relate(s, task, __item(& items, 0usize)), self.1.relate(s, task,
+            __item(& items, 1usize)), self.2.relate(s, task, __item(& items, 2usize))
         ];
         Value::make_tuple(&Self::value_type(), vals).unwrap()
     }
@@ -991,8 +1177,20 @@ impl<
     T2: Relate + ValueTyped,
     T3: Relate + ValueTyped,
 > Relate for (T0, T1, T2, T3) {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
+        let items: Vec<_> = e.unwrap_tuple().collect();
+        if items.len() != 4usize {
+            __fail(format!("expected {} items, the trace has {}", 4usize, items.len()));
+        }
+        (
+            T0::elab(&items[0usize], task),
+            T1::elab(&items[1usize], task),
+            T2::elab(&items[2usize], task),
+            T3::elab(&items[3usize], task),
+        )
+    }
     const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS || T3::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -1002,9 +1200,9 @@ impl<
             |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
         );
         let vals = vec![
-            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
-            1usize)), self.2.relate(s, __item(& items, 2usize)), self.3.relate(s,
-            __item(& items, 3usize))
+            self.0.relate(s, task, __item(& items, 0usize)), self.1.relate(s, task,
+            __item(& items, 1usize)), self.2.relate(s, task, __item(& items, 2usize)),
+            self.3.relate(s, task, __item(& items, 3usize))
         ];
         Value::make_tuple(&Self::value_type(), vals).unwrap()
     }
@@ -1016,8 +1214,21 @@ impl<
     T3: Relate + ValueTyped,
     T4: Relate + ValueTyped,
 > Relate for (T0, T1, T2, T3, T4) {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
+        let items: Vec<_> = e.unwrap_tuple().collect();
+        if items.len() != 5usize {
+            __fail(format!("expected {} items, the trace has {}", 5usize, items.len()));
+        }
+        (
+            T0::elab(&items[0usize], task),
+            T1::elab(&items[1usize], task),
+            T2::elab(&items[2usize], task),
+            T3::elab(&items[3usize], task),
+            T4::elab(&items[4usize], task),
+        )
+    }
     const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS || T3::HAS || T4::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -1027,9 +1238,10 @@ impl<
             |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
         );
         let vals = vec![
-            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
-            1usize)), self.2.relate(s, __item(& items, 2usize)), self.3.relate(s,
-            __item(& items, 3usize)), self.4.relate(s, __item(& items, 4usize))
+            self.0.relate(s, task, __item(& items, 0usize)), self.1.relate(s, task,
+            __item(& items, 1usize)), self.2.relate(s, task, __item(& items, 2usize)),
+            self.3.relate(s, task, __item(& items, 3usize)), self.4.relate(s, task,
+            __item(& items, 4usize))
         ];
         Value::make_tuple(&Self::value_type(), vals).unwrap()
     }
@@ -1042,9 +1254,23 @@ impl<
     T4: Relate + ValueTyped,
     T5: Relate + ValueTyped,
 > Relate for (T0, T1, T2, T3, T4, T5) {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
+        let items: Vec<_> = e.unwrap_tuple().collect();
+        if items.len() != 6usize {
+            __fail(format!("expected {} items, the trace has {}", 6usize, items.len()));
+        }
+        (
+            T0::elab(&items[0usize], task),
+            T1::elab(&items[1usize], task),
+            T2::elab(&items[2usize], task),
+            T3::elab(&items[3usize], task),
+            T4::elab(&items[4usize], task),
+            T5::elab(&items[5usize], task),
+        )
+    }
     const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS || T3::HAS || T4::HAS
         || T5::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -1054,10 +1280,10 @@ impl<
             |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
         );
         let vals = vec![
-            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
-            1usize)), self.2.relate(s, __item(& items, 2usize)), self.3.relate(s,
-            __item(& items, 3usize)), self.4.relate(s, __item(& items, 4usize)), self.5
-            .relate(s, __item(& items, 5usize))
+            self.0.relate(s, task, __item(& items, 0usize)), self.1.relate(s, task,
+            __item(& items, 1usize)), self.2.relate(s, task, __item(& items, 2usize)),
+            self.3.relate(s, task, __item(& items, 3usize)), self.4.relate(s, task,
+            __item(& items, 4usize)), self.5.relate(s, task, __item(& items, 5usize))
         ];
         Value::make_tuple(&Self::value_type(), vals).unwrap()
     }
@@ -1071,9 +1297,24 @@ impl<
     T5: Relate + ValueTyped,
     T6: Relate + ValueTyped,
 > Relate for (T0, T1, T2, T3, T4, T5, T6) {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
+        let items: Vec<_> = e.unwrap_tuple().collect();
+        if items.len() != 7usize {
+            __fail(format!("expected {} items, the trace has {}", 7usize, items.len()));
+        }
+        (
+            T0::elab(&items[0usize], task),
+            T1::elab(&items[1usize], task),
+            T2::elab(&items[2usize], task),
+            T3::elab(&items[3usize], task),
+            T4::elab(&items[4usize], task),
+            T5::elab(&items[5usize], task),
+            T6::elab(&items[6usize], task),
+        )
+    }
     const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS || T3::HAS || T4::HAS
         || T5::HAS || T6::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -1083,11 +1324,11 @@ impl<
             |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
         );
         let vals = vec![
-            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
-            1usize)), self.2.relate(s, __item(& items, 2usize)), self.3.relate(s,
-            __item(& items, 3usize)), self.4.relate(s, __item(& items, 4usize)), self.5
-            .relate(s, __item(& items, 5usize)), self.6.relate(s, __item(& items,
-            6usize))
+            self.0.relate(s, task, __item(& items, 0usize)), self.1.relate(s, task,
+            __item(& items, 1usize)), self.2.relate(s, task, __item(& items, 2usize)),
+            self.3.relate(s, task, __item(& items, 3usize)), self.4.relate(s, task,
+            __item(& items, 4usize)), self.5.relate(s, task, __item(& items, 5usize)),
+            self.6.relate(s, task, __item(& items, 6usize))
         ];
         Value::make_tuple(&Self::value_type(), vals).unwrap()
     }
@@ -1102,9 +1343,25 @@ impl<
     T6: Relate + ValueTyped,
     T7: Relate + ValueTyped,
 > Relate for (T0, T1, T2, T3, T4, T5, T6, T7) {
+    fn elab(e: &Value, task: Option<&str>) -> Self {
+        let items: Vec<_> = e.unwrap_tuple().collect();
+        if items.len() != 8usize {
+            __fail(format!("expected {} items, the trace has {}", 8usize, items.len()));
+        }
+        (
+            T0::elab(&items[0usize], task),
+            T1::elab(&items[1usize], task),
+            T2::elab(&items[2usize], task),
+            T3::elab(&items[3usize], task),
+            T4::elab(&items[4usize], task),
+            T5::elab(&items[5usize], task),
+            T6::elab(&items[6usize], task),
+            T7::elab(&items[7usize], task),
+        )
+    }
     const HAS: bool = false || T0::HAS || T1::HAS || T2::HAS || T3::HAS || T4::HAS
         || T5::HAS || T6::HAS || T7::HAS;
-    fn relate(&self, s: Sender, e: Option<&Value>) -> Value {
+    fn relate(&self, s: Sender, task: Option<&str>, e: Option<&Value>) -> Value {
         if !Self::HAS {
             return __leaf(self.to_value(), e);
         }
@@ -1114,11 +1371,12 @@ impl<
             |e| e.unwrap_tuple().map(|v| v.into_owned()).collect(),
         );
         let vals = vec![
-            self.0.relate(s, __item(& items, 0usize)), self.1.relate(s, __item(& items,
-            1usize)), self.2.relate(s, __item(& items, 2usize)), self.3.relate(s,
-            __item(& items, 3usize)), self.4.relate(s, __item(& items, 4usize)), self.5
-            .relate(s, __item(& items, 5usize)), self.6.relate(s, __item(& items,
-            6usize)), self.7.relate(s, __item(& items, 7usize))
+            self.0.relate(s, task, __item(& items, 0usize)), self.1.relate(s, task,
+            __item(& items, 1usize)), self.2.relate(s, task, __item(& items, 2usize)),
+            self.3.relate(s, task, __item(& items, 3usize)), self.4.relate(s, task,
+            __item(& items, 4usize)), self.5.relate(s, task, __item(& items, 5usize)),
+            self.6.relate(s, task, __item(& items, 6usize)), self.7.relate(s, task,
+            __item(& items, 7usize))
         ];
         Value::make_tuple(&Self::value_type(), vals).unwrap()
     }
