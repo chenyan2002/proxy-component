@@ -1,0 +1,16 @@
+1 [] #task-12: test:p3/api.abort(11)
+2 [1] #task-12: #subtask-15 = test:p3/host.get(111)
+3 [2] #task-12: subtask.cancel #subtask-15 start
+4 [3] #task-12: subtask.cancel #subtask-15 -> cancelled before returned
+5 [1 4] #task-12: task.return
+6 [5] #task-12: -> CallbackCode::Exit
+7 [5] host #task-12: 4
+8 [6] #task-13: test:p3/api.late(13)
+9 [8] #task-13: #subtask-16 = test:p3/host.get(113)
+10 [9] #task-13: thread.yield start
+11 [10] #task-13: thread.yield
+12 [11] #task-13: subtask.cancel #subtask-16 start
+13 [12] #task-13: subtask.cancel #subtask-16 -> 1130
+14 [8 13] #task-13: task.return
+15 [14] #task-13: -> CallbackCode::Exit
+16 [14] host #task-13: 1130

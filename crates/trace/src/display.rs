@@ -93,25 +93,29 @@ impl fmt::Display for Event {
             }
             // A callback with no event: the task runs again after it yielded.
             Event::Callback(None) => f.write_str("resume"),
+            Event::TaskReturn => f.write_str("task.return"),
+            Event::ThreadYieldStart => f.write_str("thread.yield start"),
             Event::ThreadYield => f.write_str("thread.yield"),
             Event::CallbackCode(code) => write!(f, "-> {code:?}"),
             // A stream's copy has its length, a future's none.
-            Event::Read(copy) | Event::Write(copy) => {
-                let kind = if copy.len.is_some() {
-                    "stream"
-                } else {
-                    "future"
-                };
-                let op = if matches!(self, Event::Read(_)) {
+            Event::ReadStart(GuestCopyStart { end, len })
+            | Event::WriteStart(GuestCopyStart { end, len })
+            | Event::Read(GuestCopy { end, len, .. })
+            | Event::Write(GuestCopy { end, len, .. }) => {
+                let kind = if len.is_some() { "stream" } else { "future" };
+                let op = if matches!(self, Event::ReadStart(_) | Event::Read(_)) {
                     "read"
                 } else {
                     "write"
                 };
-                write!(f, "{kind}.{op} {}", copy.end)?;
-                if let Some(len) = copy.len {
+                write!(f, "{kind}.{op} {end}")?;
+                if let Some(len) = len {
                     write!(f, " {len}")?;
                 }
-                outcome(f, &copy.result)
+                match self {
+                    Event::Read(copy) | Event::Write(copy) => outcome(f, &copy.result),
+                    _ => f.write_str(" start"),
+                }
             }
             Event::CancelRead(GuestCancel { end, result })
             | Event::CancelWrite(GuestCancel { end, result }) => {
@@ -122,6 +126,7 @@ impl fmt::Display for Event {
                 write!(f, "{op} {end}")?;
                 outcome(f, result)
             }
+            Event::SubtaskCancelStart(subtask) => write!(f, "subtask.cancel {subtask} start"),
             Event::SubtaskCancel(SubtaskCancel { subtask, result }) => {
                 write!(f, "subtask.cancel {subtask} -> ")?;
                 match result {

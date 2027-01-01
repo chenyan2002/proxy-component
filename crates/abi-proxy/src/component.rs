@@ -39,6 +39,9 @@ mod bindings {
 struct Recorder;
 
 impl Context for Recorder {
+    fn take_effects(&mut self) -> Vec<trace::Effect> {
+        bindings::proxy::recorder::record::take_effects()
+    }
     fn open(
         &mut self,
         kind: Kind,

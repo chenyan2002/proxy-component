@@ -10,7 +10,7 @@ pub(crate) struct Row {
     pub before: bool,
     pub after: bool,
     pub event: bool,
-    /// Pass the first three core parameters. Lifts and lowerings carry typed values instead,
+    /// Pass the first three core parameters. Lifts, lowerings and task returns carry values
     /// which the proxy sees through WIT.
     pub params: bool,
 }
@@ -65,6 +65,12 @@ pub(crate) fn row(site: &Site) -> Result<Option<Row>> {
         (_, Op::Lower { .. }) if site.async_type => Row {
             params: false,
             ..AROUND
+        },
+        // The caller can observe the result as soon as task.return runs.
+        // Keep its typed arguments on the original call alone.
+        (_, Op::TaskReturn { .. }) => Row {
+            params: false,
+            ..BEFORE
         },
         (_, Op::WaitableSetNew | Op::WaitableJoin | Op::WaitableSetDrop | Op::SubtaskDrop) => Row {
             after: true,
@@ -121,6 +127,7 @@ pub(crate) fn name(site: &Site) -> &'static str {
         (_, Op::Lower { options, .. }) if is_async(options) => "lower",
         // Only a synchronous call of an async function is hooked.
         (_, Op::Lower { .. }) => "lower-sync",
+        (_, Op::TaskReturn { .. }) => "task.return",
         (_, Op::SubtaskDrop) => "subtask.drop",
         (_, Op::WaitableSetNew) => "waitable-set.new",
         (_, Op::WaitableJoin) => "waitable.join",
@@ -138,9 +145,13 @@ pub(crate) fn name(site: &Site) -> &'static str {
         (_, Op::ThreadSuspendThenPromote) => "thread.suspend-then-promote",
         (_, Op::ThreadYieldThenPromote) => "thread.yield-then-promote",
         (_, Op::ThreadNewIndirect { .. }) => "thread.new-indirect",
+        (_, Op::StreamRead { options, .. }) if !is_async(options) => "stream.read-sync",
         (_, Op::StreamRead { .. }) => "stream.read",
+        (_, Op::StreamWrite { options, .. }) if !is_async(options) => "stream.write-sync",
         (_, Op::StreamWrite { .. }) => "stream.write",
+        (_, Op::FutureRead { options, .. }) if !is_async(options) => "future.read-sync",
         (_, Op::FutureRead { .. }) => "future.read",
+        (_, Op::FutureWrite { options, .. }) if !is_async(options) => "future.write-sync",
         (_, Op::FutureWrite { .. }) => "future.write",
         (_, Op::StreamCancelRead { .. }) => "stream.cancel-read",
         (_, Op::StreamCancelWrite { .. }) => "stream.cancel-write",

@@ -78,6 +78,7 @@ pub fn run(args: RunArgs) -> anyhow::Result<()> {
         // stackful exports: the same features as the Makefile's `WASMTIME_FLAGS`.
         .wasm_component_model_async(true)
         .wasm_component_model_async_stackful(true)
+        .wasm_component_model_more_async_builtins(true)
         // Instrumented guests read thread.index to name the task of each hook.
         .wasm_component_model_threading(true)
         //.debug_info(true)

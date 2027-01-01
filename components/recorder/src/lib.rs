@@ -33,6 +33,10 @@ fn cursor<R>(f: impl FnOnce(&mut Cursor) -> R) -> R {
 
 /// A record's trace, from the runtime in the imports proxy (crates/abi-proxy).
 impl wr::Guest for Component {
+    fn take_effects() -> Vec<trace::Effect> {
+        gamma::with(gamma::Gamma::take_effects)
+    }
+
     fn write(line: Line) {
         emit(&line);
     }

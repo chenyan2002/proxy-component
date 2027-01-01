@@ -1,46 +1,20 @@
 use crate::*;
-use std::collections::HashMap;
 
-/// A replay's position in its trace, a DAG over its lines (`docs/p3-thin-abi.md`, "The trace as
-/// a DAG"). Two lines are ordered if they name a common object, in file order:
-/// - the guest's lines are one chain;
-/// - a host's lines are the chain of their object, with the other lines that name it in
-///   `with`: the guest's lines that meet an end, and an `ExportRet` that hands the host one.
-///
-/// So a line's predecessors are the last earlier line of each chain it is in. A host's drop of
-/// a guest resource also follows every `ExportRet` before it, one of which gave the host the
-/// resource. A replay consumes the lines out of file order, each once its predecessors are
-/// consumed.
+/// A replay consumes lines in any order allowed by [`predecessors`].
 pub struct Cursor {
     lines: Vec<Line>,
     /// Each line's predecessors.
-    pub(crate) preds: Vec<Vec<usize>>,
+    preds: Vec<Vec<usize>>,
     consumed: Vec<bool>,
+    // Skip the consumed prefix even when later lines ran out of order.
+    front: usize,
 }
 
-/// A chain of the DAG.
-#[derive(PartialEq, Eq, Hash)]
-enum Chain<'a> {
-    Guest,
-    Object(&'a str),
-}
-
-/// The chains `line` is in.
-fn chains(line: &Line) -> Vec<Chain<'_>> {
-    let own = match &line.side {
-        Side::Host(object) => Chain::Object(object),
-        Side::Guest(_) => Chain::Guest,
-    };
-    std::iter::once(own)
-        .chain(line.with.iter().map(|end| Chain::Object(end)))
-        .collect()
-}
-
-/// A line without its times, which no replay reproduces, and without its `with`, which the
-/// record computed and a replay takes from the trace.
+/// Replay takes pair candidates and typed effects from the record. It checks
+/// the actual values against Γ as they cross.
 fn untimed(line: &Line) -> Line {
     Line {
-        with: vec![],
+        effects: vec![],
         at: None,
         overhead: None,
         called_at: None,
@@ -52,33 +26,7 @@ fn untimed(line: &Line) -> Line {
 /// A host's line that the replay does on the end's mock: any but an `ExportRet`, which the
 /// exports proxy reports when it sees the return.
 fn is_end_line(line: &Line) -> bool {
-    matches!(line.side, Side::Host(_)) && !matches!(line.event, Event::ExportRet(_))
-}
-
-/// Direct predecessors of each observation, indexed from zero. This is the
-/// same graph used by the replay cursor. Callers can inspect it without
-/// cloning the observations or creating a replay.
-pub fn predecessors(lines: &[Line]) -> Vec<Vec<usize>> {
-    let mut last: HashMap<Chain, usize> = HashMap::new();
-    let mut returns = vec![];
-    let mut preds = Vec::with_capacity(lines.len());
-    for (i, line) in lines.iter().enumerate() {
-        let mut p: Vec<usize> = vec![];
-        for chain in chains(line) {
-            if let Some(j) = last.insert(chain, i)
-                && !p.contains(&j)
-            {
-                p.push(j);
-            }
-        }
-        match line.event {
-            Event::ExportRet(_) => returns.push(i),
-            Event::HostDrop(_) => p.extend(&returns),
-            _ => {}
-        }
-        preds.push(p);
-    }
-    preds
+    line.host_object().is_some() && line.event.host_end().is_some()
 }
 
 impl Cursor {
@@ -89,12 +37,27 @@ impl Cursor {
             lines,
             preds,
             consumed,
+            front: 0,
         }
+    }
+
+    /// The earliest outstanding line in file order and its original zero-based index.
+    pub fn first_unconsumed(&self) -> Option<(usize, &Line)> {
+        self.lines.get(self.front).map(|line| (self.front, line))
+    }
+
+    /// Outstanding lines in file order, retaining their original zero-based indices.
+    pub fn unconsumed(&self) -> impl Iterator<Item = (usize, &Line)> {
+        self.lines
+            .iter()
+            .enumerate()
+            .skip(self.front)
+            .filter(|(i, _)| !self.consumed[*i])
     }
 
     /// The first line left that `f` takes.
     fn first(&self, f: impl Fn(&Line) -> bool) -> Option<usize> {
-        (0..self.lines.len()).find(|&i| !self.consumed[i] && f(&self.lines[i]))
+        self.unconsumed().find(|(_, line)| f(line)).map(|(i, _)| i)
     }
 
     /// The index of the guest's next line.
@@ -108,10 +71,11 @@ impl Cursor {
     }
 
     /// The next line on a guest thread or a host object. The object's chain
-    /// includes guest observations that meet it through `with`.
+    /// includes guest observations and handoffs on the pair.
     pub fn next_of(&self, side: &Side) -> Option<&Line> {
         self.first(|line| {
-            line.side == *side || matches!(side, Side::Host(end) if line.with.contains(end))
+            line.side == *side
+                || matches!(side, Side::Host(end) if line.pairs().any(|pair| pair == end))
         })
         .map(|i| &self.lines[i])
     }
@@ -121,29 +85,27 @@ impl Cursor {
     /// to the same prerequisites. For `ExportRet`, wait for the exports proxy
     /// to report the return that hands over a resource or an end.
     pub fn pending(&self) -> Option<&Line> {
-        self.pending_index().map(|i| &self.lines[i])
-    }
-
-    fn pending_index(&self) -> Option<usize> {
         // A final read or drop can still depend on the return that creates its mock.
         let head = self.head().or_else(|| self.first(is_end_line))?;
-        // A consumed line's ancestors are all consumed, so the search stops at one.
-        let mut seen = vec![false; self.lines.len()];
-        let mut stack = vec![head];
+        // Every earlier guest line is consumed. Any outstanding ancestor
+        // is therefore a host line, and a consumed one ends the search on its path.
         let mut found = is_end_line(&self.lines[head]).then_some(head);
+        if self.preds[head].iter().all(|&j| self.consumed[j]) {
+            return found.map(|i| &self.lines[i]);
+        }
+        let mut seen = vec![false; head];
+        let mut stack = vec![head];
         while let Some(i) = stack.pop() {
             for &j in &self.preds[i] {
                 if self.consumed[j] || seen[j] {
                     continue;
                 }
                 seen[j] = true;
-                if matches!(self.lines[j].side, Side::Host(_)) {
-                    found = Some(found.map_or(j, |f| f.min(j)));
-                }
+                found = Some(found.map_or(j, |f| f.min(j)));
                 stack.push(j);
             }
         }
-        found
+        found.map(|i| &self.lines[i])
     }
 
     /// Checks a line the run would write against the trace, and consumes the trace's: the next
@@ -175,16 +137,16 @@ impl Cursor {
             ));
         }
         self.consumed[i] = true;
+        while self.consumed.get(self.front) == Some(&true) {
+            self.front += 1;
+        }
         Ok(())
     }
 
     /// Ends a replay: the run must have reached the end of the trace.
     pub fn finish(&self) -> Result<(), String> {
-        match self.first(|_| true) {
-            Some(i) => Err(format!(
-                "the run ended before the trace's {}",
-                json(&self.lines[i])
-            )),
+        match self.first_unconsumed() {
+            Some((_, line)) => Err(format!("the run ended before the trace's {}", json(line))),
             None => Ok(()),
         }
     }
@@ -193,6 +155,23 @@ impl Cursor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_unconsumed_skips_independent_lines_already_consumed() {
+        let a = Line::host("#a", Event::HostReadableDrop);
+        let b = Line::host("#b", Event::HostReadableDrop);
+        let c = Line::host("#c", Event::HostReadableDrop);
+        let mut cursor = Cursor::new(vec![a.clone(), b.clone(), c.clone()]);
+        cursor.push(&b).unwrap();
+        assert!(cursor.push(&b).is_err());
+        assert_eq!(cursor.first_unconsumed(), Some((0, &a)));
+        assert_eq!(cursor.unconsumed().collect::<Vec<_>>(), [(0, &a), (2, &c)]);
+        cursor.push(&a).unwrap();
+        assert_eq!(cursor.first_unconsumed(), Some((2, &c)));
+        cursor.push(&c).unwrap();
+        assert_eq!(cursor.first_unconsumed(), None);
+        cursor.finish().unwrap();
+    }
 
     #[test]
     fn drops_distinguish_the_ends_on_one_chain() {
@@ -207,12 +186,38 @@ mod tests {
         cursor.finish().unwrap();
     }
 
+    #[test]
+    fn collection_follows_resolution_but_can_precede_later_guest_work() {
+        let lines = parse(
+            r##"{"side":{"Guest":"#a"},"Export":{"method":"a","args":[]}}
+{"side":{"Guest":"#b"},"Export":{"method":"b","args":[]}}
+{"side":{"Guest":"#a"},"TaskReturn":null}
+{"side":{"Guest":"#a"},"ThreadYield":null}
+{"side":{"Host":"#a"},"ExportRet":{"ret":null}}
+{"side":{"Host":"#b"},"ExportRet":{"ret":null}}
+{"side":{"Guest":"#a"},"CallbackCode":"Exit"}
+"##,
+        );
+        let mut cursor = Cursor::new(lines.clone());
+        // The synchronous invocation alone enables b's collection.
+        cursor.push(&lines[0]).unwrap();
+        assert!(cursor.push(&lines[5]).is_err());
+        cursor.push(&lines[1]).unwrap();
+        cursor.push(&lines[5]).unwrap();
+        // a needs its explicit return, but can still be running.
+        assert!(cursor.push(&lines[4]).unwrap_err().contains("before it"));
+        for i in [2, 4, 3, 6] {
+            cursor.push(&lines[i]).unwrap();
+        }
+        cursor.finish().unwrap();
+    }
+
     /// A task that writes a stream and a future the host reads, and gets their events at two
     /// waits. The record ran the host's lines on `#future-1` before the first wait, so both
     /// events were pending there.
     const TRACE: &str = r##"{"side":{"Guest":"#task-1"},"Export":{"method":"m.run","args":[]}}
-{"side":{"Guest":"#task-1"},"with":["#stream-1"],"Write":{"end":"@0:5","len":33,"result":"Blocked"}}
-{"side":{"Guest":"#task-1"},"with":["#future-1"],"Write":{"end":"@0:7","len":null,"result":"Blocked"}}
+{"side":{"Guest":"#task-1"},"effects":[{"Readable":"#stream-1"}],"Write":{"end":"@0:5","len":33,"result":"Blocked"}}
+{"side":{"Guest":"#task-1"},"effects":[{"Readable":"#future-1"}],"Write":{"end":"@0:7","len":null,"result":"Blocked"}}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Yield"}
 {"side":{"Host":"#task-1"},"ExportRet":{"ret":"ok"}}
 {"side":{"Host":"#stream-1"},"HostRead":{"capacity":64}}
@@ -223,11 +228,11 @@ mod tests {
 {"side":{"Host":"#future-1"},"HostReadableDrop":null}
 {"side":{"Guest":"#task-1"},"Callback":null}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Wait"}
-{"side":{"Guest":"#task-1"},"with":["#stream-1"],"Callback":{"source":"@0:5","event":{"StreamWrite":{"count":33,"result":"Completed"}}}}
+{"side":{"Guest":"#task-1"},"effects":[{"Readable":"#stream-1"}],"Callback":{"source":"@0:5","event":{"StreamWrite":{"count":33,"result":"Completed"}}}}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Wait"}
 {"side":{"Host":"#stream-1"},"HostDone":{"count":0,"items":"[]","result":"Dropped"}}
 {"side":{"Host":"#stream-1"},"HostReadableDrop":null}
-{"side":{"Guest":"#task-1"},"with":["#future-1"],"Callback":{"source":"@0:7","event":{"FutureWrite":"Completed"}}}
+{"side":{"Guest":"#task-1"},"effects":[{"Readable":"#future-1"}],"Callback":{"source":"@0:7","event":{"FutureWrite":"Completed"}}}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Exit"}
 "##;
 
@@ -326,11 +331,50 @@ mod tests {
     }
 
     #[test]
+    fn a_drop_waits_for_both_borrows_in_either_return_order() {
+        let lines = parse(
+            r##"{"side":{"Host":"#t"},"effects":[{"Bind":"#x"}],"ExportRet":{"ret":"#x"}}
+{"side":{"Guest":"#u"},"effects":[{"Borrow":"#x"}],"Export":{"method":"a","args":["#borrow-x"]}}
+{"side":{"Guest":"#v"},"effects":[{"Borrow":"#x"}],"Export":{"method":"b","args":["#borrow-x"]}}
+{"side":{"Host":"#u"},"ExportRet":{"ret":null}}
+{"side":{"Host":"#v"},"ExportRet":{"ret":null}}
+{"side":{"Guest":"#w"},"HostDrop":"#x"}
+"##,
+        );
+        let mut cursor = Cursor::new(lines.clone());
+        for i in [0, 1, 2, 4] {
+            cursor.push(&lines[i]).unwrap();
+        }
+        assert_eq!(cursor.pending(), Some(&lines[3]));
+        cursor.push(&lines[3]).unwrap();
+        cursor.push(&lines[5]).unwrap();
+        cursor.finish().unwrap();
+    }
+
+    #[test]
+    fn a_drop_only_waits_for_the_resource_it_uses() {
+        let lines = parse(
+            r##"{"side":{"Guest":"#t"},"Export":{"method":"a","args":[]}}
+{"side":{"Guest":"#u"},"Export":{"method":"b","args":[]}}
+{"side":{"Host":"#t"},"effects":[{"Bind":"#x"}],"ExportRet":{"ret":"#x"}}
+{"side":{"Host":"#u"},"effects":[{"Bind":"#y"}],"ExportRet":{"ret":"#y"}}
+{"side":{"Guest":"#v"},"HostDrop":"#x"}
+"##,
+        );
+        assert_eq!(predecessors(&lines)[4], [1, 2]);
+        let mut cursor = Cursor::new(lines.clone());
+        for i in [0, 1, 2, 4, 3] {
+            cursor.push(&lines[i]).unwrap();
+        }
+        cursor.finish().unwrap();
+    }
+
+    #[test]
     fn a_host_drop_waits_for_the_return_before_it() {
         let lines = parse(
             r##"{"side":{"Guest":"#task-1"},"Export":{"method":"m.make","args":[]}}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Exit"}
-{"side":{"Host":"#task-1"},"ExportRet":{"ret":"#x-1"}}
+{"side":{"Host":"#task-1"},"effects":[{"Bind":"#x-1"}],"ExportRet":{"ret":"#x-1"}}
 {"side":{"Guest":"#task-2"},"HostDrop":"#x-1"}
 "##,
         );
@@ -353,9 +397,9 @@ mod tests {
         let lines = parse(
             r##"{"side":{"Guest":"#task-1"},"Export":{"method":"m.produce","args":[]}}
 {"side":{"Guest":"#task-1"},"Write":{"end":"@0:2","len":6,"result":"Blocked"}}
-{"side":{"Host":"#task-1"},"with":["#stream-1"],"ExportRet":{"ret":"#stream-1"}}
+{"side":{"Host":"#task-1"},"effects":[{"Readable":"#stream-1"}],"ExportRet":{"ret":"#stream-1"}}
 {"side":{"Host":"#stream-1"},"HostRead":{"capacity":64}}
-{"side":{"Guest":"#task-1"},"with":["#stream-1"],"WaitableSetWaitRet":{"source":"@0:2","event":{"StreamWrite":{"count":6,"result":"Completed"}}}}
+{"side":{"Guest":"#task-1"},"effects":[{"Readable":"#stream-1"}],"WaitableSetWaitRet":{"source":"@0:2","event":{"StreamWrite":{"count":6,"result":"Completed"}}}}
 "##,
         );
         let mut cursor = Cursor::new(lines.clone());
@@ -377,7 +421,7 @@ mod tests {
         let lines = parse(
             r##"{"side":{"Guest":"#task-1"},"Export":{"method":"m.open","args":[]}}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Exit"}
-{"side":{"Host":"#task-1"},"with":["#stream-1"],"ExportRet":{"ret":"#stream-1"}}
+{"side":{"Host":"#task-1"},"effects":[{"Readable":"#stream-1"}],"ExportRet":{"ret":"#stream-1"}}
 {"side":{"Host":"#stream-1"},"HostRead":{"capacity":0}}
 {"side":{"Host":"#stream-1"},"HostDone":{"count":0,"items":"[]","result":"Dropped"}}
 {"side":{"Host":"#stream-1"},"HostReadableDrop":null}

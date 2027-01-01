@@ -95,7 +95,7 @@ where
             .map(|i| unsafe { lift(src, self.read.at(i)) })
             .collect();
         let sender = self.side.sender();
-        self.values = values(&items, sender);
+        self.values = self.side.values(&items);
         if self.side.from_guest {
             let items = Some(wave::<T>(&self.values));
             self.side.note(|end| Note::Done {

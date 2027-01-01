@@ -11,13 +11,18 @@
 
 use serde::{Deserialize, Serialize};
 
-/// A replay's cursor: only the recorder, which holds the trace, needs it. A crate that only
-/// passes lines around, like the proxy runtime, leaves it out.
+// The runtime that only passes lines around needs neither analysis nor replay.
+#[cfg(feature = "logic")]
+mod analysis;
 #[cfg(feature = "logic")]
 mod cursor;
 mod display;
+mod semantics;
 #[cfg(feature = "logic")]
-pub use cursor::{Cursor, predecessors};
+pub use analysis::{Dependencies, analyze, predecessors};
+#[cfg(feature = "logic")]
+pub use cursor::Cursor;
+pub use semantics::End;
 #[cfg(all(test, feature = "logic"))]
 mod samples;
 
@@ -28,10 +33,10 @@ mod samples;
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct Line {
     pub side: Side,
-    /// The streams and futures whose host's end the line meets, e.g. `#stream-1`: what a
-    /// guest's handle can be. Left out when empty.
+    /// Typed handoffs, or candidate host ends on a guest operation with a
+    /// raw handle. See [`Line::pairs`] for ordering and [`Line::pair_end`] for identity.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub with: Vec<String>,
+    pub effects: Vec<Effect>,
     /// Logical waitable set, independent of handle allocation and reuse.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub set: Option<String>,
@@ -73,9 +78,9 @@ pub mod types {
     pub use crate::bindings::proxy::recorder::types::*;
 }
 pub use types::{
-    Call, CallbackCode, CancelReturn, CopyResult, CopyReturn, Event, ExportCall, ExportRet,
-    GuestCancel, GuestCopy, HostDone, HostRead, HostWrite, Ready, Ret, Returned, Side, StreamCopy,
-    SubtaskCancel, WaitableEvent,
+    Call, CallbackCode, CancelReturn, CopyResult, CopyReturn, Effect, Event, ExportCall, ExportRet,
+    GuestCancel, GuestCopy, GuestCopyStart, HostDone, HostRead, HostWrite, Ready, Ret, Returned,
+    Side, StreamCopy, SubtaskCancel, WaitableEvent,
 };
 
 impl Event {
@@ -96,7 +101,7 @@ impl Line {
     pub fn guest(thread: impl Into<String>, event: Event) -> Self {
         Line {
             side: Side::Guest(thread.into()),
-            with: vec![],
+            effects: vec![],
             set: None,
             event,
             at: None,
@@ -110,7 +115,7 @@ impl Line {
     pub fn host(object: impl Into<String>, event: Event) -> Self {
         Line {
             side: Side::Host(object.into()),
-            with: vec![],
+            effects: vec![],
             set: None,
             event,
             at: None,
@@ -179,7 +184,7 @@ mod tests {
 {"side":{"Host":"#stream-2"},"HostRead":{"capacity":64}}
 {"side":{"Host":"#stream-2"},"HostDone":{"count":2,"items":"[1, 2]","result":"Dropped"}}
 {"side":{"Host":"#stream-2"},"HostReadableDrop":null}
-{"side":{"Guest":"#task-1"},"with":["#stream-1","#stream-3"],"Read":{"end":"@0:3","len":64,"result":"Blocked"}}
+{"side":{"Guest":"#task-1"},"effects":[{"Writable":"#stream-1"},{"Writable":"#stream-3"}],"Read":{"end":"@0:3","len":64,"result":"Blocked"}}
 {"side":{"Guest":"#task-1"},"Write":{"end":"@0:4","len":null,"result":{"Copied":{"count":0,"result":"Completed"}}}}
 {"side":{"Guest":"#task-1"},"CancelRead":{"end":"@0:3","result":{"Copied":{"count":2,"result":"Cancelled"}}}}
 {"side":{"Guest":"#task-1"},"SubtaskCancel":{"subtask":"#subtask-3","result":"Blocked"}}
@@ -203,8 +208,14 @@ mod tests {
             })
         );
         assert_eq!(lines[5].side, Side::Guest("#thread-1".into()));
-        assert_eq!(lines[17].with, ["#stream-1", "#stream-3"]);
-        assert!(lines[15].with.is_empty());
+        assert_eq!(
+            lines[17].effects,
+            [
+                Effect::Writable("#stream-1".into()),
+                Effect::Writable("#stream-3".into())
+            ]
+        );
+        assert!(lines[15].effects.is_empty());
         assert_eq!(print(&lines), text);
     }
 

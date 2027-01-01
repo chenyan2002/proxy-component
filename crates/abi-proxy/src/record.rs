@@ -2,8 +2,8 @@
 use crate::label::{self, Label as _, Subtask, Task};
 use crate::{Context, Error, Mode, Op, Runtime, State, Times, fail};
 use gamma::{EndKind, Kind};
-use std::collections::{HashSet, VecDeque};
-use trace::{Event, Line, Side};
+use std::collections::{HashMap, HashSet, VecDeque};
+use trace::{Effect, Event, Line, Side};
 
 /// The trace a record writes.
 pub trait Writer {
@@ -15,9 +15,8 @@ pub struct Record<W: Writer> {
     trace: W,
     /// The tasks the exports proxy has opened, until it calls their exports.
     opened: HashSet<Task>,
-    /// The streams and futures the exports proxy hands the host in the result it relates now,
-    /// until its `ExportRet`, whose `with` they are.
-    handed: Vec<String>,
+    /// Effects per offered item, until the guest accepts it or drops the reader.
+    offers: HashMap<String, VecDeque<Vec<Effect>>>,
 }
 
 impl<W: Writer> Record<W> {
@@ -25,7 +24,7 @@ impl<W: Writer> Record<W> {
         Record {
             trace,
             opened: HashSet::new(),
-            handed: Vec::new(),
+            offers: HashMap::new(),
         }
     }
 
@@ -35,21 +34,39 @@ impl<W: Writer> Record<W> {
 }
 
 impl<C: Context, W: Writer> Mode<C> for Record<W> {
-    fn push(&mut self, line: Line) -> Result<(), Error> {
+    fn init(ctx: &mut C) {
+        ctx.take_effects();
+    }
+
+    fn push(&mut self, ctx: &mut C, mut line: Line) -> Result<(), Error> {
+        match &line.event {
+            Event::Export(_)
+            | Event::ExportRet(_)
+            | Event::Call(trace::Call {
+                method: Some(_), ..
+            }) => {
+                line.effects = ctx.take_effects();
+            }
+            // The drop itself already names the consumed binding.
+            Event::GuestDrop(_) | Event::HostDrop(_) => {
+                ctx.take_effects();
+            }
+            _ => {}
+        }
         self.trace.write(line);
         Ok(())
     }
-    /// Those a guest's handle for the end can be, by Γ, until the guest can name its pair (see
-    /// `abi::end_name`).
-    fn ends(&self, ctx: &C, stream: bool, write: bool) -> Vec<String> {
+    fn candidates(&self, ctx: &C, stream: bool, write: bool) -> Vec<Effect> {
         let kind = if stream { Kind::Stream } else { Kind::Future };
-        let end = if write {
+        let guest = if write {
             EndKind::Writable
         } else {
             EndKind::Readable
         };
-        let labels = ctx.ends_in_guest(kind, end);
-        labels.into_iter().map(|l| format!("#{l}")).collect()
+        ctx.ends_in_guest(kind, guest)
+            .into_iter()
+            .map(|label| Effect::host_end(&label, write))
+            .collect()
     }
     fn next_subtask(&self) -> Option<String> {
         None
@@ -62,9 +79,6 @@ impl<C: Context, W: Writer> Mode<C> for Record<W> {
         entering.back().map(|(task, _)| task)
     }
     fn cancelled(&mut self, _subtask: &Subtask) {}
-    fn publish_due(_rt: &mut Runtime<C, Self>) -> Result<(), Error> {
-        Ok(())
-    }
 }
 
 impl<C: Context, W: Writer> Runtime<C, Record<W>> {
@@ -103,11 +117,12 @@ impl<C: Context, W: Writer> Runtime<C, Record<W>> {
             fail!("#{subtask} returned, but it is not an open call");
         };
         call.result = Some(ret);
+        call.delivery.effects = self.ctx.take_effects();
         if call.state == State::InCall {
             let subtask = subtask.clone();
             self.returned(&subtask)?;
         } else {
-            call.times = times;
+            call.delivery.times = times;
         }
         Ok(())
     }
@@ -117,10 +132,36 @@ impl<C: Context, W: Writer> Runtime<C, Record<W>> {
         self.guest_dropped(handle)
     }
 
-    /// The host's side of the stream or future `end`, e.g. `#stream-1`, from its relay: in no
-    /// task.
+    /// Collect the effects of one offered item. A partial write can
+    /// offer the remaining items again without converting them again.
+    pub fn offer_item(&mut self, end: &str) {
+        self.mode
+            .offers
+            .entry(end.to_owned())
+            .or_default()
+            .push_back(self.ctx.take_effects());
+    }
+
+    /// Report an operation of the host's relay. Only completed copies
+    /// deliver values. The count includes a final prefix on a peer drop.
     pub fn host_copy(&mut self, end: String, event: Event) {
-        self.mode.trace.write(Line::host(end, event))
+        let mut line = Line::host(end, event);
+        if let Event::HostDone(done) = &line.event {
+            let end = line.host_object().unwrap();
+            if done.items.is_none()
+                && let Some(items) = self.mode.offers.get_mut(end)
+            {
+                let effects = items.drain(..done.count as usize).flatten().collect();
+                if items.is_empty() || done.result == trace::CopyResult::Dropped {
+                    self.mode.offers.remove(end);
+                }
+                line.effects = effects;
+            } else {
+                // Reads and in-process writes convert only the accepted prefix.
+                line.effects = self.ctx.take_effects();
+            }
+        }
+        self.mode.trace.write(line)
     }
 
     // The exports proxy, which forwards the host's calls to the guest.
@@ -144,17 +185,9 @@ impl<C: Context, W: Writer> Runtime<C, Record<W>> {
         self.enter(task, method, args)
     }
 
-    /// The exports proxy hands the host the stream or future `label`, e.g. `stream-1`, in the
-    /// result of the export it relates now.
-    pub fn handed(&mut self, label: &str) {
-        self.mode.handed.push(format!("#{label}"));
-    }
-
-    /// The export of `task` returned `ret`, with the ends [`Runtime::handed`] over, to the exports
-    /// proxy.
+    /// The export of `task` returned `ret` to the exports proxy.
     pub fn export_ret(&mut self, task: &str, ret: Option<String>) -> Result<(), Error> {
-        let with = std::mem::take(&mut self.mode.handed);
-        self.exported(task, with, ret)
+        self.exported(task, ret)
     }
 
     /// The host drops a guest resource it holds: the own handle value. Its destructor runs until

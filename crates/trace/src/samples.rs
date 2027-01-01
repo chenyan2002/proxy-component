@@ -32,9 +32,8 @@ fn samples() -> Vec<(PathBuf, String)> {
 fn the_samples_read_and_order_as_written() {
     for (path, text) in samples() {
         let lines = parse(&text);
-        let cursor = Cursor::new(lines.clone());
         let mut got = String::new();
-        for (i, (line, preds)) in lines.iter().zip(&cursor.preds).enumerate() {
+        for (i, (line, preds)) in lines.iter().zip(predecessors(&lines)).enumerate() {
             let preds: BTreeSet<usize> = preds.iter().map(|j| j + 1).collect();
             let preds: Vec<String> = preds.iter().map(usize::to_string).collect();
             got += &format!("{} [{}] {line}\n", i + 1, preds.join(" "));
@@ -53,6 +52,25 @@ fn the_samples_read_and_order_as_written() {
             "the lines of {}",
             expected.display()
         );
+    }
+}
+
+#[test]
+fn stability_preserves_causal_edges_without_duplicates() {
+    for (path, text) in samples() {
+        let lines = parse(&text);
+        let graph = analyze(&lines);
+        assert_eq!(graph.len(), lines.len(), "{}", path.display());
+        for (i, (row, expected)) in graph.iter().zip(predecessors(&lines)).enumerate() {
+            assert_eq!(row.causal, expected, "{} line {}", path.display(), i + 1);
+            let mut seen = BTreeSet::new();
+            assert!(
+                row.stable().all(|j| j < i && seen.insert(j)),
+                "{} line {}",
+                path.display(),
+                i + 1
+            );
+        }
     }
 }
 
@@ -87,13 +105,18 @@ shapes!(event, EVENTS, Event {
     Event::WaitableSetWaitRet(_) => "WaitableSetWaitRet",
     Event::WaitableSetPoll(Some(_)) => "WaitableSetPoll",
     Event::WaitableSetPoll(None) => "WaitableSetPoll, none",
+    Event::TaskReturn => "TaskReturn",
+    Event::ThreadYieldStart => "ThreadYieldStart",
     Event::ThreadYield => "ThreadYield",
+    Event::ReadStart(_) => "ReadStart",
+    Event::WriteStart(_) => "WriteStart",
     Event::Read(GuestCopy { len: Some(_), .. }) => "Read of a stream",
     Event::Read(GuestCopy { len: None, .. }) => "Read of a future",
     Event::Write(GuestCopy { len: Some(_), .. }) => "Write of a stream",
     Event::Write(GuestCopy { len: None, .. }) => "Write of a future",
     Event::CancelRead(_) => "CancelRead",
     Event::CancelWrite(_) => "CancelWrite",
+    Event::SubtaskCancelStart(_) => "SubtaskCancelStart",
     Event::SubtaskCancel(_) => "SubtaskCancel",
     Event::CallbackCode(_) => "CallbackCode",
     Event::Callback(Some(_)) => "Callback",
@@ -137,7 +160,7 @@ fn the_samples_have_every_shape() {
         // No `..`: a new field needs a sample too.
         let Line {
             side: _,
-            with,
+            effects,
             set,
             event: e,
             at,
@@ -151,7 +174,7 @@ fn the_samples_have_every_shape() {
         ) {
             assert!(set.is_some());
         }
-        recorded |= !with.is_empty() && at.is_some() && overhead.is_some();
+        recorded |= !effects.is_empty() && at.is_some() && overhead.is_some();
         returned |= called_at.is_some() && returned_at.is_some();
         seen.insert(event(e));
         seen.extend(e.ready().map(|r| delivered(&r.event)));

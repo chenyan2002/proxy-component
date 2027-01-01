@@ -195,6 +195,7 @@ fn future_wait_inline() -> Result<()> {
         future.drop-readable before t1 3 0 0
         future.drop-readable before t1 2 0 0
         waitable-set.drop after t1 1 0 0 -> 0x0
+        task.return before t1 0 0 0
         lift after t1 0 0 0 -> 0x0
         ",
     );
@@ -232,6 +233,7 @@ fn future_callback() -> Result<()> {
         future.drop-readable before t1 3 0 0
         future.drop-readable before t1 2 0 0
         waitable-set.drop after t1 1 0 0 -> 0x0
+        task.return before t1 0 0 0
         callback after t1 4 2 0 -> 0x0
         ",
     );
@@ -271,6 +273,7 @@ fn future_yield_runs_the_sibling() -> Result<()> {
         future.drop-readable before t1 3 0 0
         future.drop-readable before t1 2 0 0
         waitable-set.drop after t1 1 0 0 -> 0x0
+        task.return before t1 0 0 0
         callback after t1 4 3 0 -> 0x0
         ",
     );
@@ -294,21 +297,22 @@ fn stream_with_cancel_and_retry() -> Result<()> {
         waitable.join after t1 1 2 0 -> 0x0
         thread.yield before t1 0 0 0
         thread-start@1 before t2 2 0 0
-        stream.write@1 before t2 2 0 2
+        stream.write-sync@1 before t2 2 0 2
         thread.yield after t1 0 0 0 -> 0x0
         stream.read before t1 1 0 2
         stream.read after t1 1 0 2 -> 0x20
         stream.read before t1 1 8 1
         stream.read after t1 1 8 1 -> 0xffffffff
         waitable-set.wait before t1 2 16 0
-        stream.write@1 after t2 2 0 2 -> 0x20
-        stream.write@1 before t2 2 8 1
-        stream.write@1 after t2 2 8 1 -> 0x10
+        stream.write-sync@1 after t2 2 0 2 -> 0x20
+        stream.write-sync@1 before t2 2 8 1
+        stream.write-sync@1 after t2 2 8 1 -> 0x10
         stream.drop-writable@1 before t2 2 0 0
         thread-start@1 after t2 2 0 0 -> 0x0
         waitable-set.wait event t1 set=2 code=2 1 17
         stream.drop-readable before t1 1 0 0
         waitable-set.drop after t1 2 0 0 -> 0x0
+        task.return before t1 0 0 0
         lift after t1 0 0 0 -> 0x0
         ",
     );
@@ -325,11 +329,13 @@ const CALL_LOG: &str = "
     waitable.join after t1 1 2 0 -> 0x0
     waitable-set.wait before t1 2 16 0
     callback@1 before t1 0 0 0
+    task.return@1 before t1 0 0 0
     callback@1 after t1 0 0 0 -> 0x0
     waitable-set.wait event t1 set=2 code=1 1 2
     waitable.join after t1 1 0 0 -> 0x0
     subtask.drop after t1 1 0 0 -> 0x0
     waitable-set.drop after t1 2 0 0 -> 0x0
+    task.return before t1 0 0 0
     lift after t1 0 0 0 -> 0x0
 ";
 
@@ -364,9 +370,12 @@ fn each_instance_of_a_definition_gets_its_own_sites() -> Result<()> {
             (0, 0, "waitable-set.wait"),
             (0, 0, "subtask.drop"),
             (0, 0, "waitable-set.drop"),
+            (0, 0, "task.return"),
             (0, 0, "lift"),
+            (1, 1, "task.return"),
             (1, 1, "lift"),
             (1, 1, "callback"),
+            (2, 1, "task.return"),
             (2, 1, "lift"),
             (2, 1, "callback"),
         ]
@@ -414,6 +423,8 @@ fn instances_nested_twice_add_their_bases() -> Result<()> {
             (1, 1),
             (1, 1),
             (1, 1),
+            (1, 1),
+            (2, 2),
             (2, 2),
             (2, 2)
         ]
@@ -597,6 +608,7 @@ fn each_instance_resolves_its_own_wiring() -> Result<()> {
         functions(&out),
         [
             // The provider is only called by the second user.
+            (1, "task.return", vec![]),
             (1, "lift", vec![]),
             (2, "lower", vec!["host.get"]),
             (2, "lift", vec!["run", "api.run"]),
@@ -689,6 +701,7 @@ fn site_list_names_each_hooked_operation() -> Result<()> {
             "waitable-set.wait",
             "waitable-set.poll",
             "waitable-set.drop",
+            "task.return",
             "lift",
             "callback",
         ]

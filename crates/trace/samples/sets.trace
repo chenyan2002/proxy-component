@@ -3,5 +3,5 @@
 {"side":{"Guest":"#task-1"},"set":"#set-1","WaitableSetPoll":null}
 {"side":{"Guest":"#task-1"},"WaitableJoin":"@0:5"}
 {"side":{"Guest":"#task-1"},"set":"#set-1","WaitableSetDrop":null}
-{"side":{"Guest":"#task-1"},"with":["#stream-1"],"GuestReadableDrop":"@0:5"}
+{"side":{"Guest":"#task-1"},"effects":[{"Writable":"#stream-1"}],"GuestReadableDrop":"@0:5"}
 {"side":{"Guest":"#task-1"},"GuestWritableDrop":"@0:6"}

@@ -6,8 +6,7 @@ use crate::{Context, Error, Mode, Op, Runtime, State, fail};
 use futures_channel::oneshot;
 use std::collections::{HashMap, VecDeque};
 use trace::{
-    Call as CallLine, CancelReturn, CopyResult, Event, ExportCall, ExportRet, HostDone, Line,
-    Ready, Ret, Returned, Side, SubtaskCancel, WaitableEvent,
+    Call as CallLine, CopyResult, End, Event, ExportCall, ExportRet, HostDone, Line, Ret, Side,
 };
 
 /// The trace a replay reads, and its cursor (see `trace::Cursor`).
@@ -16,7 +15,7 @@ pub trait Reader {
     fn check(&mut self, line: Line) -> Result<(), Error>;
     /// The guest's next line.
     fn next(&self) -> Option<Line>;
-    /// The next line on a guest thread or a host object, including meetings via `with`.
+    /// The next line on a guest thread or a host object, including dependencies from `effects`.
     fn next_of(&self, side: &Side) -> Option<Line>;
     /// The next host action or the return it depends on (see `trace::Cursor::pending`).
     fn pending(&self) -> Option<Line>;
@@ -87,6 +86,8 @@ fn unhash(label: &str) -> &str {
 /// The state of a replay.
 pub struct Replay<R: Reader> {
     trace: R,
+    /// Only the first publication after copy entry may defer an unavailable completion.
+    entering_copy: bool,
     /// The calls the trace has not answered yet.
     parked: HashMap<Subtask, oneshot::Sender<Option<String>>>,
     /// Parked calls completed whose forwarding code has not run since.
@@ -101,6 +102,7 @@ impl<R: Reader> Replay<R> {
     pub fn new(trace: R) -> Self {
         Replay {
             trace,
+            entering_copy: false,
             parked: HashMap::new(),
             waking: 0,
             driver: None,
@@ -130,13 +132,11 @@ impl<R: Reader> Replay<R> {
 }
 
 impl<C: Context, R: Reader> Mode<C> for Replay<R> {
-    fn push(&mut self, line: Line) -> Result<(), Error> {
-        self.trace.check(line)
-    }
-    /// None: a replay takes `with` from the trace. Γ learns of the guest's drop of an end at the
-    /// host's time, which a replay may place elsewhere, so its answer could differ.
-    fn ends(&self, _ctx: &C, _stream: bool, _write: bool) -> Vec<String> {
-        vec![]
+    fn push(&mut self, _ctx: &mut C, line: Line) -> Result<(), Error> {
+        let entering_copy = matches!(line.event, Event::ReadStart(_) | Event::WriteStart(_));
+        self.trace.check(line)?;
+        self.entering_copy = entering_copy;
+        Ok(())
     }
     /// The label of the trace's next line, if it is a call. A call the trace doesn't have next
     /// gets a fresh one, and fails its check.
@@ -192,6 +192,7 @@ impl<C: Context, R: Reader> Runtime<C, Replay<R>> {
     /// When the trace has no more guest lines, or the guest is idle and the next one is no
     /// export, the exports proxy gets `None`: no run reaches the rest, which `finish` reports.
     fn publish(&mut self) -> Result<(), Error> {
+        let entering_copy = std::mem::take(&mut self.mode.entering_copy);
         while let Some(line) = self.mode.trace.pending() {
             // Wait for the exports proxy to hand over the resource or end.
             if let Event::ExportRet(_) = line.event {
@@ -204,7 +205,9 @@ impl<C: Context, R: Reader> Runtime<C, Replay<R>> {
             {
                 return Ok(());
             }
-            self.host_end(line)?;
+            if !self.host_end(line, entering_copy)? {
+                return Ok(());
+            }
         }
         let line = match self.mode.trace.next() {
             Some(line)
@@ -219,41 +222,20 @@ impl<C: Context, R: Reader> Runtime<C, Replay<R>> {
                 return Ok(());
             }
         };
-        match &line.event {
-            Event::Export(_) | Event::HostDrop(_) => {
-                if let Some(driver) = self.mode.driver.take() {
-                    let event = self.host_event(line)?;
-                    let _ = driver.send(Some(event));
-                }
+        if matches!(line.event, Event::Export(_) | Event::HostDrop(_)) {
+            if let Some(driver) = self.mode.driver.take() {
+                let event = self.host_event(line)?;
+                let _ = driver.send(Some(event));
             }
-            // A call its caller blocks in.
-            Event::Ret(Ret { subtask, ret, .. }) => self.resolve(subtask, ret.clone()),
-            // A cancel that came too late: the call returned first.
-            Event::SubtaskCancel(SubtaskCancel {
-                subtask,
-                result: CancelReturn::Returned(Returned { ret, .. }),
-            }) => self.resolve(subtask, ret.clone()),
-            event => {
-                if let Some(Ready {
-                    source,
-                    event: WaitableEvent::Subtask(Returned { ret, .. }),
-                }) = event.ready()
-                {
-                    self.resolve(source, ret.clone());
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Completes the parked call `subtask` with `ret`, if it is one.
-    fn resolve(&mut self, subtask: &str, ret: Option<String>) {
-        let label = unhash(subtask);
-        if let Some(tx) = self.mode.parked.remove(label) {
-            self.calls.get_mut(label).unwrap().result = Some(ret.clone());
+        } else if let Some((subtask, ret)) = line.event.subtask_result()
+            && let Some((label, tx)) = self.mode.parked.remove_entry(unhash(subtask))
+        {
+            let ret = ret.map(str::to_owned);
+            self.calls.get_mut(&label).unwrap().result = Some(ret.clone());
             self.mode.waking += 1;
             let _ = tx.send(ret);
         }
+        Ok(())
     }
 
     /// The parked calls the replay completed whose forwarding code has not run since, to
@@ -351,23 +333,39 @@ impl<C: Context, R: Reader> Runtime<C, Replay<R>> {
 
     /// The mock of a host's end, the line's `host`, does the trace's `line`, and checks what
     /// came of it.
-    fn host_end(&mut self, line: Line) -> Result<(), Error> {
+    fn host_end(&mut self, line: Line, entering_copy: bool) -> Result<bool, Error> {
         let end = line.host_object().unwrap().to_string();
         let Some(mock) = self.mode.mocks.get_mut(&end) else {
             fail!("the trace has the host use {end}, which is no end the guest shares");
         };
+        let direction = if mock.readable() {
+            End::Readable
+        } else {
+            End::Writable
+        };
+        if line.event.host_end() != Some(direction) {
+            fail!(
+                "the trace has the host's end {end} do {}, which it can't",
+                trace::json(&line)
+            );
+        }
         let event = match line.event {
-            Event::HostWrite(write) if !mock.readable() => {
+            Event::HostWrite(write) => {
                 mock.write(&write.items);
                 Event::HostWrite(write)
             }
-            Event::HostRead(read) if mock.readable() => {
+            Event::HostRead(read) => {
                 mock.read(read.capacity);
                 Event::HostRead(read)
             }
             Event::HostDone(expected) => {
                 let cancel = expected.result == CopyResult::Cancelled;
                 let Some((count, items, result)) = mock.done(cancel) else {
+                    // The relay can report completion inside a synchronous copy.
+                    // Leave it pending until the guest runs and the after hook retries.
+                    if entering_copy && !cancel {
+                        return Ok(false);
+                    }
                     fail!(
                         "the trace has the host's operation on {end} done, but the guest hasn't done its part"
                     );
@@ -378,20 +376,14 @@ impl<C: Context, R: Reader> Runtime<C, Replay<R>> {
                     result: copy_result(result)?,
                 })
             }
-            Event::HostReadableDrop if mock.readable() => {
+            event @ (Event::HostReadableDrop | Event::HostWritableDrop) => {
                 self.mode.mocks.remove(&end).unwrap().drop_end();
-                Event::HostReadableDrop
+                event
             }
-            Event::HostWritableDrop if !mock.readable() => {
-                self.mode.mocks.remove(&end).unwrap().drop_end();
-                Event::HostWritableDrop
-            }
-            event => fail!(
-                "the trace has the host's end {end} do {}, which it can't",
-                trace::json(&Line::host(end.clone(), event))
-            ),
+            _ => unreachable!("checked host end above"),
         };
-        self.mode.push_host(end, event)
+        self.mode.push_host(end, event)?;
+        Ok(true)
     }
 
     /// `mock` is the host's end of the stream or future `end`, e.g. `#stream-1`, which
@@ -448,7 +440,7 @@ impl<C: Context, R: Reader> Runtime<C, Replay<R>> {
         let Some(ExportRet { ret }) = self.mode.trace_ret(task)? else {
             fail!("#{task} returned, but the trace has no more of it");
         };
-        self.exported(task, vec![], ret)?;
+        self.exported(task, ret)?;
         self.publish()
     }
 }

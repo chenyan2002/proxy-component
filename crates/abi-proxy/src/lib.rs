@@ -97,6 +97,8 @@ use fail;
 /// Γ, for the guest's objects (see `gamma::Gamma`): the recorder component's in a composition,
 /// or an in-process one in the tests.
 pub trait Context {
+    /// Take the effects of the value just converted in Γ.
+    fn take_effects(&mut self) -> Vec<trace::Effect>;
     fn open(
         &mut self,
         kind: Kind,
@@ -119,10 +121,12 @@ pub trait Context {
 /// [`Replay`]'s part in the shared bookkeeping.
 pub trait Mode<C: Context>: Sized {
     /// Writes `line` to the trace, or checks it against the trace's and consumes that.
-    fn push(&mut self, line: Line) -> Result<(), Error>;
-    /// The streams (`stream`) or futures whose end the guest writes (`write`), or reads, is in
-    /// the guest, e.g. `#stream-1`: a line's `with`.
-    fn ends(&self, ctx: &C, stream: bool, write: bool) -> Vec<String>;
+    fn push(&mut self, ctx: &mut C, line: Line) -> Result<(), Error>;
+    fn init(_ctx: &mut C) {}
+    /// Candidate host ends for a guest handle. Replay takes them from the trace.
+    fn candidates(&self, _ctx: &C, _stream: bool, _write: bool) -> Vec<trace::Effect> {
+        vec![]
+    }
     /// The label Γ is to give the call the guest makes now, if not a fresh one.
     fn next_subtask(&self) -> Option<String>;
     /// The guest's thread of `side` called `op`, which may block, or returned to wait for it:
@@ -133,8 +137,10 @@ pub trait Mode<C: Context>: Sized {
     fn running(entering: &VecDeque<(Task, String)>) -> Option<&Task>;
     /// The call `subtask` of the guest ended without a result.
     fn cancelled(&mut self, subtask: &Subtask);
-    /// Publish prerequisites at a turn boundary or immediately before a poll or end drop.
-    fn publish_due(rt: &mut Runtime<C, Self>) -> Result<(), Error>;
+    /// Publish any prerequisites of the next guest observation.
+    fn publish_due(_rt: &mut Runtime<C, Self>) -> Result<(), Error> {
+        Ok(())
+    }
 }
 
 /// Where a line runs: its task and thread labels, without `#`.
@@ -180,9 +186,14 @@ struct Call {
     state: State,
     /// The host's result, once given, until the guest observes it.
     result: Option<Option<String>>,
-    /// In a record, when the host was called and when it returned, unless the call is `InCall`,
-    /// where the lines of the call and its result tell.
+    delivery: Delivery,
+}
+
+/// Metadata for the guest's next observation, saved with a deferred result.
+#[derive(Default)]
+struct Delivery {
     times: Option<Times>,
+    effects: Vec<trace::Effect>,
 }
 
 /// When a call of the host began and ended, in nanoseconds on the clock of the trace.
@@ -214,13 +225,14 @@ pub struct Runtime<C: Context, M: Mode<C>> {
     calls: HashMap<Subtask, Call>,
     /// The thread entering a synchronous lowering, until its call is opened.
     sync_caller: Option<Slot>,
-    /// The times of the guest's next line, which gives it a call's result.
-    times: Option<Times>,
+    /// The result being delivered on the guest's next line.
+    delivery: Delivery,
 }
 
 impl<C: Context, M: Mode<C>> Runtime<C, M> {
     /// Follows a guest with the hook sites `sites` on `ctx`'s Γ.
-    pub fn new(sites: Vec<Site>, ctx: C, mode: M) -> Self {
+    pub fn new(sites: Vec<Site>, mut ctx: C, mode: M) -> Self {
+        M::init(&mut ctx);
         Runtime {
             sites,
             ctx,
@@ -235,7 +247,7 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
             dropping: None,
             calls: HashMap::new(),
             sync_caller: None,
-            times: None,
+            delivery: Delivery::default(),
         }
     }
 
@@ -254,35 +266,27 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
 
     /// Puts a guest's line, at `at`, in the trace (see [`Mode::push`]).
     fn push(&mut self, at: &At, event: Event) -> Result<(), Error> {
-        self.push_with(at, vec![], event)
+        self.push_in_set(at, event, None)
     }
 
-    /// The same, of a line that meets the host's ends `with`.
-    fn push_with(&mut self, at: &At, with: Vec<String>, event: Event) -> Result<(), Error> {
-        self.push_in_set(at, with, event, None)
-    }
-
-    fn push_in_set(
-        &mut self,
-        at: &At,
-        with: Vec<String>,
-        event: Event,
-        set: Option<String>,
-    ) -> Result<(), Error> {
+    fn push_in_set(&mut self, at: &At, event: Event, set: Option<String>) -> Result<(), Error> {
         let Some(side) = at.side() else {
             fail!("the guest did {event} in no task");
         };
-        let times = self.times.take();
-        self.mode.push(Line {
-            side,
-            with,
-            set,
-            event,
-            at: None,
-            overhead: None,
-            called_at: times.map(|t| t.called_at),
-            returned_at: times.map(|t| t.returned_at),
-        })
+        let Delivery { times, effects } = std::mem::take(&mut self.delivery);
+        self.mode.push(
+            &mut self.ctx,
+            Line {
+                side,
+                effects,
+                set,
+                event,
+                at: None,
+                overhead: None,
+                called_at: times.map(|t| t.called_at),
+                returned_at: times.map(|t| t.returned_at),
+            },
+        )
     }
 
     /// The task and thread that the guest's thread `slot` runs.
@@ -339,7 +343,7 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
             external,
             state,
             result: None,
-            times: None,
+            delivery: Delivery::default(),
         };
         self.calls.insert(subtask.clone(), call);
         Ok(subtask)
@@ -363,7 +367,7 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
             subtask: subtask.to_string(),
             ret: call.result.flatten(),
         });
-        self.times = call.times;
+        self.delivery = call.delivery;
         self.push(&call.at, event)?;
         label::close(&mut self.ctx, subtask)?;
         Ok(())
@@ -385,22 +389,14 @@ impl<C: Context, M: Mode<C>> Runtime<C, M> {
 
     /// The export of `task`, an export call that has not returned, returned `ret` to the exports
     /// proxy. The task may still run, until it exits.
-    ///
-    /// The line meets the streams and futures `with`, which are in `ret`: the host gets their
-    /// ends with it, so its lines on them follow it.
-    fn exported(
-        &mut self,
-        task: &str,
-        with: Vec<String>,
-        ret: Option<String>,
-    ) -> Result<(), Error> {
+    fn exported(&mut self, task: &str, ret: Option<String>) -> Result<(), Error> {
         let Some(task) = self.exported.take(task) else {
             fail!("#{task} returned to the proxy, but it is no export call");
         };
-        self.mode.push(Line {
-            with,
-            ..Line::host(task.to_string(), Event::ExportRet(ExportRet { ret }))
-        })?;
+        self.mode.push(
+            &mut self.ctx,
+            Line::host(task.to_string(), Event::ExportRet(ExportRet { ret })),
+        )?;
         // The guest has dropped the borrows the host lent it, as `task.return` requires (S8).
         self.ctx.end_scope(task.as_str());
         // A synchronous export has no hooks: it ends here.

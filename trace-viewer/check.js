@@ -64,7 +64,11 @@ for (const id of ['ex-wait', 'ex-handler', 'ex-lend']) {
 }
 
 // The pair states, against ones derived by hand. A lane that is not listed must have none.
-const g = (kind, data, ...w) => ({ side: { Guest: '#task-1' }, with: w, [kind]: data });
+const g = (kind, data, ...pairs) => {
+  const op = Object.keys(data?.event ?? {})[0] ?? kind;
+  const end = /Write(Start)?$|WritableDrop$/.test(op) ? 'Readable' : 'Writable';
+  return { side: { Guest: '#task-1' }, effects: pairs.map(label => ({ [end]: label })), [kind]: data };
+};
 const h = (obj, kind, data = null) => ({ side: { Host: obj }, [kind]: data });
 const copy = (end, len, result) => ({ end, len, result });
 const copied = (count, result = 'Completed') => ({ Copied: { count, result } });
@@ -72,6 +76,13 @@ const event = (source, kind, count, result = 'Completed') => ({ source, event: {
 const done = (count, items = null) => ({ count, items, result: 'Completed' });
 const readDone = count => done(count, JSON.stringify(Array(count).fill(1)));
 const text = lines => lines.map(l => JSON.stringify(l)).join('\n');
+const exact = M.parse(text([
+  g('Read', copy('#p', 1, 'Blocked'), '#stale'),
+  g('Callback', event('#p', 'StreamRead', 1)),
+  g('CancelRead', { end: '@0:1', result: 'Blocked' }, '#p', '@0:2'),
+  g('Callback', { source: '#subtask-1', event: { Subtask: { ret: null } } }),
+])).lines;
+check(exact.map(l => l.pairs.join()).join('|') === '#p|#p|#p|', 'logical pairs, raw handles and subtask deliveries');
 function states(name, trace, want) {
   const m = M.build(M.parse(trace).lines);
   invariants(name, m);
@@ -86,12 +97,16 @@ states('guest reader closes before host collection', text([
   g('GuestReadableDrop', '@0:5', '#future-1'),
   h('#future-1', 'HostDone', { count: 0, items: null, result: 'Dropped' }),
 ]), { '#future-1': 'host:flight 1-2 host:done 2-3' });
-states('ex-wait', ex('ex-wait'), {
+const response = states('ex-wait', ex('ex-wait'), {
   // The second read finds the write used up, and is in flight until the guest's drop.
-  '#stream-1': 'guest:flight 3-7 guest:done 7-18 host:done 7-8 host:flight 9-20',
-  '#future-1': 'guest:flight 4-10 guest:done 10-22 host:done 10-11',
-  '#future-2': 'host:flight 13-14',
+  '#stream-1': 'guest:flight 4-8 guest:done 8-19 host:done 8-9 host:flight 10-21',
+  '#future-1': 'guest:flight 5-11 guest:done 11-23 host:done 11-12',
+  '#future-2': 'host:flight 14-15',
 });
+const collected = response.lines.find(l => l.kind === 'ExportRet').i;
+const resolved = response.lines.find(l => l.kind === 'TaskReturn').i;
+check(response.preds[collected].includes(resolved) && !response.soft[collected].includes(collected - 1),
+  'export collection follows task.return independently of later guest work');
 states('ex-handler', ex('ex-handler'), { '#stream-1': 'host:flight 8-9' });
 states('ex-lend', ex('ex-lend'), {});
 // A whole request, recorded: the guest slept 253.1 ms by its own clock, which it read around the wait.
@@ -113,6 +128,14 @@ states('both ends held by host', text([
   h('#stream-1', 'HostDone', done(1)),
   h('#stream-1', 'HostDone', readDone(1)),
 ]), { '#stream-1': 'host:flight 1-4 host:flight 2-3' });
+const sync = states('synchronous read', text([
+  g('ReadStart', { end: '@0:1', len: 1 }, '#p'),
+  h('#p', 'HostWrite', { items: '[1]' }),
+  h('#p', 'HostDone', done(1)),
+  g('Read', copy('@0:1', 1, copied(1)), '#p'),
+].map((line, at) => ({ ...line, at }))), { '#p': 'guest:flight 1-2 guest:done 2-4 host:done 2-3' });
+check(sync.turns.length === 2 && sync.timing.idle === 3, 'a synchronous copy spans two turns');
+check(sync.copyAt[0] === sync.copyAt[3] && !sync.copyAt[0].blocked.length, 'one synchronous copy');
 states('host first', text([
   h('#stream-1', 'HostRead', { capacity: 8 }),
   g('Write', copy('@0:1', 0, copied(0)), '#stream-1'), // copies nothing, so completes nothing
@@ -208,6 +231,17 @@ states('starts after the copy did', text([
 
 // Times: a result at the call site, one a wait gave the guest late, and one a cancel did.
 const T = (at, l, called_at, returned_at) => ({ ...l, at, ...(returned_at == null ? {} : { called_at, returned_at }) });
+const paused = M.build(M.parse(text([
+  T(0, g('Call', { subtask: '#s', method: 'm.f', args: [] })),
+  T(2, g('SubtaskCancelStart', '#s')),
+  T(4, h('#stream-1', 'HostReadableDrop')),
+  T(7, g('SubtaskCancel', { subtask: '#s', result: 'Blocked' })),
+  T(8, g('ThreadYieldStart', null)),
+  T(13, g('ThreadYield', null)),
+  T(14, g('WaitableSetPoll', { source: '#s', event: 'SubtaskCancelled' })),
+])).lines);
+check(paused.turns.length === 3 && paused.timing.idle === 10, 'only the yield and cancellation intervals are idle');
+check(paused.subtasks[0].end === 6 && paused.subtasks[0].how === 'Cancelled', 'blocked cancellation ends at delivery');
 const timedLines = [
   T(100, g('Export', { method: 'm.run', args: [] })),
   T(110, g('Call', { subtask: '#subtask-1', method: 'm.f', args: [] })), { ...T(150, g('Ret', { subtask: '#subtask-1', ret: '1' })), overhead: 15 },

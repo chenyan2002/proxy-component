@@ -27,6 +27,7 @@ impl abi_proxy::component::Host for Io {
         ("subtask.drop", 0u32, &[]),
         ("subtask.cancel", 0u32, &[]),
         ("waitable-set.drop", 0u32, &[]),
+        ("task.return", 0u32, &[]),
         ("thread.yield", 0u32, &[]),
         ("lift", 0u32, &["test:p3/api.run"]),
         ("lift", 0u32, &["test:p3/api.tick"]),
