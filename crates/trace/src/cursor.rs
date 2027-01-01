@@ -6,6 +6,8 @@ pub struct Cursor {
     /// Each line's predecessors.
     preds: Vec<Vec<usize>>,
     consumed: Vec<bool>,
+    // Skip the consumed prefix even when later lines ran out of order.
+    front: usize,
 }
 
 /// Replay takes pair candidates and typed effects from the record. It checks
@@ -35,12 +37,27 @@ impl Cursor {
             lines,
             preds,
             consumed,
+            front: 0,
         }
+    }
+
+    /// The earliest outstanding line in file order and its original zero-based index.
+    pub fn first_unconsumed(&self) -> Option<(usize, &Line)> {
+        self.lines.get(self.front).map(|line| (self.front, line))
+    }
+
+    /// Outstanding lines in file order, retaining their original zero-based indices.
+    pub fn unconsumed(&self) -> impl Iterator<Item = (usize, &Line)> {
+        self.lines
+            .iter()
+            .enumerate()
+            .skip(self.front)
+            .filter(|(i, _)| !self.consumed[*i])
     }
 
     /// The first line left that `f` takes.
     fn first(&self, f: impl Fn(&Line) -> bool) -> Option<usize> {
-        (0..self.lines.len()).find(|&i| !self.consumed[i] && f(&self.lines[i]))
+        self.unconsumed().find(|(_, line)| f(line)).map(|(i, _)| i)
     }
 
     /// The index of the guest's next line.
@@ -120,16 +137,16 @@ impl Cursor {
             ));
         }
         self.consumed[i] = true;
+        while self.consumed.get(self.front) == Some(&true) {
+            self.front += 1;
+        }
         Ok(())
     }
 
     /// Ends a replay: the run must have reached the end of the trace.
     pub fn finish(&self) -> Result<(), String> {
-        match self.first(|_| true) {
-            Some(i) => Err(format!(
-                "the run ended before the trace's {}",
-                json(&self.lines[i])
-            )),
+        match self.first_unconsumed() {
+            Some((_, line)) => Err(format!("the run ended before the trace's {}", json(line))),
             None => Ok(()),
         }
     }
@@ -138,6 +155,23 @@ impl Cursor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_unconsumed_skips_independent_lines_already_consumed() {
+        let a = Line::host("#a", Event::HostReadableDrop);
+        let b = Line::host("#b", Event::HostReadableDrop);
+        let c = Line::host("#c", Event::HostReadableDrop);
+        let mut cursor = Cursor::new(vec![a.clone(), b.clone(), c.clone()]);
+        cursor.push(&b).unwrap();
+        assert!(cursor.push(&b).is_err());
+        assert_eq!(cursor.first_unconsumed(), Some((0, &a)));
+        assert_eq!(cursor.unconsumed().collect::<Vec<_>>(), [(0, &a), (2, &c)]);
+        cursor.push(&a).unwrap();
+        assert_eq!(cursor.first_unconsumed(), Some((2, &c)));
+        cursor.push(&c).unwrap();
+        assert_eq!(cursor.first_unconsumed(), None);
+        cursor.finish().unwrap();
+    }
 
     #[test]
     fn drops_distinguish_the_ends_on_one_chain() {
