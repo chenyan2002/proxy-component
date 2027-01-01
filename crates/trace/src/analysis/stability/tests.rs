@@ -63,6 +63,35 @@ fn a_closed_peer_cannot_observe_a_local_copy() {
 }
 
 #[test]
+fn only_an_idle_drop_with_a_closed_peer_can_cross_a_wait() {
+    let wait = r##"{"side":{"Guest":"#t"},"set":"#s","WaitableSetWaitStart":null}
+{"side":{"Guest":"#t"},"set":"#s","WaitableSetWaitRet":{"source":"#c","event":{"Subtask":{"ret":"7"}}}}"##;
+    let mut lines = parse(CLOSED);
+    // Put the drop inside the wait, after collecting the discarded write.
+    let mut pair = parse(wait).into_iter();
+    lines.insert(6, pair.next().unwrap());
+    lines.push(pair.next().unwrap());
+    let graph = analyze(&lines);
+    assert!(ordered(&graph, 5, 6)); // HostDone stays before wait entry.
+    assert!(ordered(&graph, 5, 7)); // The drop still follows HostDone.
+    assert!(!ordered(&graph, 6, 7));
+    assert!(!ordered(&graph, 7, 8));
+
+    // Even a single candidate does not identify the closed reader.
+    let mut raw = lines.clone();
+    raw[2].event = crate::Event::GuestReadableDrop("@0:1".into());
+    raw[2].effects = vec![crate::Effect::Writable("#p".into())];
+    let graph = analyze(&raw);
+    assert!(ordered(&graph, 6, 7));
+    assert!(ordered(&graph, 7, 8));
+
+    lines.remove(5); // The host write is still pending.
+    let graph = analyze(&lines);
+    assert!(ordered(&graph, 5, 6));
+    assert!(ordered(&graph, 6, 7));
+}
+
+#[test]
 fn ambiguous_or_incomplete_evidence_keeps_the_poll_before_the_write() {
     for modified in [
         CLOSED.replace("[1]", "[#handle]"),

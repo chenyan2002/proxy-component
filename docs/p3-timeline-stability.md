@@ -157,14 +157,21 @@ proves one of these cases.
   A drop whose last copy was handle-free and ended in `Completed` or
   `Dropped` only reads progress.
 
-Three more locations protect independent constraints. The replay driver
-controls when the proxy can run host work. Pair delivery matters because
-an import can start its writer before delivering the reader. Shutdown
-keeps final drops after the guest has finished.
+The replay driver can drop an idle end before, during or after a stackful
+wait. Once its peer is closed, the drop cannot wake a guest or change the
+set of ready operations. Pair order keeps it after the peer closure and
+any outstanding completion. All other drops still conflict with the wait
+through progress. Copies may need the driver to suspend, so both their
+start and completion stay on the recorded side of each wait boundary.
+
+Pair delivery matters because an import can start its writer before
+delivering the reader. Shutdown keeps final drops after the guest has
+finished.
 
 | Location | Writes | Reads |
 | --- | --- | --- |
-| Replay driver | `Export`, `HostDrop`, `Call`, `Ret`, and entry and return of synchronous copies, stackful waits, yields and subtask cancellations | Host copy starts, completions and end drops |
+| Replay driver | `Export`, `HostDrop`, `Call`, `Ret`, and entry and return of synchronous copies, yields and subtask cancellations | Host copy starts, completions and end drops |
+| Stackful wait | `WaitableSetWaitStart`, `WaitableSetWaitRet` | Host copy starts and completions |
 | Pair delivery | `Writable` handoffs | Operations on that pair |
 | Shutdown | Every guest event | Qualifying final drops |
 

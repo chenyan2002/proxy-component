@@ -11,8 +11,10 @@ mod tests;
 
 #[derive(PartialEq, Eq, Hash)]
 enum Location<'a> {
-    // A driver can test call/return adjacency or suspend at a stackful wait.
+    // Preserve driver boundaries such as call/return adjacency.
     Driver,
+    // Copies can require the driver to suspend. An idle drop runs inline.
+    StackfulWait,
     // Unknown forwarding, queued work and wakeups can connect distinct pairs.
     Progress,
     // Final closes may commute with one another only after active work.
@@ -47,10 +49,16 @@ pub(super) fn constraints(lines: &[Line]) -> Vec<Vec<usize>> {
             | Event::ThreadYieldStart
             | Event::ThreadYield
             | Event::SubtaskCancelStart(_)
-            | Event::SubtaskCancel(_)
-            | Event::WaitableSetWaitStart
-            | Event::WaitableSetWaitRet(_) => access(Driver, Write),
-            _ if line.event.host_end().is_some() => access(Driver, Read),
+            | Event::SubtaskCancel(_) => access(Driver, Write),
+            Event::WaitableSetWaitStart | Event::WaitableSetWaitRet(_) => {
+                access(StackfulWait, Write)
+            }
+            Event::HostRead(_) | Event::HostWrite(_) | Event::HostDone(_) => {
+                access(Driver, Read);
+                access(StackfulWait, Read);
+            }
+            // Progress still orders the drop against waits unless its peer is closed.
+            Event::HostReadableDrop | Event::HostWritableDrop => access(Driver, Read),
             _ => {}
         }
         if let Some((label, _)) = line.pair_end() {

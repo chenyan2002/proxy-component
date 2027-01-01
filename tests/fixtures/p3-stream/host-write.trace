@@ -12,8 +12,10 @@
 {"side":{"Guest":"#task-2"},"effects":[{"Writable":"#stream-2"}],"Export":{"method":"test:p3s/api.count","args":["#stream-2"]}}
 {"side":{"Host":"#stream-2"},"HostWrite":{"items":"[1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]"}}
 {"side":{"Guest":"#task-2"},"effects":[{"Writable":"#stream-2"}],"Read":{"end":"@0:1","len":64,"result":{"Copied":{"count":64,"result":"Completed"}}}}
+{"side":{"Host":"#stream-2"},"HostDone":{"count":64,"items":null,"result":"Completed"}}
+{"side":{"Host":"#stream-2"},"HostWrite":{"items":"[1, 1, 1, 1, 1, 1]"}}
 {"side":{"Guest":"#task-2"},"effects":[{"Writable":"#stream-2"}],"Read":{"end":"@0:1","len":64,"result":{"Copied":{"count":6,"result":"Completed"}}}}
-{"side":{"Host":"#stream-2"},"HostDone":{"count":70,"items":null,"result":"Completed"}}
+{"side":{"Host":"#stream-2"},"HostDone":{"count":6,"items":null,"result":"Completed"}}
 {"side":{"Guest":"#task-2"},"effects":[{"Writable":"#stream-2"}],"Read":{"end":"@0:1","len":64,"result":"Blocked"}}
 {"side":{"Guest":"#task-2"},"set":"#set-1","WaitableSetNew":null}
 {"side":{"Guest":"#task-2"},"set":"#set-1","WaitableJoin":"@0:1"}

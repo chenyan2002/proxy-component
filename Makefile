@@ -160,6 +160,7 @@ test-p3-stream-sync:
 	grep -q '"WriteStart":{"end":"@0:[0-9]*","len":4}' $(P3S_OUT)/sync.out
 	$(INSTRUMENT) -m replay $(P3S_OUT)/sync.wasm
 	timeout 60 $(REPLAY) < $(P3S_OUT)/sync.out
+	timeout 60 $(REPLAY) < crates/trace/samples/sync.trace
 	# Completion inside the copy is still checked against the transfer.
 	sed -e 's/{"side":{"Host":"#stream-1"},"HostDone":{"count":3,/{"side":{"Host":"#stream-1"},"HostDone":{"count":2,/' $(P3S_OUT)/sync.out > $(P3S_OUT)/sync-count.out
 	$(REPLAY_FAILS) $(P3S_OUT)/sync-count -q 'the run has {"side":{"Host":"#stream-1"},"HostDone":{"count":3,'
@@ -209,8 +210,11 @@ test-p3-stream:
 	# The checked-in sample must also replay against the current guest hooks.
 	$(REPLAY) < crates/trace/samples/streams.trace
 	# A blocked write can complete before peek drops its reader or include the drop.
-	# In the second call, count must read both chunks before the host takes the result.
+	# In count, collect the first 64 bytes and retry the remaining six.
 	$(REPLAY) < $(P3S)/host-write.trace
+	# Also let one pending write span both guest reads before collection.
+	sed -e '/"HostDone":{"count":64,/{N;d;}' -e 's/"HostDone":{"count":6,/"HostDone":{"count":70,/' $(P3S)/host-write.trace > $(P3S_OUT)/long-write.out
+	$(REPLAY) < $(P3S_OUT)/long-write.out
 	sed -n '/#stream-1.*HostDone/{s/Completed/Dropped/;h;d;}; /#stream-1.*HostWritableDrop/{H;d;}; p; /#stream-1.*GuestReadableDrop/{x;p;}' $(P3S)/host-write.trace > $(P3S_OUT)/reader-drop.out
 	$(REPLAY) < $(P3S_OUT)/reader-drop.out
 	# Cancel blocked host copies before the guest copies, then retry with the recorded data.
