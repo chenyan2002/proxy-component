@@ -148,14 +148,17 @@ impl<C: Context, W: Writer> Runtime<C, Record<W>> {
         let mut line = Line::host(end, event);
         if let Event::HostDone(done) = &line.event {
             let end = line.host_object().unwrap();
-            if done.items.is_some() {
-                line.effects = self.ctx.take_effects();
-            } else if let Some(items) = self.mode.offers.get_mut(end) {
+            if done.items.is_none()
+                && let Some(items) = self.mode.offers.get_mut(end)
+            {
                 let effects = items.drain(..done.count as usize).flatten().collect();
                 if items.is_empty() || done.result == trace::CopyResult::Dropped {
                     self.mode.offers.remove(end);
                 }
                 line.effects = effects;
+            } else {
+                // Reads and in-process writes convert only the accepted prefix.
+                line.effects = self.ctx.take_effects();
             }
         }
         self.mode.trace.write(line)

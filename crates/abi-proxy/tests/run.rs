@@ -752,6 +752,46 @@ mod runtime {
     }
 
     #[test]
+    fn private_pair_movement_and_wit_transfers_are_independent() {
+        use gamma::{EndKind, Kind, Place, Sender};
+        use trace::{CopyResult, Effect, HostDone, HostWrite};
+        let mut r = recorder();
+        let g = &mut r.ctx_mut().0;
+        g.open(Kind::Stream, Some("p"), None).unwrap();
+        for end in [EndKind::Readable, EndKind::Writable] {
+            g.move_end("p", &Kind::Stream, end, Place::Guest).unwrap();
+        }
+        g.move_end("p", &Kind::Stream, EndKind::Readable, Place::Out)
+            .unwrap();
+        assert!(g.take_effects().is_empty());
+        g.relate_reader("p", Sender::Guest);
+        assert_eq!(g.take_effects(), [Effect::Readable("#p".into())]);
+
+        r.host_copy(
+            "#s".into(),
+            Event::HostWrite(HostWrite {
+                items: "[#p]".into(),
+            }),
+        );
+        r.ctx_mut().0.relate_reader("p", Sender::Host);
+        r.host_copy(
+            "#s".into(),
+            Event::HostDone(HostDone {
+                count: 1,
+                items: None,
+                result: CopyResult::Completed,
+            }),
+        );
+        let lines = take_lines(&mut r);
+        assert!(lines[0].effects.is_empty());
+        assert_eq!(lines[1].effects, [Effect::Writable("#p".into())]);
+        let g = &mut r.ctx_mut().0;
+        g.move_end("p", &Kind::Stream, EndKind::Readable, Place::Guest)
+            .unwrap();
+        assert!(g.take_effects().is_empty());
+    }
+
+    #[test]
     fn a_write_delivers_only_the_accepted_prefix() {
         use gamma::{Owner, ResourceType, Sender};
         use trace::{CopyResult, Effect, HostDone, HostWrite};

@@ -544,31 +544,45 @@ impl Gamma {
         }
     }
 
-    /// Moves a live end from outside the guest into the guest.
-    pub fn attach_end(&mut self, label: &str, kind: &Kind, end: EndKind) -> Result<(), Error> {
-        self.move_end(label, kind, end, Place::Out, Place::Guest)?;
+    /// Record a reader in a WIT value. The host sees the readable end when
+    /// the guest sends the reader, and the writable end when the host sends it.
+    pub fn relate_reader(&mut self, label: &str, sender: Sender) {
         if let Some(effects) = &mut self.effects {
-            effects.push(Effect::host_end(label, end == EndKind::Writable));
+            effects.push(Effect::host_end(label, sender == Sender::Guest));
         }
+    }
+
+    /// The proxy creates a new pair at each handoff. Attaching its guest end
+    /// and relating the reader happen together.
+    pub fn attach_end(&mut self, label: &str, kind: &Kind, end: EndKind) -> Result<(), Error> {
+        self.move_end(label, kind, end, Place::Guest)?;
+        self.relate_reader(
+            label,
+            match end {
+                EndKind::Readable => Sender::Host,
+                EndKind::Writable => Sender::Guest,
+            },
+        );
         Ok(())
     }
 
     /// Moves a live end out of the guest without changing the label or its other end.
     pub fn detach_end(&mut self, label: &str, kind: &Kind, end: EndKind) -> Result<(), Error> {
-        self.move_end(label, kind, end, Place::Guest, Place::Out)
+        self.move_end(label, kind, end, Place::Out)
     }
 
-    fn move_end(
+    /// Update only the live location. A runtime with pair identity can create
+    /// both ends privately or lower a reader after converting its WIT value.
+    pub fn move_end(
         &mut self,
         label: &str,
         kind: &Kind,
         end: EndKind,
-        from: Place,
         to: Place,
     ) -> Result<(), Error> {
         let ends = self.ends_mut(label, kind)?;
         let place = ends.get(end);
-        if place != Some(from) {
+        if place.is_none() || place == Some(to) {
             return Err(Error::EndAt {
                 label: label.to_string(),
                 end,
