@@ -111,6 +111,20 @@ impl Line {
             }))
     }
 
+    /// Transferred pairs, with the end held by the host. Pair effects on
+    /// guest end operations are candidates for that operation, not transfers.
+    pub fn handoffs(&self) -> impl Iterator<Item = (&str, End)> {
+        let transfer = self.event.guest_end().is_none();
+        self.effects.iter().filter_map(move |effect| {
+            let (name, end) = match effect {
+                Effect::Readable(name) => (name, End::Readable),
+                Effect::Writable(name) => (name, End::Writable),
+                _ => return None,
+            };
+            (transfer && name.starts_with('#')).then_some((name.as_str(), end))
+        })
+    }
+
     /// The exact pair and end used by a copy, cancellation, delivery or
     /// drop. A join gives no direction. A raw handle can denote a private
     /// pair even if `effects` lists just one candidate.
@@ -183,6 +197,7 @@ mod tests {
         raw.effects.push(Effect::Writable("#p".into()));
         assert_eq!(raw.pairs().collect::<Vec<_>>(), ["#p"]);
         assert_eq!(raw.pair_end(), None);
+        assert_eq!(raw.handoffs().next(), None);
         raw.effects.push(Effect::Writable("#q".into()));
         raw.effects
             .push(Effect::Readable("#other-direction".into()));
@@ -191,6 +206,17 @@ mod tests {
         raw.event = Event::GuestReadableDrop("#exact".into());
         assert_eq!(raw.pairs().collect::<Vec<_>>(), ["#exact"]);
         assert_eq!(raw.pair_end(), Some(("#exact", End::Readable)));
+        assert_eq!(raw.handoffs().next(), None);
+        raw.event = Event::Ret(Ret {
+            subtask: "#s".into(),
+            ret: Some("(#p, #q)".into()),
+        });
+        raw.effects.truncate(2);
+        assert_eq!(
+            raw.handoffs().collect::<Vec<_>>(),
+            [("#p", End::Writable), ("#q", End::Writable)]
+        );
+        assert_eq!(raw.pairs().next(), None);
         assert_eq!(
             Line::guest("#t", Event::WaitableJoin("#p".into())).pair_end(),
             None

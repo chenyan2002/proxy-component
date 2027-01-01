@@ -2,8 +2,7 @@
 //! state and remove an access only when the recording proves independence.
 use super::{Access, conflicts};
 use crate::{
-    CallbackCode, CancelReturn, CopyResult, CopyReturn, Effect, End, Event, Line, Side,
-    WaitableEvent,
+    CallbackCode, CancelReturn, CopyResult, CopyReturn, End, Event, Line, Side, WaitableEvent,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -57,11 +56,9 @@ pub(super) fn constraints(lines: &[Line]) -> Vec<Vec<usize>> {
         if let Some((label, _)) = line.pair_end() {
             access(Delivery(label), Read);
         }
-        if line.event.guest_end().is_none() {
-            for effect in &line.effects {
-                if let Effect::Writable(label) = effect {
-                    access(Delivery(label), Write);
-                }
+        for (label, end) in line.handoffs() {
+            if end == End::Writable {
+                access(Delivery(label), Write);
             }
         }
         if line.thread().is_some() {
@@ -163,24 +160,17 @@ fn classify(lines: &[Line]) -> Vec<Action> {
             open.remove(&Open::Export(task));
         }
 
-        if line.event.guest_end().is_none() {
-            for effect in &line.effects {
-                let (name, end) = match effect {
-                    Effect::Readable(name) => (name.as_str(), End::Readable),
-                    Effect::Writable(name) => (name.as_str(), End::Writable),
-                    _ => continue,
-                };
-                // A reused label cannot inherit an earlier close.
-                let state = ends.entry((name, end)).or_default();
-                state.peer_closed = None;
-                state.finished = false;
-                let prior = first.insert(name, FirstRead::Seen);
-                if prior.is_none()
-                    && end == End::Readable
-                    && matches!(&line.event, Event::Call(call) if call.method.is_some())
-                {
-                    first.insert(name, FirstRead::Handed(i));
-                }
+        for (name, end) in line.handoffs() {
+            // A reused label cannot inherit an earlier close.
+            let state = ends.entry((name, end)).or_default();
+            state.peer_closed = None;
+            state.finished = false;
+            let prior = first.insert(name, FirstRead::Seen);
+            if prior.is_none()
+                && end == End::Readable
+                && matches!(&line.event, Event::Call(call) if call.method.is_some())
+            {
+                first.insert(name, FirstRead::Handed(i));
             }
         }
 
