@@ -613,7 +613,7 @@ possible host ends. Both cases use the host's direction.
 
 ### Causal order
 
-`trace::predecessors` builds the replay graph in one pass over the recording.
+`trace::predecessors` builds the causal graph in one pass over the recording.
 For each location a read follows the last write. A write follows the last
 write and all reads since it. The graph keeps one edge per pair of lines.
 
@@ -750,54 +750,24 @@ guest      Write ─────── Write ─────── Code:Yield �
 #task-1                          ExportRet
 ```
 
-The host's three lines on `#future-1` follow the guest's `Write` to it and precede the
-`Callback` that delivers it, and are unordered with everything between. The record ran them
-before the first `CallbackCode` of `Wait`, so both events were pending there. The same file with them
-moved below the `Callback` of `#stream-1` is the same trace, and has one event pending at each
-wait.
+The host’s three actions on `#future-1` follow the guest’s `Write` on that
+pair and precede its completion `Callback`. They have no causal dependency
+on the `#stream-1` callback. In the recording, both writes were ready at
+the first wait. Replay can defer the future read, completion and drop
+until after the stream callback. This preserves the recorded deliveries
+while giving the runtime only one ready write at each wait.
 
 ### Stability of host moves
 
-`trace::analyze(&lines)` returns one `Dependencies` per original line.
-`causal` contains exactly the edges used by the replay cursor.
-`stability` contains additional edges. `stable()` iterates over both.
-Keep guest lines and `ExportRet` pinned. A proposed order is green when
-it respects all edges, amber when it respects only the causal edges,
-and blocked otherwise. Check the entire order against the original graph
-after every edit. A driver can impose further restrictions.
+How far can a host event move without changing what the guest could
+observe? The causal order alone cannot answer this. In the example
+above, delaying the future read preserves every dependency but changes
+which writes the first wait can deliver.
 
-The same read/write rule applies to both kinds of edge. By default each
-event writes shared progress, since forwarding and queued work can
-connect different pairs. This preserves order around polls, deliveries,
-callbacks, cancellation and task resolution. The analysis relaxes that
-order in the following cases.
-
-- **Peer closed.** An exact guest drop with no outstanding copy on that
-  end lets the host close locally. A copy started after the drop can also
-  run locally if the matching collection reports zero items and `Dropped`.
-  Both lines must be free of handles. A possible WAVE label anywhere in
-  the payload disqualifies the copy, even in an unaccepted suffix.
-- **Initial reads.** The driver starts consecutive reads inside an import.
-  A positive-capacity read on a fresh reader handed over by this call
-  parks if the next operation on the pair is a synchronous `WriteStart`
-  or the caller's async `Write`. Unresolved earlier end operations prevent
-  that inference.
-  These reads share read access to progress. A poll miss on a set known
-  empty can also share it. Any join makes the set potentially nonempty
-  for the rest of its lifetime.
-- **Final closes.** At the end of a trace with no outstanding calls, tasks,
-  waits or copies, drops of distinct ends with matching handle-free
-  `Completed` or `Dropped` copies can share read access to progress.
-  They stay after guest work. An unproven drop still writes progress.
-
-Even a local action must respect pair order, typed handoffs and driver
-boundaries. It stays on its side of each invocation, import call and
-return, and both boundaries of a stackful wait, synchronous copy, yield
-or subtask cancellation.
-An unresolved handle never proves closure, regardless of the candidate
-list. The result is a
-sufficient test for a valid recording. It cannot force independent
-runtime choices to repeat.
+`trace::analyze(&lines)` returns the causal predecessors of each event
+and additional constraints for preserving guest observations. See
+[Inferring stable host moves](p3-timeline-stability.md) for how to infer
+stable positions and why replay uses the causal order.
 
 ### Code
 
